@@ -11,14 +11,46 @@
 커밋과 태그는 별개다. 커밋은 자주 해도 되지만 **태그는 "시험을 거친 상태"에만** 붙인다.
 
 1. **시험 전 변경은 `[Unreleased]`에 쓴다.** 커밋할 때 이 파일의 `[Unreleased]` 아래에 항목을 추가하고, 버전 번호는 정하지 않는다. 커밋 메시지에도 "미시험, 태그 보류"를 적는다.
-2. **태그는 시험 후에, 릴리스 커밋에 붙인다.** 순서: 실운행 시험 → 시험에서 나온 수정 커밋(있다면, 모두 `[Unreleased]`에) → `[Unreleased]`를 `[x.y.z] - 날짜`로 바꾸는 **릴리스 커밋** → 그 커밋에 태그 → 푸시. 태그가 가리키는 커밋의 CHANGELOG에는 항상 그 버전 항목이 들어 있어야 한다.
+2. **태그는 시험 후에, 릴리스 커밋에 붙인다.** 순서: 실운행 시험 → 시험에서 나온 수정 커밋(있다면, 모두 `[Unreleased]`에) → `[Unreleased]`를 `[x.y.z] - 날짜`로 바꾸는 **릴리스 커밋** → 그 커밋에 태그 → 푸시. 태그가 가리키는 커밋의 CHANGELOG에는 항상 그 버전 항목이 들어 있어야 한다. **"시험"의 범위(2026-11-02 명문화, v0.2.2 선례)**: 운행 **뒤** 그 운행에서 추출한 문서·스킬·에이전트 정의 변경은 그 운행을 시험으로 간주해 같은 릴리스에 싣는다. 실행 의미가 바뀌는 **스크립트·설정 변경**은 별도 실측 기록(작성자 + 검토자 재현)이 있어야 같은 릴리스에 싣고, 없으면 다음 `[Unreleased]`로.
 3. **이미 원격에 올린 태그는 옮기거나 지우지 않는다.** 태그가 잘못 붙었으면 옮기지 말고 다음 버전으로 바로잡는다(다른 곳에서 받아 간 사람과 어긋나므로). 태그 생성·푸시는 승인 게이트가 걸려 있어 사용자 승인 후에만 한다.
 4. **버전 번호는 태그를 붙일 때 위 기준(PATCH/MINOR)으로 정한다.** 새 에이전트가 없고 기존 팀의 선택 옵션·규칙을 보강한 정도면 PATCH다. 사용자가 번호를 지정하면 그것을 따른다.
 5. **버전이 붙은 항목을 나중에 고치지 않는다.** 이미 태그된 `[x.y.z]` 항목은 역사 기록이다. 정정이 필요하면 `[Unreleased]`에 "정정" 항목으로 쓴다.
 
-현재 상태(2026-10-16): 최신 태그 `v0.2.2` = 아래 `[0.2.2]` 항목의 릴리스 커밋. `[Unreleased]`에 공식 기준 교차검증 반영분이 있다(시험 전 — 다음 운행 뒤 `v0.2.3`).
+현재 상태(2026-11-02): 최신 태그 `v0.2.3` = 아래 `[0.2.3]` 항목의 릴리스 커밋(PJT06 실운행으로 시험, 교차검증 `reviews/2026-11-02-*` r1→r2→r3 3문서 서명). `[Unreleased]`는 비어 있다.
 
 ## [Unreleased]
+
+(없음)
+
+## [0.2.3] - 2026-11-02
+
+PJT06(JETANK AGV, Jetson Nano, Python 3.6, `embepjt` 커밋 `1576482`까지) 실운행으로 시험했다. 새 에이전트가 없고 기존 규칙·스킬 보강(새 스킬 `smoke-round` 포함)이라 PATCH다. 릴리스 교차검증은 `reviews/2026-11-02-*` 3문서(r1 수정 필요 5·확인 권장 6 → r2 전건 적용 → r3 무조건 서명). 아래 소절 제목의 "미시험"은 각 항목을 **추가한 시점**의 상태이고, 이 릴리스에서는 전부 시험을 거쳤다.
+
+### 변경됨 (2026-11-02, PJT06 JETANK 운행 교훈 — 아래 ①~③ 묶음의 첫 실운행 시험 통과, 교차검증 `reviews/2026-11-02-*` r3 서명)
+
+PJT06(Waveshare JETANK, Jetson Nano, Python 3.6, 기능 5개·수용 기준 83개, 2026-10-29 ~ 11-02)은 `DECISIONS.md` 분리·`dispatch-implementer` 읽기 범위·`runlog-append` 개행 감지의 첫 실운행이었고 셋 다 문제 없이 동작했다. 운행 중 나온 교훈 9건과 사본 동기화 2건을 반영한다. 프로젝트 쪽 근거는 그 프로젝트 `RUN_LOG.md` 2026-10-30 ~ 11-02 항목.
+
+- **`pre-push-check` §1·§6 — 원격 상태는 `git ls-remote`·`git fetch --prune`으로 본다.** `git branch -a`·`origin/<브랜치>`는 로컬 캐시된 추적 참조라, 다른 프로젝트에서 `.git`째 복사해 온 저장소에서는 옛 원격의 참조가 남는다 — PM이 그것을 보고 "원격에 다른 프로젝트 내용이 있다"고 오보했다. 기본 브랜치를 `main`으로 가정하던 명령도 `<기본 브랜치>`로.
+- **`scripts/checkpoint-commit.sh` — 첫 커밋이 없는 저장소에서는 스스로 멈춘다(exit 2).** `team-lead.md` 8단계에 "커밋 0개 또는 팀 소유 밖 미추적 파일(사용자 영상·제출 zip·중첩 `.git`)이 보이면 체크포인트를 생략하고 보고"를 추가. ORCHESTRATION "체크포인트/의미있는 커밋 이원화"에 한 줄. 근거: 첫 커밋 때 PM이 team-lead에 금지를 따로 지시해야 했다.
+- **tester 병렬 호출과 최종 전체 실행** (`ORCHESTRATION.md` "tester 단계 운영", `tester.md` Process 0): 병렬 tester가 서로의 미완성 파일 때문에 전체 스위트를 일시 실패로 보고한다(G1·G4). 최종 판정은 PM이 전체 스위트 연속 3회. tester는 소유 밖 파일의 실패를 "동시 실행 의심"으로 보고만 한다.
+- **비용 근거 PJT06 행** (`tester.md` "Scope tiers", ORCHESTRATION "독립 검증"·"예산 힌트"): tester 8회(Tier 1 sonnet 7 + 독립 opus 1), Tier 1 호출당 110~230초·토큰 7.3~9.8만(기록 3건), 독립 검증(약 98K 토큰)이 sonnet 그룹이 PASS로 넘긴 로깅 공백 2건(F608)을 잡았다 — 독립 검증 효과의 첫 측정.
+- **소규모 수정 경로 신설** (`ORCHESTRATION.md` "실행 라운드에서 얻은 규칙"): 사용자 결정 확정·파일 소수·실기기 확인 가능이면 구현자 1명 + PM 전체 스위트 3회로 간다(PJT06 3회 사용, 결함 0). 검증을 빼는 것이 아니라 검증 주체를 PM으로 옮기는 것.
+- **압축 뒤 서브에이전트 ID·이름이 PM 컨텍스트에서 사라진다** (ORCHESTRATION "압축을 쓸 때", `dispatch-implementer` "디스패치 후"): 2회 관측. 공식은 transcript·ID가 디스크에 남아 ID로 재개된다고 적는다(미실측 — r1 C로 "재개 불가"에서 내림). 재개가 필요하면 압축 전에 끝내거나, ID를 찾아 보내거나(미실측), 새 에이전트에 확인된 사실을 브리핑한다.
+- **`plan-review` §0 전제 + ORCHESTRATION "기획 문서 독립 검토" 시점**: 사용자 결정이 열려 있는 동안 독립 검토를 시작하지 않는다 — 결정이 전부 확정된 뒤 1회, 시작 전 사용자에게 알린다(사용자 지적 "조금씩 수정하는 중에 검토가 섞이진 않았나요").
+- **에이전트 반박 근거 6/6** (`dispatch-implementer` "디스패치 후", ORCHESTRATION "실행 라운드에서 얻은 규칙"): PJT06 3건(#20 command 인자 형태, #31 로그 스키마 `result` 값, #35 중복 억제 범위) 전부 에이전트가 옳았다.
+- **새 스킬 `smoke-round`** + ORCHESTRATION "PM 종료 체크리스트" 3번 개정 + `CLAUDE.md`·`README.md` 스킬 목록: 실기기·실제 브라우저·외부 서비스 기준의 수동 스모크 라운드 절차. 체크리스트는 `.scratch/smoke-<날짜>.md`에 쓰고 라운드 뒤 지우며, 영구 기록은 SPEC §2·RUN_LOG·DECISIONS만. **루트에 자유 이름의 체크리스트 md를 만들지 않는다**(PJT06 `JETSON_SMOKE.md`에 배포 순서·기준·결과·한계 넷이 섞임 — 공식 문서는 반복 절차·체크리스트를 스킬에 두라 하고, spec-kit·BMAD도 템플릿은 프레임워크가, 생성물은 고정 위치에 둔다).
+- **교차검증 검토자 세션의 개설 규칙 본문** (ORCHESTRATION "릴리스 교차검증 상한", 2026-10-28 C1 사용자 결정의 본문 반영 — `DESIGN_NOTES.md` B5): 기본 ⓐ 사용자가 하네스 폴더에서 새 세션을 열어 r0 요청서를 가리킴, 선택 ⓑ "알아서 검토해 달라"면 PM이 `claude -p`로 개설(조건 5개). 적용은 작성자 세션, 검토는 다른 세션. `HANDOFF.md` 해당 줄을 포인터로 축약.
+- **사본 동기화**: `CODING_GUIDE.md` §2.3 Python(2026-10-30, PJT06에서 tech-spec-writer가 Python 절 부재를 보고해 사본에 먼저 추가), `DESIGN_NOTES.md` B6 소규모 프로젝트의 TECH_SPEC 상한(사용자 지적 — 등재만, 도입은 다음 프로젝트에서 판단).
+- 이번에도 넘긴 것(10-28 목록 유지): settings `PreToolUse` 훅 `agent_type` 분기, `tester` 네이티브 타입 미노출 원인, `file_path` 차단 재검증, WebFetch 요약기 길이. 추가로 넘긴 것: `scripts/*.sh`가 CRLF인 채로 Git Bash `sh`에서 동작함을 확인(usage 출력·exit 1 실측)했으나 다른 셸에서의 동작은 미실측 — `.gitattributes`로 `*.sh text eol=lf` 강제 여부 — r1 B③ 측정: 색인은 LF(`git ls-files --eol` = `i/lf w/crlf`, `core.autocrlf=true`)라 clone 경로는 문제 없고 설치본(`cp`) 경로만 남는다. 이번 릴리스에 넣지 않는다.
+
+#### 2026-11-02 릴리스 교차검증 r1 반영 (`reviews/2026-11-02-unreleased-r1-review.md`, 검토자 = 사용자가 하네스 폴더에서 연 세션)
+
+- 수정 필요 5건 전부 적용: **C** "압축 뒤 재개 불가" → "ID·이름이 PM 컨텍스트에서 사라짐, 공식은 ID 재개 가능(미실측)"(ORCHESTRATION·dispatch-implementer·이 절) / **F1** HANDOFF 27행 "미시험" 잔존 → "시험 통과" / **F2** ORCHESTRATION "PM이 하지 않는 일"에 판정 목적 전체 스위트 재현 실행 예외 / **F3** 아래 "수정됨" / **G1** 예산 힌트 수치를 기록 3건(110~230초·7.3~9.8만, 도구 1건 13회)으로.
+- 확인 권장 6건: **A** `smoke-round` §1에 `.scratch/` gitignore 확인 줄 / **B③** 위 `.gitattributes` 측정 / **E** `release-review` 스킬 후보를 `DESIGN_NOTES.md` B5에 등재, ORCHESTRATION 139행에 `CLAUDE_CODE_ENTRYPOINT` 문서 밖 단서 / **F4** 릴리스 규칙 2번 "시험의 범위" 명문화(PM 기본값, v0.2.2 선례 — 사용자 확인 대상) / **F5** 서명 뒤 `[Unreleased]` → `[0.2.3]` 제목 변경은 작성자 세션이 하고 사용자가 릴리스 커밋 1개 + 태그(규칙 2번의 "수정 커밋(있다면)"을 생략하는 형태) / **G2** "#25" → "#20"(3곳).
+
+### 수정됨 (사실 오류, 2026-11-02 r1 F3)
+
+- **"알려진 한계" fork mode 항목의 공식 인용 두 문장이 현재 페이지에 없다** — "removes the Agent tool's `run_in_background` parameter"와 "leaves it off by default in non-interactive mode with `-p`"는 sub-agents.md 116,225B 전문 grep 0건(작성자·검토자 두 세션 각각 curl). 현재 문장("Fork mode is on by default from Claude Code v2.1.302, and in an interactive terminal session from v2.1.232", "`claude -p` and the Agent SDK: the spawning subagent waits while fork mode is on")으로 교체했다 — 10-20에 "미확정"으로 남긴 "어디서나 기본 ON인가"는 **v2.1.302부터 그렇다**. 관찰법(`run_in_background` 파라미터 유무)은 공식 문구 없는 관측으로 명시. HANDOFF 31행의 예약 문구 정리. 위 "추가됨"의 fork mode 항목(10-16 서술)은 역사 기록으로 두고 고치지 않는다.
 
 ### 추가됨 (2026-10-27, 뱀서라이크 운행 중 — 미시험)
 

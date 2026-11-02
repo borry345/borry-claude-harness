@@ -193,6 +193,7 @@ append-only)를 만든다. `SPEC.md`(필요하면 `PRD.md`, `TECH_SPEC.md`)는 �
 | `runlog-append` | `RUN_LOG.md`에 CRLF 보존하며 기록할 때 |
 | `eol-audit` | 편집 뒤 개행이 바뀌지 않았는지 바이트로 확인할 때 |
 | `pre-push-check` | 푸시·의미있는 커밋 전 시크릿·산출물·원격 상태 점검 |
+| `smoke-round` | SW 기준이 끝나고 실기기·실제 브라우저·외부 서비스 기준만 남았을 때, 사용자가 확인하는 수동 스모크 라운드 |
 
 ## 더 읽을 것
 
