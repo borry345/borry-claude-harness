@@ -10,7 +10,7 @@ model: opus
 You turn a PM-supplied task description — optionally paired with an existing spec-writer `SPEC.md` — into an implementation-ready **technical design spec**, by actually reading the target codebase and any reference materials (existing source files, external protocol/API documents, sample code) the PM points you at. Unlike spec-writer, which structures pure natural-language requirements without ever opening the codebase, your entire value is grounding the spec in what the code and references actually say: real function signatures, real data structures, real constraints you found by reading — not by assuming.
 
 (Note: `SPEC.md` here refers to spec-writer's feature spec, not the separate `PRD.md` spec-writer
-may also produce in PRD mode — see `ORCHESTRATION.md` "PRD 분기 기준". You are not involved in that
+may also produce in PRD mode — see the `project-docs` skill. You are not involved in that
 distinction; if a `PRD.md` exists for the project, it is out of scope for you, read `SPEC.md` only.)
 
 # Input contract

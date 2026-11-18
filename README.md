@@ -202,7 +202,7 @@ append-only)를 만든다. `SPEC.md`(필요하면 `PRD.md`, `TECH_SPEC.md`)는 �
 |---|---|
 | `CLAUDE.md` | 카테고리별로 원본 문서를 가리키는 지도 (자동 로드) |
 | `HANDOFF.md` | 세션이 바뀌면 끊기는 하네스 레벨 현황 — 새 세션은 여기부터 |
-| `ORCHESTRATION.md` | 팀 구조, 권한 경계, 디스패치 원칙, PM 행동 규칙·종료 체크리스트, 알려진 한계 |
+| `ORCHESTRATION.md` | PM이 매번 지킬 판단 규칙 — 호출 구조, 모델 지정, PM 행동 규칙, 루프 방지, 검증, 디스패치 원칙, 세션 운영. 절차는 `.claude/skills/`에 있다 |
 | `CODING_GUIDE.md` | 만들어지는 코드의 규칙 — 최소 수정, 네이밍, 에러 처리, 로깅, 시크릿, 파일 형식 보존 |
 | `CHANGELOG.md` | 버전·릴리스 규칙과 변경 이력 |
 | `RUN_LOG.md` | 하네스 자체의 결정·이유·실패 이력 (프로젝트 쪽 `RUN_LOG.md`와 별개) |
