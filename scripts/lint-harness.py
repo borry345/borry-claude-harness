@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+"""Lint the harness instruction files.
+
+Usage: python scripts/lint-harness.py [--strict] [root]
+
+ERROR  : something is broken (dangling reference, bad frontmatter, mixed line endings,
+         a markdown file outside the allowed places, an unlisted or unrecorded skill).
+BUDGET : something is growing or drifting (always-read size, history markers, small skills,
+         total skill descriptions, sentences or cited figures duplicated across files,
+         two languages mixed in one file).
+Exit code is 1 on any ERROR. With --strict, BUDGET findings also fail.
+
+The file-placement and changelog rules apply only to the harness repository itself;
+in a project where the harness is installed they are skipped.
+"""
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+
+sys.stdout.reconfigure(encoding="utf-8")
+
+# Documents every session reads in full. Their combined size is what the budget protects.
+MUST_READ = ["CLAUDE.md", "HANDOFF.md", "ORCHESTRATION.md", "CODING_GUIDE.md"]
+LINE_BUDGET = 200
+# Documents that live in a project root, not in the harness, so a reference to them is not dangling.
+PROJECT_DOCS = {"PRD.md", "SPEC.md", "TECH_SPEC.md", "DECISIONS.md", "RUN_LOG.md"}
+# Files a project creates for itself; the harness only names them.
+PROJECT_PATHS = {".claude/md-allowlist.txt"}
+# The only markdown files the harness root may hold.
+ROOT_DOCS = set(MUST_READ) | {"DESIGN_NOTES.md", "README.md", "CHANGELOG.md", "RUN_LOG.md"}
+# Root documents that need no row in the CLAUDE.md map (the map itself, and the human-facing readme).
+MAP_EXEMPT = {"CLAUDE.md", "README.md"}
+REVIEW_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-[\w.]+-r\d+-[\w-]+\.md$")
+# A skill whose body is shorter than this is asked to justify being a separate file.
+SMALL_SKILL_LINES = 30
+# Skill descriptions are loaded into every session, so their total is budgeted (characters).
+DESCRIPTION_BUDGET = 2500
+# A sentence this long appearing in two files is reported as duplication.
+DUPLICATE_MIN_CHARS = 60
+# Two paragraphs in different files sharing this many markers (figures, dates, run names) are
+# reported as likely saying the same thing, whatever language each is written in.
+SHARED_MARKER_MIN = 4
+SKIP_DIRS = {".git", "node_modules", ".scratch"}
+
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+SKILL_REF = re.compile(r"`([a-z][a-z0-9-]+)` 스킬")
+PATH_REF = re.compile(r"`((?:\.claude|scripts|reviews)/[^`\s]+)`")
+ROOT_DOC_REF = re.compile(r"`([A-Z][A-Z_]*\.md)`")
+SECTION_REF = re.compile(r"`ORCHESTRATION\.md`(?:의)?\s*((?:\"[^\"]+\"(?:\s*[,·]\s*)?)+)")
+GUIDE_SECTION_REF = re.compile(r"`CODING_GUIDE\.md`(?:의)?\s*§(\d+)")
+MARKER = re.compile(r"\d{4}-\d{2}-\d{2}|[A-Z]{2,}\d+|\d[\d,.]*\d\s?[%kKM]?|\d\s?%")
+LIST_ITEM = re.compile(r"\s*(?:[-*]|\d+[.)])\s")
+HANGUL = re.compile(r"[\uac00-\ud7a3]")
+LATIN = re.compile(r"[A-Za-z]")
+CODE_SPAN = re.compile(r"`[^`]*`")
+
+errors, budget, notes = [], [], []
+
+
+def read(path):
+    with open(path, "rb") as f:
+        raw = f.read()
+    return raw, raw.decode("utf-8")
+
+
+def split_frontmatter(text):
+    """Return (fields, body lines); fields is None when there is no --- block."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None, lines
+    fields = {}
+    for n, line in enumerate(lines[1:], 1):
+        if line.strip() == "---":
+            return fields, lines[n + 1:]
+        if ":" in line and not line.startswith(" "):
+            key, value = line.split(":", 1)
+            fields[key.strip()] = value.strip()
+    return None, lines
+
+
+def git(*args):
+    try:
+        done = subprocess.run(["git"] + list(args), capture_output=True, text=True, encoding="utf-8")
+    except OSError:
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def posix(path):
+    return path.replace("\\", "/")
+
+
+def check_budget():
+    total = 0
+    for name in MUST_READ:
+        if not os.path.isfile(name):
+            errors.append("%s: 필수 읽기 문서가 없다" % name)
+            continue
+        lines = read(name)[1].splitlines()
+        total += len(lines)
+        dated = sum(1 for l in lines if DATE.search(l))
+        notes.append("%-18s %4d줄, 날짜 표기가 든 줄 %d" % (name, len(lines), dated))
+        if dated:
+            budget.append("%s: 날짜 표기가 든 줄 %d개 (이력은 CHANGELOG·RUN_LOG에 둔다)" % (name, dated))
+    if total > LINE_BUDGET:
+        budget.append("필수 읽기 합계 %d줄 > 상한 %d줄" % (total, LINE_BUDGET))
+
+
+def check_frontmatter(agents, skills):
+    for path in agents:
+        fields, _ = split_frontmatter(read(path)[1])
+        stem = os.path.splitext(os.path.basename(path))[0]
+        if fields is None:
+            errors.append("%s: 머리말(--- 블록)이 없다" % posix(path))
+            continue
+        if fields.get("name") != stem:
+            errors.append("%s: name '%s'이 파일명과 다르다" % (posix(path), fields.get("name")))
+        for key in ("description", "tools", "model"):
+            if not fields.get(key):
+                errors.append("%s: 머리말에 %s가 없다" % (posix(path), key))
+    description_total = 0
+    for path in skills:
+        fields, body = split_frontmatter(read(path)[1])
+        stem = os.path.basename(os.path.dirname(path))
+        if fields is None:
+            errors.append("%s: 머리말(--- 블록)이 없다" % posix(path))
+            continue
+        if fields.get("name") != stem:
+            errors.append("%s: name '%s'이 폴더명과 다르다" % (posix(path), fields.get("name")))
+        if not fields.get("description"):
+            errors.append("%s: 머리말에 description이 없다" % posix(path))
+        description_total += len(fields.get("description", ""))
+        body_lines = sum(1 for l in body if l.strip())
+        if body_lines < SMALL_SKILL_LINES:
+            budget.append("%s: 본문 %d줄 < %d줄 — 별도 파일일 필요가 있는가" % (posix(path), body_lines, SMALL_SKILL_LINES))
+    notes.append("스킬 %d개, description 합계 %d자" % (len(skills), description_total))
+    if description_total > DESCRIPTION_BUDGET:
+        budget.append("스킬 description 합계 %d자 > 상한 %d자 (매 세션 읽힌다)" % (description_total, DESCRIPTION_BUDGET))
+
+
+def check_references(scanned, skill_names):
+    anchors = []
+    guide_sections = set()
+    if os.path.isfile("ORCHESTRATION.md"):
+        # A section is a heading or a bold lead-in ("**title ...**") — both are used as anchors.
+        body = read("ORCHESTRATION.md")[1]
+        anchors = [l for l in body.splitlines() if l.startswith("#")] + re.findall(r"\*\*([^*]+)\*\*", body)
+    if os.path.isfile("CODING_GUIDE.md"):
+        for l in read("CODING_GUIDE.md")[1].splitlines():
+            m = re.match(r"## (\d+)\.", l)
+            if m:
+                guide_sections.add(m.group(1))
+
+    seen = {}
+    for path in scanned:
+        raw, text = read(path)
+        crlf = raw.count(b"\r\n")
+        lf = raw.count(b"\n") - crlf
+        if crlf and lf:
+            errors.append("%s: 줄바꿈이 섞여 있다 (CRLF %d, LF %d)" % (posix(path), crlf, lf))
+        for n, line in enumerate(text.splitlines(), 1):
+            where = "%s:%d" % (posix(path), n)
+            for name in SKILL_REF.findall(line):
+                if name not in skill_names:
+                    errors.append("%s: 없는 스킬 `%s`" % (where, name))
+            for ref in PATH_REF.findall(line):
+                if any(c in ref for c in "*<>{}") or ref.endswith("/") or ref in PROJECT_PATHS:
+                    continue
+                if not os.path.exists(ref.rstrip(".,)")):
+                    errors.append("%s: 없는 경로 `%s`" % (where, ref))
+            for doc in ROOT_DOC_REF.findall(line):
+                if doc not in PROJECT_DOCS and not os.path.isfile(doc):
+                    notes.append("%s: 하네스에 없는 문서 이름 `%s` (예시로 든 이름이면 무시)" % (where, doc))
+            for group in SECTION_REF.findall(line):
+                for title in re.findall(r"\"([^\"]+)\"", group):
+                    if not any(title in a for a in anchors):
+                        errors.append("%s: ORCHESTRATION.md에 없는 절 \"%s\"" % (where, title))
+            for num in GUIDE_SECTION_REF.findall(line):
+                if num not in guide_sections:
+                    errors.append("%s: CODING_GUIDE.md에 없는 절 §%s" % (where, num))
+            key = line.strip().lstrip("-*0123456789. ").strip()
+            if len(key) >= DUPLICATE_MIN_CHARS and not key.startswith("|"):
+                seen.setdefault(key, []).append(where)
+
+    for key, places in seen.items():
+        files = sorted({p.rsplit(":", 1)[0] for p in places})
+        if len(files) > 1:
+            first = [next(p for p in places if p.startswith(f + ":")) for f in files]
+            budget.append("같은 문장이 %d개 파일에 있다: %s — \"%s…\"" % (len(files), ", ".join(first), key[:40]))
+
+
+def paragraphs(text):
+    """Yield (first line number, text) for each paragraph or list item outside frontmatter and code fences."""
+    lines = text.splitlines()
+    start = 0
+    if lines and lines[0].strip() == "---":
+        start = next((n + 1 for n in range(1, len(lines)) if lines[n].strip() == "---"), 0)
+    block, first, fenced = [], 0, False
+    for n in range(start, len(lines)):
+        line = lines[n]
+        if line.strip().startswith("```"):
+            fenced = not fenced
+            line = ""
+        if fenced or not line.strip() or LIST_ITEM.match(line) or line.startswith("#"):
+            if block:
+                yield first, " ".join(block)
+            block = []
+        if not fenced and line.strip():
+            if not block:
+                first = n + 1
+            block.append(line.strip())
+    if block:
+        yield first, " ".join(block)
+
+
+def check_shared_markers(scanned):
+    """Report paragraphs in different files that cite the same figures, dates and run names."""
+    items = []
+    for path in scanned:
+        for first, text in paragraphs(read(path)[1]):
+            marks = {re.sub(r"\s", "", m) for m in MARKER.findall(text)}
+            if len(marks) >= SHARED_MARKER_MIN:
+                items.append((posix(path), first, marks))
+    best = {}
+    for i, (path_a, line_a, marks_a) in enumerate(items):
+        for path_b, line_b, marks_b in items[i + 1:]:
+            if path_a == path_b:
+                continue
+            shared = marks_a & marks_b
+            # Dates alone are weak evidence: two notes written on the same day share them by chance.
+            if len(shared) >= SHARED_MARKER_MIN and sum(1 for m in shared if not DATE.fullmatch(m)) >= 2:
+                key = (path_a, path_b)
+                if key not in best or len(shared) > len(best[key][2]):
+                    best[key] = (line_a, line_b, shared)
+    for (path_a, path_b), (line_a, line_b, shared) in sorted(best.items(), key=lambda kv: -len(kv[1][2])):
+        budget.append("같은 표지 %d개를 가진 문단: %s:%d, %s:%d — %s" % (
+            len(shared), path_a, line_a, path_b, line_b, " ".join(sorted(shared)[:8])))
+
+
+def check_single_language(scanned):
+    """A file is written in one language; report paragraphs written in the other one."""
+    for path in scanned:
+        korean, english = [], []
+        for first, text in paragraphs(read(path)[1]):
+            prose = CODE_SPAN.sub("", text)
+            hangul = len(HANGUL.findall(prose))
+            latin = len(LATIN.findall(prose))
+            # Korean terms quoted inside an English paragraph do not make it Korean: letters must be mostly Hangul.
+            if hangul >= 10 and hangul > latin:
+                korean.append(first)
+            elif hangul < 3 and latin >= 40:
+                english.append(first)
+        minority, name = (english, "영어") if len(korean) >= len(english) else (korean, "한국어")
+        if minority:
+            shown = ", ".join(str(n) for n in minority[:6]) + (" …" if len(minority) > 6 else "")
+            budget.append("%s: %s 문단 %d개가 섞여 있다 (줄 %s)" % (posix(path), name, len(minority), shown))
+
+
+def check_placement(skills):
+    """Markdown may live only in the listed places, and every skill and root document needs a map row."""
+    for root, dirs, names in os.walk("."):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        for name in names:
+            if not name.lower().endswith(".md"):
+                continue
+            rel = posix(os.path.relpath(os.path.join(root, name), "."))
+            parts = rel.split("/")
+            allowed = (
+                (len(parts) == 1 and name in ROOT_DOCS)
+                or (len(parts) == 3 and parts[:2] == [".claude", "agents"])
+                or (len(parts) == 4 and parts[:2] == [".claude", "skills"] and name == "SKILL.md")
+                or (len(parts) == 2 and parts[0] == "reviews" and REVIEW_NAME.match(name))
+            )
+            if not allowed:
+                errors.append("%s: 허용 목록 밖의 md 파일이다" % rel)
+
+    claude_map = read("CLAUDE.md")[1] if os.path.isfile("CLAUDE.md") else ""
+    for path in skills:
+        name = os.path.basename(os.path.dirname(path))
+        if "`%s`" % name not in claude_map:
+            errors.append("%s: CLAUDE.md 지도에 없는 스킬이다" % posix(path))
+    for doc in sorted(ROOT_DOCS - MAP_EXEMPT):
+        if os.path.isfile(doc) and "`%s`" % doc not in claude_map:
+            errors.append("%s: CLAUDE.md 지도에 없는 문서다" % doc)
+
+
+def check_hooks():
+    """Every script a settings.json hook calls must exist, and the harness hooks must be wired up."""
+    try:
+        hooks = json.loads(read(".claude/settings.json")[1]).get("hooks", {})
+    except (OSError, ValueError) as error:
+        errors.append(".claude/settings.json: 읽지 못했다 (%s)" % error)
+        return
+    commands = [h.get("command", "") for groups in hooks.values() for g in groups for h in g.get("hooks", [])]
+    for command in commands:
+        for script in re.findall(r"\$CLAUDE_PROJECT_DIR/([\w./-]+)", command):
+            if not os.path.isfile(script):
+                errors.append(".claude/settings.json: 훅이 없는 스크립트를 부른다 `%s`" % script)
+            elif script.endswith(".py"):
+                # A hook script that does not even compile fails silently at run time.
+                try:
+                    compile(read(script)[1], script, "exec")
+                except SyntaxError as error:
+                    errors.append("%s:%s: 훅 스크립트 문법 오류 — %s" % (script, error.lineno, error.msg))
+    for mode in ("selfcheck", "md-guard", "eol", "dispatch-check"):
+        if not any("harness-hook.py" in c and (" " + mode) in c for c in commands):
+            errors.append(".claude/settings.json: `harness-hook.py %s` 훅이 연결돼 있지 않다" % mode)
+
+
+def check_changelog_record():
+    """A skill or agent added since the last tag must be named under [Unreleased]."""
+    tag = git("describe", "--tags", "--abbrev=0")
+    if tag is None:
+        notes.append("git 태그를 찾지 못해 '새 스킬·에이전트의 CHANGELOG 기록' 검사를 건너뛰었다")
+        return
+    tag = tag.strip()
+    added = (git("diff", "--name-only", "--diff-filter=A", tag) or "").splitlines()
+    added += (git("ls-files", "--others", "--exclude-standard") or "").splitlines()
+    text = read("CHANGELOG.md")[1]
+    match = re.search(r"^## \[Unreleased\].*?(?=^## \[)", text, re.S | re.M)
+    unreleased = match.group(0) if match else ""
+    for rel in sorted(set(added)):
+        parts = rel.split("/")
+        if len(parts) == 4 and parts[:2] == [".claude", "skills"] and parts[3] == "SKILL.md":
+            name = parts[2]
+        elif len(parts) == 3 and parts[:2] == [".claude", "agents"] and rel.endswith(".md"):
+            name = os.path.splitext(parts[2])[0]
+        else:
+            continue
+        if "`%s`" % name not in unreleased:
+            errors.append("%s: %s 뒤에 새로 생겼는데 CHANGELOG.md [Unreleased]에 `%s` 기록이 없다" % (rel, tag, name))
+
+
+def main():
+    args = [a for a in sys.argv[1:] if a != "--strict"]
+    strict = "--strict" in sys.argv[1:]
+    root = args[0] if args else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    os.chdir(root)
+
+    agents = sorted(glob.glob(".claude/agents/*.md"))
+    skills = sorted(glob.glob(".claude/skills/*/SKILL.md"))
+    skill_names = {os.path.basename(os.path.dirname(p)) for p in skills}
+    scanned = [p for p in MUST_READ if os.path.isfile(p)] + agents + skills
+
+    check_budget()
+    check_frontmatter(agents, skills)
+    check_references(scanned, skill_names)
+    check_shared_markers(scanned)
+    check_single_language(scanned)
+    if os.path.isfile("scripts/install-into-project.sh") and os.path.isfile("CHANGELOG.md"):
+        check_placement(skills)
+        check_hooks()
+        check_changelog_record()
+    else:
+        notes.append("하네스 저장소가 아니라서 md 허용 목록·지도·CHANGELOG 기록 검사를 건너뛰었다")
+
+    for title, items in (("ERROR", errors), ("BUDGET", budget), ("참고", notes)):
+        print("[%s] %d건" % (title, len(items)))
+        for item in items:
+            print("  " + item)
+    failed = bool(errors) or (strict and bool(budget))
+    print("결과: %s" % ("실패" if failed else "통과"))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

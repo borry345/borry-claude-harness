@@ -36,9 +36,10 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 | `CLAUDE.md` | Claude Code가 자동 로드하는 지도 — 반드시 프로젝트 **최상위** 루트에 있어야 한다 |
 | `HANDOFF.md`, `ORCHESTRATION.md`, `CODING_GUIDE.md`, `DESIGN_NOTES.md` | PM이 세션 시작 때 읽는 규칙 문서 |
 | `.claude/agents/*.md` | 전문 에이전트 6종 정의 (spec-writer, tech-spec-writer, team-lead, tester, doc-writer, agent-builder) |
-| `.claude/skills/*/SKILL.md` | 반복 절차 6종 (필요할 때만 로드) |
+| `.claude/skills/*/SKILL.md` | 반복 절차·참조 스킬 (필요할 때만 로드) |
 | `.claude/settings.json` | 권한 설정 — `git commit/tag/push/reset`, `npm install` 등 **승인 게이트**, `.env` 읽기·강제 푸시 **차단** |
 | `scripts/checkpoint-commit.sh` | team-lead가 통합 직후 남기는 체크포인트 커밋 스크립트 |
+| `scripts/harness-hook.py` | 훅 두 개 — 등록되지 않은 위치의 새 md 생성을 멈추고 수정·생성·생략을 고르게 함, 새로 쓴 파일의 줄바꿈을 같은 폴더 관례에 맞춤 (`python` 필요) |
 
 복사되지 **않는** 것: 하네스 자체의 이력(`RUN_LOG.md`, `CHANGELOG.md`, `reviews/`, `.git`).
 `.claude/settings.json`은 기존 파일이 있으면 `--force`로도 덮어쓰기 전에 직접 병합 여부를 판단한다
@@ -54,7 +55,7 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 ├── HANDOFF.md  ORCHESTRATION.md  CODING_GUIDE.md  DESIGN_NOTES.md
 ├── .claude/
 │   ├── agents/      (6개 .md)
-│   ├── skills/      (6개 폴더)
+│   ├── skills/      (스킬마다 폴더 1개)
 │   └── settings.json
 └── scripts/checkpoint-commit.sh
 ```

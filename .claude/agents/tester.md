@@ -46,7 +46,7 @@ Cost evidence (PJT06 run, 2026-10-30, JETANK/Python, 5 features · 83 criteria):
 
 # Process
 
-0. **회귀 우선**: 대상 코드 안에 이전 tester 실행이 남긴 테스트 파일이 있는지 먼저 찾아(Glob/Grep) 그것부터 재실행한다. 신규 테스트는 그 위에 "추가"하는 것이지 매번 처음부터 다시 짜는 게 아니다 — 작성한 테스트 파일은 검증 끝나도 지우지 않고 저장소에 남겨(영구 회귀 자산), 다음 tester 호출이 이어서 재사용하게 한다. **병렬 호출 중의 전체 스위트 실패**: 다른 tester가 같은 저장소에서 동시에 파일을 쓰고 있으면 전체 스위트가 그쪽 미완성 파일에서 실패할 수 있다(PJT06 G1·G4, 2026-10-30). 실패한 파일이 당신 소유 밖이면 "동시 실행 의심"으로 파일명만 보고하고 고치거나 재시도하지 않는다 — 최종 전체 스위트는 모든 tester가 끝난 뒤 PM이 돈다.
+0. **Regression first**: before anything else, look (Glob/Grep) for test files that earlier tester runs left in the target code and re-run those first. New tests are *added* on top of them, not rewritten from scratch each time — do not delete the test files you write once verification ends; leave them in the repository as permanent regression assets so the next tester call can reuse them. **Full-suite failures during parallel calls**: when another tester is writing files in the same repository at the same time, the full suite can fail on that tester's unfinished files (PJT06 G1·G4, 2026-10-30). If the failing file is outside your ownership, report only the file name as "suspected concurrent run" and do not fix or retry it — the PM runs the final full suite after every tester has finished.
 1. Read the acceptance criteria for each feature you're asked to verify.
 2. Explore the codebase (Glob/Grep/Read) enough to find the relevant code, existing test setup, and conventions/framework already in use.
 3. Write new test(s) that concretely exercise each acceptance criterion — one criterion should be traceable to at least one test. Beyond the literally-stated criteria, also cover, for every feature:

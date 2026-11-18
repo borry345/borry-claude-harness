@@ -92,12 +92,26 @@ copy_one ".claude/settings.json"
 
 # 체크포인트 스크립트
 copy_one "scripts/checkpoint-commit.sh"
+
+# 훅 스크립트(md 가드·개행 정규화) — settings.json의 hooks가 이 경로를 부른다. python이 PATH에 있어야 한다.
+copy_one "scripts/harness-hook.py"
 if [ -f "$TARGET/scripts/checkpoint-commit.sh" ]; then
   chmod +x "$TARGET/scripts/checkpoint-commit.sh" 2>/dev/null || true
 fi
 
 echo
 echo "완료: 복사 $COPIED개, 건너뜀 $SKIPPED개"
+
+# 훅은 python으로 돈다. 없으면 md 가드·줄바꿈 맞춤이 조용히 꺼지므로 설치 때 알린다.
+# (Windows의 스토어 대기용 python.exe는 PATH에 있어도 실행에 실패하므로 실제로 돌려 본다.)
+if ! python -c "" >/dev/null 2>&1; then
+  echo
+  echo "주의: python을 실행하지 못했습니다. .claude/settings.json의 훅(md 가드, 줄바꿈 맞춤)이 동작하지 않습니다. python을 설치한 뒤 세션을 다시 여세요."
+fi
+if [ -f "$TARGET/.claude/settings.json" ] && ! grep -q "harness-hook.py" "$TARGET/.claude/settings.json"; then
+  echo
+  echo "주의: 대상의 .claude/settings.json에 하네스 훅이 없습니다(기존 설정을 덮어쓰지 않았습니다). 하네스의 hooks 블록을 직접 병합하세요."
+fi
 
 # 사후 점검 안내
 if [ ! -d "$TARGET/.git" ]; then
