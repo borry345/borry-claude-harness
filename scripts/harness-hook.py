@@ -139,13 +139,31 @@ DISPATCH_BLOCKS = [
 ]
 
 
+def unmatched_blocks(headings):
+    """Names of the blocks left without a heading when each heading may serve one block only."""
+    fits = [[i for i, h in enumerate(headings) if any(w in h for w in words)] for _, words in DISPATCH_BLOCKS]
+    owner = {}
+
+    def assign(block, seen):
+        for h in fits[block]:
+            if h in seen:
+                continue
+            seen.add(h)
+            if h not in owner or assign(owner[h], seen):
+                owner[h] = block
+                return True
+        return False
+
+    return [DISPATCH_BLOCKS[b][0] for b in range(len(DISPATCH_BLOCKS)) if not assign(b, set())]
+
+
 def dispatch_check(event):
     prompt = event.get("tool_input", {}).get("prompt") or ""
     lines = [l.strip() for l in prompt.splitlines() if l.strip()]
     if not lines or not lines[0].startswith(DISPATCH_MARKER):
         return 0
     headings = [l for l in lines if l.startswith("#")]
-    missing = [name for name, words in DISPATCH_BLOCKS if not any(w in h for h in headings for w in words)]
+    missing = unmatched_blocks(headings)
     if not missing:
         return 0
     sys.stderr.reconfigure(encoding="utf-8")
@@ -196,11 +214,16 @@ def eol(event):
     if b"\0" in data:
         return 0
     crlf, lf = line_endings(data)
+    response = event.get("tool_response")
+    created = event.get("tool_name") == "Write" and isinstance(response, dict) and response.get("type") == "create"
     if crlf and lf:
         # A mixed file follows its own majority: the edit introduced the minority.
         style = b"\r\n" if crlf >= lf else b"\n"
-    else:
+    elif created:
         style = neighbour_style(path)
+    else:
+        # An existing file keeps its line endings even when its neighbours differ.
+        return 0
     if style is None:
         return 0
     fixed = data.replace(b"\r\n", b"\n")

@@ -78,6 +78,9 @@ def split_frontmatter(text):
         if ":" in line and not line.startswith(" "):
             key, value = line.split(":", 1)
             fields[key.strip()] = value.strip()
+            plain = value.strip()
+            if plain[:1] not in ("\"", "'", "[", "{", "|", ">") and (": " in plain or " #" in plain or plain.endswith(":")):
+                fields.setdefault("!invalid", []).append(key.strip())
     return None, lines
 
 
@@ -116,6 +119,8 @@ def check_frontmatter(agents, skills):
         if fields is None:
             errors.append("%s: 머리말(--- 블록)이 없다" % posix(path))
             continue
+        for key in fields.get("!invalid", []):
+            errors.append("%s: 머리말의 %s 값에 따옴표 없이 ': '나 ' #'이 있다 — YAML로 읽히지 않는다. 값을 따옴표로 감싼다" % (posix(path), key))
         if fields.get("name") != stem:
             errors.append("%s: name '%s'이 파일명과 다르다" % (posix(path), fields.get("name")))
         for key in ("description", "tools", "model"):
@@ -128,6 +133,8 @@ def check_frontmatter(agents, skills):
         if fields is None:
             errors.append("%s: 머리말(--- 블록)이 없다" % posix(path))
             continue
+        for key in fields.get("!invalid", []):
+            errors.append("%s: 머리말의 %s 값에 따옴표 없이 ': '나 ' #'이 있다 — YAML로 읽히지 않는다. 값을 따옴표로 감싼다" % (posix(path), key))
         if fields.get("name") != stem:
             errors.append("%s: name '%s'이 폴더명과 다르다" % (posix(path), fields.get("name")))
         if not fields.get("description"):
