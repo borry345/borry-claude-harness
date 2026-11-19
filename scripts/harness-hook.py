@@ -45,9 +45,10 @@ DIR_ROLES = {
     "tech/": "TECH_SPEC.md를 절별로 나눈 것",
     "reviews/": "릴리스 교차검증 기록",
     ".scratch/": "이번 작업에서만 쓰는 임시 파일",
+    "plugins/": "하네스와 함께 배포하는 플러그인(폴더마다 README.md 하나)",
 }
 # Folders whose markdown files are owned by an agent, a skill or a procedure.
-OPEN_DIRS = ("spec/", "tech/", "reviews/", ".claude/", ".scratch/")
+OPEN_DIRS = ("spec/", "tech/", "reviews/", ".claude/", ".scratch/", "plugins/")
 # Project-specific additions: one glob per line, "#" starts a comment that states the document's role.
 ALLOWLIST = ".claude/md-allowlist.txt"
 

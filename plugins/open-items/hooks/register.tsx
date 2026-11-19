@@ -1,0 +1,456 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
+
+import type { OpenItemsPane, OpenItemsView } from '../types/index'
+import {
+  addDecision,
+  applyInput,
+  bandParts,
+  bar,
+  DIR,
+  detectEol,
+  EMPTY,
+  emptyDoc,
+  findOwnFile,
+  formatList,
+  hintLine,
+  isAdopted,
+  isBlank,
+  isEmpty,
+  isWrite,
+  LEGACY_STEM,
+  paneLines,
+  parse,
+  progress,
+  reminder,
+  removeExact,
+  resolveAdopt,
+  serialise,
+  sessionFileName,
+  stemOf,
+  summary,
+} from './store'
+import type { Doc, Eol, Input, OtherList } from './store'
+
+const LEGACY = `${LEGACY_STEM}.md`
+const TOOL = 'mcp__open-items__open_items'
+
+// What the band draws from; a $.state write redraws the readers by itself.
+const view = atom({ plugin: 'open-items', key: 'view' } as const, EMPTY as OpenItemsView)
+
+const PANE = 'progress'
+const PANE_TITLE = '진행 상황'
+const pane = atom(
+  { plugin: 'open-items', key: 'pane' } as const,
+  { isPlaced: false, isDismissed: false, hasAutoOpened: false } as OpenItemsPane,
+)
+
+const DESCRIPTION = [
+  '필드 여러 개를 한 호출에. adopt=이전 목록 id. plan=2칸 들여쓴 개요, done/answered/drop=번호(공백 구분), add="1: 항목"(1번 아래), defer=미룬 일, show=전체.',
+  '여러 단계 일은 plan, 끝날 때마다 같은 턴에 done. 글로 사용자에게 물으면 ask, 답 받으면 answered(무응답≠동의). 딴 이야기 전 focus에 하던 일 기록, 끝나면 복귀.',
+].join('\n')
+
+const SCHEMA = {
+  type: 'object',
+  properties: {
+    focus: { type: 'string' },
+    plan: { type: 'string' },
+    add: { type: 'string' },
+    done: { type: 'string' },
+    ask: { type: 'string' },
+    answered: { type: 'string' },
+    defer: { type: 'string' },
+    drop: { type: 'string' },
+    adopt: { type: 'string' },
+    show: { type: 'boolean' },
+  },
+}
+
+type Ctx = EngineInterface
+
+type Loaded = { doc: Doc; eol: Eol; path: string; exists: boolean; root: string; id: string; ownName?: string }
+
+const rootOf = async ($: Ctx): Promise<string> => (await $.session.root()).replace(/[\/]+$/, '')
+
+// Names of the .md files in OPEN_ITEMS/ (adopted ones included).
+async function listNames($: Ctx, root: string): Promise<string[]> {
+  const dir = `${root}/${DIR}`
+  if (!(await $.fs.exists(dir))) return []
+  return (await $.fs.list(dir)).filter(e => e.kind === 'file' && e.name.endsWith('.md')).map(e => e.name)
+}
+
+// Re-reads the file every time; never caches between calls.
+async function load($: Ctx): Promise<Loaded> {
+  const root = await rootOf($)
+  const id = await $.session.id()
+  const ownName = findOwnFile(await listNames($, root), id)
+  if (ownName !== undefined) {
+    const path = `${root}/${DIR}/${ownName}`
+    const raw = String(await $.fs.read(path))
+    return { doc: parse(raw), eol: detectEol(raw), path, exists: true, root, id, ownName }
+  }
+  // New file: dated today (local), follows CLAUDE.md's line endings, else LF.
+  const path = `${root}/${DIR}/${sessionFileName(new Date(), id)}`
+  let eol: Eol = '\n'
+  const claude = `${root}/CLAUDE.md`
+  if (await $.fs.exists(claude)) eol = detectEol(String(await $.fs.read(claude)))
+  return { doc: emptyDoc(), eol, path, exists: false, root, id }
+}
+
+// Other sessions' lists (and the old root file), read for the hint and for adopt.
+async function otherLists($: Ctx, cur: Loaded): Promise<OtherList[]> {
+  const out: OtherList[] = []
+  for (const n of await listNames($, cur.root)) {
+    if (n === cur.ownName || isAdopted(n)) continue
+    try {
+      out.push({ stem: stemOf(n), doc: parse(String(await $.fs.read(`${cur.root}/${DIR}/${n}`))) })
+    } catch {
+      // unreadable file: not offered
+    }
+  }
+  const legacy = `${cur.root}/${LEGACY}`
+  if (await $.fs.exists(legacy)) {
+    try {
+      out.push({ stem: LEGACY_STEM, doc: parse(String(await $.fs.read(legacy))) })
+    } catch {
+      // not offered
+    }
+  }
+  return out
+}
+
+const sourcePath = (cur: Loaded, stem: string): string =>
+  stem === LEGACY_STEM ? `${cur.root}/${LEGACY}` : `${cur.root}/${DIR}/${stem}.md`
+
+// Sessions whose first prompt already carried the hint.
+const hinted = new Set<string>()
+
+// One write at a time, so the tool and the AskUserQuestion hook never interleave.
+let lock: Promise<unknown> = Promise.resolve()
+
+function mutate<T>($: Ctx, fn: (doc: Doc) => { doc: Doc; out: T }): Promise<T> {
+  const run = lock.then(async () => {
+    const cur = await load($)
+    const { doc, out } = fn(cur.doc)
+    const text = serialise(doc, cur.eol)
+    // Do not create the file before the first item exists.
+    if (cur.exists ? text !== serialise(cur.doc, cur.eol) : !isEmpty(doc)) {
+      await $.fs.write(cur.path, text)
+    }
+    await update($, view, () => doc)
+    await maybeAutoOpen($, doc)
+    return out
+  })
+  lock = run.catch(() => undefined)
+  return run
+}
+
+async function refresh($: Ctx): Promise<Doc> {
+  const { doc } = await load($)
+  await update($, view, () => doc)
+  await syncPane($)
+  await maybeAutoOpen($, doc)
+  return doc
+}
+
+// Whether the engine shows the pane now; the band hides itself while it does.
+async function syncPane($: Ctx): Promise<boolean> {
+  let isPlaced = false
+  try {
+    isPlaced = (await $.ui.panes()).some(p => p.id === PANE && p.isPlaced)
+  } catch {
+    return false
+  }
+  const cur = await read($, pane)
+  if (cur.isPlaced !== isPlaced) await update($, pane, f => ({ ...f, isPlaced }))
+  return isPlaced
+}
+
+async function openPane($: Ctx): Promise<string> {
+  try {
+    // No surface (a -p run, background): nothing can draw it, and asking logs an error.
+    if ((await $.session.surfaces()).length === 0) return '화면이 없어 패널을 열지 않았습니다.'
+    const r = await $.ui.open({ id: PANE, title: PANE_TITLE })
+    await syncPane($)
+    return r.isPlaced ? '패널을 열었습니다.' : `패널이 열렸지만 아직 그려지지 않습니다(${r.reason}).`
+  } catch (err) {
+    return `패널을 열지 못했습니다: ${String(err)}`
+  }
+}
+
+// Opens the pane once per session when the list first becomes non-empty,
+// and never again after the person closed it.
+async function maybeAutoOpen($: Ctx, doc: Doc): Promise<void> {
+  if (isEmpty(doc)) return
+  const f = await read($, pane)
+  if (f.hasAutoOpened || f.isDismissed) return
+  await update($, pane, g => ({ ...g, hasAutoOpened: true }))
+  await openPane($)
+}
+
+const TEXT_FIELDS = ['focus', 'plan', 'add', 'done', 'ask', 'answered', 'defer', 'drop', 'adopt'] as const
+
+// Models sometimes send a number or a list where a string is asked for.
+function coerce(raw: Record<string, unknown>): Input {
+  const out: Input = {}
+  for (const k of TEXT_FIELDS) {
+    const v = raw[k]
+    if (typeof v === 'string') out[k] = v
+    else if (typeof v === 'number') out[k] = String(v)
+    else if (Array.isArray(v)) out[k] = v.map(String).join(k === 'plan' || k === 'add' || k === 'ask' || k === 'defer' ? '\n' : ' ')
+  }
+  out.show = raw.show === true || raw.show === 'true'
+  return out
+}
+
+// Copies another list into this (empty) session list, then empties the source:
+// $.fs has no rename, so the source is rewritten as bare headings.
+async function adopt($: Ctx, key: string): Promise<string | null> {
+  const run = lock.then(async (): Promise<string | null> => {
+    const cur = await load($)
+    if (!isBlank(cur.doc)) return '실패: 이 세션 목록이 비어 있지 않아 adopt할 수 없습니다.'
+    const others = await otherLists($, cur)
+    const stem = resolveAdopt(others.map(o => o.stem), key)
+    if (stem === undefined) return `실패: 이어받을 목록 "${key}"을(를) 찾지 못했습니다.`
+    const src = sourcePath(cur, stem)
+    const raw = String(await $.fs.read(src))
+    const doc = parse(raw)
+    await $.fs.write(cur.path, serialise(doc, cur.eol))
+    await $.fs.write(src, serialise(emptyDoc(), detectEol(raw)))
+    await update($, view, () => doc)
+    await maybeAutoOpen($, doc)
+    return null
+  })
+  lock = run.then(() => undefined, () => undefined)
+  return run
+}
+
+async function handle($: Ctx, raw: Input): Promise<string> {
+  let note = ''
+  const input: Input = { ...raw }
+  if (typeof input.adopt === 'string') {
+    const err = await adopt($, input.adopt)
+    if (err !== null) return err
+    note = `이어받음: ${input.adopt}(원본은 빈 목록으로 비움). `
+  }
+  delete input.adopt
+  if (note !== '' && !isWrite(input)) {
+    const doc = (await load($)).doc
+    return note + (input.show ? formatList(doc) : summary(doc))
+  }
+  if (!isWrite(input)) {
+    const doc = (await load($)).doc
+    return input.show ? formatList(doc) : summary(doc)
+  }
+  const out = await mutate($, d => {
+    const r = applyInput(d, input)
+    return { doc: r.doc, out: r }
+  })
+  return note + (input.show ? formatList(out.doc) : summary(out.doc, out.errors))
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    await $.tool.register({
+      name: 'open_items',
+      description: DESCRIPTION,
+      inputSchema: SCHEMA,
+      isDeferred: false,
+    })
+    await $.command.register({
+      name: 'open-items',
+      description: '미결 항목(하던 일 / 결정 대기 / 미룬 일) 전체 목록 보기',
+    })
+    try {
+      await refresh($)
+    } catch (err) {
+      $.ui.log(`open-items: could not read the list: ${String(err)}`, { to: 'debug' })
+    }
+    return next(e)
+  })
+
+  on('command.run', { command: 'open-items' }, async $ => {
+    try {
+      const doc = await refresh($)
+      const hint = hintLine(await otherLists($, await load($)))
+      const text = formatList(doc) + (hint === null ? '' : `
+${hint}`)
+      // A second /open-items closes the pane; the person's own close sticks.
+      if (await syncPane($)) {
+        await update($, pane, f => ({ ...f, isDismissed: true }))
+        await $.ui.close({ id: PANE })
+        await syncPane($)
+        return { text: `${text}
+
+패널을 닫았습니다.` }
+      }
+      return { text: `${text}
+
+${await openPane($)}` }
+    } catch (err) {
+      return { text: `목록을 읽지 못했습니다: ${String(err)}` }
+    }
+  })
+
+  // The model's tool.
+  on('tool.call', { tool: TOOL }, async ($, e) => {
+    try {
+      return { result: await handle($, coerce(e as Record<string, unknown>)) }
+    } catch (err) {
+      return { result: `실패: ${String(err)}` }
+    }
+  })
+
+  // Automatic capture of AskUserQuestion: pending before, removed once answered.
+  on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
+    const questions = (e.questions ?? []).map(q => q.question).filter(Boolean)
+    try {
+      await mutate($, d => {
+        let doc = d
+        for (const q of questions) doc = addDecision(doc, q).doc
+        return { doc, out: null }
+      })
+    } catch (err) {
+      $.ui.log(`open-items: capture failed: ${String(err)}`, { to: 'debug' })
+    }
+
+    const ran = await next(e)
+
+    try {
+      // Only a result that carries a non-empty answer for the question clears it.
+      // A dismissed dialog (deny / error / no answers) leaves it pending.
+      if (ran.deny === undefined && ran.isError !== true) {
+        const answers = (ran.result as { answers?: Record<string, unknown> } | undefined)?.answers
+        const answered = questions.filter(q => {
+          const a = answers?.[q]
+          return typeof a === 'string' && a.trim() !== ''
+        })
+        if (answered.length > 0) await mutate($, d => ({ doc: removeExact(d, answered), out: null }))
+      }
+    } catch (err) {
+      $.ui.log(`open-items: clearing answers failed: ${String(err)}`, { to: 'debug' })
+    }
+    return ran
+  })
+
+  // Reminder as hidden context after the prompt (a new row at the end of the
+  // thread), not a system-prompt section: a section is fixed for a thread.
+  on('prompt.submit', async ($, e, next) => {
+    if (e.command !== undefined || e.isMeta) return next(e)
+    const notes: string[] = []
+    try {
+      const note = reminder(await refresh($))
+      if (note !== null) notes.push(note)
+      // Other sessions' lists: offered on this session's first prompt only.
+      const cur = await load($)
+      if (!hinted.has(cur.id)) {
+        hinted.add(cur.id)
+        const hint = hintLine(await otherLists($, cur))
+        if (hint !== null) notes.push(hint)
+      }
+    } catch (err) {
+      $.ui.log(`open-items: reminder skipped: ${String(err)}`, { to: 'debug' })
+    }
+    return next(notes.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...notes] })
+  })
+
+  // Pick up hand edits to the file between prompts.
+  on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined) await refresh($).catch(() => undefined)
+    return next(e)
+  })
+
+  // The person closing the pane (mark or key) means: do not auto-open it again.
+  on('ui.close', async ($, e, next) => {
+    const ran = await next(e)
+    if (e.id === PANE) {
+      if (e.origin.kind === 'person') await update($, pane, f => ({ ...f, isDismissed: true }))
+      await syncPane($).catch(() => false)
+    }
+    return ran
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const doc = await read($, view)
+    const { Box, Text } = $.ui.resolve(e)
+
+    if (isBlank(doc)) return <Text dimColor>열린 항목이 없습니다.</Text>
+
+    const p = progress(doc)
+    const lines = paneLines(doc)
+    const n = doc.decisions.length
+    return (
+      <Box flexDirection="column">
+        {doc.focus !== '' && (
+          <Box flexDirection="column">
+            <Text bold>하던 일</Text>
+            <Text>{doc.focus}</Text>
+          </Box>
+        )}
+        {doc.plan.length > 0 && (
+          <Box flexDirection="column" marginTop={doc.focus !== '' ? 1 : 0}>
+            <Text bold>{`계획  ${p.done}/${p.total}  ${bar(p.done, p.total)}`}</Text>
+            {lines.map(l => {
+              const text = `${'  '.repeat(l.depth)}${l.text}`
+              return l.kind === 'next' ? (
+                <Text bold color="success">{text}</Text>
+              ) : l.kind === 'todo' ? (
+                <Text>{text}</Text>
+              ) : (
+                <Text dimColor>{text}</Text>
+              )
+            })}
+          </Box>
+        )}
+        <Box flexDirection="column" marginTop={doc.focus !== '' || doc.plan.length > 0 ? 1 : 0}>
+          {n > 0 ? (
+            <Text bold color="warning">{`사용자 결정 대기 ${n}건`}</Text>
+          ) : (
+            <Text bold>사용자 결정 대기</Text>
+          )}
+          {n === 0 && <Text dimColor>없음</Text>}
+          {doc.decisions.map((t, i) => (
+            <Text>{`${i + 1}. ${t}`}</Text>
+          ))}
+        </Box>
+        {doc.deferred.length > 0 && (
+          <Box flexDirection="column" marginTop={1}>
+            <Text bold>{`미룬 일 ${doc.deferred.length}건`}</Text>
+            {doc.deferred.map((t, i) => (
+              <Text>{`${i + 1}. ${t}`}</Text>
+            ))}
+          </Box>
+        )}
+      </Box>
+    )
+  })
+
+  // One row per plugin: token-weather's own AbovePrompt row is drawn beside this one.
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const doc = await read($, view)
+    const flags = await read($, pane)
+    // The same facts are in the pane while it is drawn: show the band only otherwise.
+    if (e.props.hasSurvey || isEmpty(doc) || flags.isPlaced) return next(e)
+
+    const { Box, Text } = $.ui.resolve(e)
+    const b = bandParts(doc, e.props.bodyColumns)
+    const lead = b.focus !== '' || b.plan !== ''
+    const mid = lead && b.decisions !== ''
+
+    return (
+      <Box>
+        {b.focus !== '' && <Text>{b.focus}</Text>}
+        {b.focus !== '' && b.plan !== '' && <Text>{'  '}</Text>}
+        {b.plan !== '' && <Text dimColor>{b.plan}</Text>}
+        {mid && <Text dimColor> │ </Text>}
+        {b.decisions !== '' && (
+          <Text bold color="warning">
+            {b.decisions}
+          </Text>
+        )}
+        {b.deferred !== '' && (lead || b.decisions !== '') && <Text dimColor> │ </Text>}
+        {b.deferred !== '' && <Text dimColor>{b.deferred}</Text>}
+      </Box>
+    )
+  })
+}

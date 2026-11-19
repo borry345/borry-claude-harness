@@ -1,0 +1,626 @@
+// Pure helpers for OPEN_ITEMS.md: parse, serialise, plan tree, combined-call
+// application, formatting. No `$` access here, so everything is testable alone.
+
+export type Node = { text: string; isDone: boolean; children: Node[] }
+export type Doc = { focus: string; plan: Node[]; decisions: string[]; deferred: string[] }
+export type Eol = '\r\n' | '\n'
+
+export const EMPTY: Doc = { focus: '', plan: [], decisions: [], deferred: [] }
+export const emptyDoc = (): Doc => ({ focus: '', plan: [], decisions: [], deferred: [] })
+
+export const H_TITLE = '# 진행 상황'
+export const H_FOCUS = '## 지금 하던 일'
+export const H_PLAN = '## 계획'
+export const H_DECISIONS = '## 사용자 결정 대기'
+export const H_DEFERRED = '## 미룬 일'
+
+const PLACEHOLDERS = new Set(['', '-', '없음', '(없음)', '<없음>'])
+const SEP = ' › '
+
+export const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
+
+export const detectEol = (text: string): Eol =>
+  text.includes('\r\n') ? '\r\n' : '\n'
+
+// ---------------------------------------------------------------- tree basics
+
+// A parent is done exactly when all its children are; leaves keep their own flag.
+export function norm(nodes: readonly Node[]): Node[] {
+  return nodes.map(n => {
+    const children = norm(n.children)
+    return {
+      text: n.text,
+      children,
+      isDone: children.length > 0 ? children.every(c => c.isDone) : n.isDone,
+    }
+  })
+}
+
+const setAllDone = (n: Node): Node => ({
+  ...n,
+  isDone: true,
+  children: n.children.map(setAllDone),
+})
+
+export const leafStats = (nodes: readonly Node[]): { done: number; total: number } => {
+  let done = 0
+  let total = 0
+  const walk = (list: readonly Node[]) => {
+    for (const n of list) {
+      if (n.children.length > 0) walk(n.children)
+      else {
+        total += 1
+        if (n.isDone) done += 1
+      }
+    }
+  }
+  walk(nodes)
+  return { done, total }
+}
+
+export const progress = (d: Doc): { done: number; total: number } => leafStats(d.plan)
+
+export type Current = { id: string; path: string[] }
+
+// The first undone leaf in plan order.
+export function current(d: Doc): Current | undefined {
+  const walk = (list: readonly Node[], prefix: number[], path: string[]): Current | undefined => {
+    for (let i = 0; i < list.length; i++) {
+      const n = list[i] as Node
+      const ids = [...prefix, i + 1]
+      const p = [...path, n.text]
+      if (n.children.length > 0) {
+        const hit = walk(n.children, ids, p)
+        if (hit) return hit
+      } else if (!n.isDone) {
+        return { id: ids.join('.'), path: p }
+      }
+    }
+    return undefined
+  }
+  return walk(d.plan, [], [])
+}
+
+export const currentText = (d: Doc): string | undefined => current(d)?.path.join(SEP)
+
+// A plan with every leaf done counts as empty (it stays in the file).
+export const isEmpty = (d: Doc): boolean =>
+  d.focus === '' && current(d) === undefined && d.decisions.length === 0 && d.deferred.length === 0
+
+// Only a wholly blank doc gets the pane's hint.
+export const isBlank = (d: Doc): boolean =>
+  d.focus === '' && d.plan.length === 0 && d.decisions.length === 0 && d.deferred.length === 0
+
+function nodeAt(plan: readonly Node[], id: string): { list: Node[]; index: number } | undefined {
+  const parts = id.split('.').map(Number)
+  if (parts.length === 0 || parts.some(p => !Number.isInteger(p) || p < 1)) return undefined
+  let list = plan as Node[]
+  for (let k = 0; k < parts.length; k++) {
+    const i = (parts[k] as number) - 1
+    const n = list[i]
+    if (!n) return undefined
+    if (k === parts.length - 1) return { list, index: i }
+    list = n.children
+  }
+  return undefined
+}
+
+const cloneTree = (nodes: readonly Node[]): Node[] =>
+  nodes.map(n => ({ ...n, children: cloneTree(n.children) }))
+
+// ------------------------------------------------------------- parse / write
+
+type Entry = { indent: number; text: string; isChecked: boolean }
+
+const indentOf = (ws: string): number => ws.replace(/\t/g, '    ').length
+
+function build(entries: readonly Entry[]): Node[] {
+  const root: Node[] = []
+  const stack: { indent: number; node: Node }[] = []
+  for (const e of entries) {
+    while (stack.length > 0 && (stack[stack.length - 1] as { indent: number }).indent >= e.indent) stack.pop()
+    const node: Node = { text: e.text, isDone: e.isChecked, children: [] }
+    const top = stack[stack.length - 1]
+    ;(top ? top.node.children : root).push(node)
+    stack.push({ indent: e.indent, node })
+  }
+  return root
+}
+
+// Tolerant parse: any bullet style, optional checkbox, tabs or 2-4 space
+// indents, unknown sections and stray lines ignored. Checked decisions and
+// deferred items are dropped (resolved); checked plan nodes are kept.
+// Both the old and the new title are accepted.
+export function parse(raw: string): Doc {
+  const text = raw.startsWith('﻿') ? raw.slice(1) : raw
+  const doc = emptyDoc()
+  const planEntries: Entry[] = []
+  let section: 'focus' | 'plan' | 'decisions' | 'deferred' | null = null
+
+  for (const line of text.split(/\r?\n/)) {
+    const head = /^\s*#{1,6}\s+(.*)$/.exec(line)
+    if (head) {
+      const title = head[1] ?? ''
+      section = title.includes('계획')
+        ? 'plan'
+        : title.includes('지금') || title.includes('하던')
+          ? 'focus'
+          : title.includes('결정')
+            ? 'decisions'
+            : title.includes('미룬')
+              ? 'deferred'
+              : null
+      continue
+    }
+    if (section === null) continue
+
+    const bullet = /^(\s*)[-*+]\s+(?:\[([ xX]?)\]\s*)?(.*)$/.exec(line)
+    const isChecked = bullet !== null && (bullet[2] === 'x' || bullet[2] === 'X')
+    const body = oneLine(bullet ? (bullet[3] ?? '') : line)
+    if (PLACEHOLDERS.has(body)) continue
+
+    if (section === 'plan') {
+      if (bullet) planEntries.push({ indent: indentOf(bullet[1] ?? ''), text: body, isChecked })
+    } else if (isChecked) {
+      continue
+    } else if (section === 'focus') {
+      if (doc.focus === '') doc.focus = body
+    } else if (bullet) {
+      doc[section].push(body)
+    }
+  }
+  doc.plan = norm(build(planEntries))
+  return doc
+}
+
+function planLines(nodes: readonly Node[], depth: number, out: string[]): void {
+  for (const n of nodes) {
+    out.push(`${'  '.repeat(depth)}- [${n.isDone ? 'x' : ' '}] ${n.text}`)
+    planLines(n.children, depth + 1, out)
+  }
+}
+
+export function serialise(doc: Doc, eol: Eol): string {
+  const lines: string[] = [H_TITLE, '', H_FOCUS]
+  if (doc.focus !== '') lines.push(`- ${doc.focus}`)
+  lines.push('', H_PLAN)
+  planLines(doc.plan, 0, lines)
+  lines.push('', H_DECISIONS)
+  for (const t of doc.decisions) lines.push(`- [ ] ${t}`)
+  lines.push('', H_DEFERRED)
+  for (const t of doc.deferred) lines.push(`- [ ] ${t}`)
+  return lines.join(eol) + eol
+}
+
+// ------------------------------------------------------------------ mutations
+
+export const setFocus = (doc: Doc, text: string): Doc => ({ ...doc, focus: oneLine(text) })
+
+// "a\n  b\nc" -> tree. Optional bullets and [x] marks are tolerated.
+export function parseOutline(outline: string): Node[] {
+  const entries: Entry[] = []
+  for (const line of outline.split(/\r?\n/)) {
+    const m = /^(\s*)(?:[-*+]\s+)?(?:\[([ xX]?)\]\s*)?(.*)$/.exec(line)
+    const body = oneLine(m?.[3] ?? '')
+    if (body === '') continue
+    entries.push({
+      indent: indentOf(m?.[1] ?? ''),
+      text: body,
+      isChecked: m?.[2] === 'x' || m?.[2] === 'X',
+    })
+  }
+  return build(entries)
+}
+
+const keyOf = (path: readonly string[]): string => path.join('\u0001')
+
+function doneKeys(nodes: readonly Node[], prefix: string[], out: Set<string>): Set<string> {
+  for (const n of nodes) {
+    const p = [...prefix, n.text]
+    if (n.isDone) out.add(keyOf(p))
+    doneKeys(n.children, p, out)
+  }
+  return out
+}
+
+function restoreDone(nodes: Node[], prefix: string[], keys: ReadonlySet<string>): void {
+  for (const n of nodes) {
+    const p = [...prefix, n.text]
+    if (n.children.length === 0 && keys.has(keyOf(p))) n.isDone = true
+    restoreDone(n.children, p, keys)
+  }
+}
+
+// Replaces the whole plan; a node whose full path text is unchanged keeps its done state.
+export function setPlan(doc: Doc, outline: string): Doc {
+  const keep = doneKeys(doc.plan, [], new Set())
+  const tree = parseOutline(outline)
+  restoreDone(tree, [], keep)
+  return { ...doc, plan: norm(tree) }
+}
+
+// Lines of "<id>: text" (appended under that node) or "text" (top level).
+export function addNodes(doc: Doc, spec: string): { doc: Doc; errors: string[] } {
+  const errors: string[] = []
+  const plan = cloneTree(doc.plan)
+  for (const raw of spec.split(/\r?\n/)) {
+    const line = oneLine(raw)
+    if (line === '') continue
+    const m = /^(\d+(?:\.\d+)*)\s*:\s*(.+)$/.exec(line)
+    const text = m ? (m[2] as string) : line
+    let siblings = plan
+    if (m) {
+      const at = nodeAt(plan, m[1] as string)
+      if (!at) {
+        errors.push(`add ${m[1]}번 없음`)
+        continue
+      }
+      siblings = (at.list[at.index] as Node).children
+    }
+    siblings.push({ text, isDone: false, children: [] })
+  }
+  return { doc: { ...doc, plan: norm(plan) }, errors }
+}
+
+const tokens = (s: string): string[] => s.split(/[\s,]+/).filter(Boolean)
+
+// Marks nodes done by id ("1.1 3"); a parent takes its whole subtree with it.
+export function markDone(doc: Doc, ids: string): { doc: Doc; errors: string[] } {
+  const errors: string[] = []
+  const plan = cloneTree(doc.plan)
+  for (const id of tokens(ids)) {
+    const at = nodeAt(plan, id)
+    if (!at) {
+      errors.push(`done ${id}번 없음`)
+      continue
+    }
+    at.list[at.index] = setAllDone(at.list[at.index] as Node)
+  }
+  return { doc: { ...doc, plan: norm(plan) }, errors }
+}
+
+// Removes the 1-based entries named in `ids` from a list (indices as the model last saw them).
+function removeIndexes(list: readonly string[], ids: string, label: string): { list: string[]; errors: string[] } {
+  const errors: string[] = []
+  const drop = new Set<number>()
+  for (const t of tokens(ids)) {
+    const n = Number(t)
+    if (!Number.isInteger(n) || n < 1 || n > list.length) errors.push(`${label} ${t}번 없음`)
+    else drop.add(n - 1)
+  }
+  return { list: list.filter((_, i) => !drop.has(i)), errors }
+}
+
+export function addDecision(doc: Doc, text: string): { doc: Doc; isAdded: boolean } {
+  const t = oneLine(text)
+  if (t === '' || doc.decisions.includes(t)) return { doc, isAdded: false }
+  return { doc: { ...doc, decisions: [...doc.decisions, t] }, isAdded: true }
+}
+
+export function removeExact(doc: Doc, texts: readonly string[]): Doc {
+  const drop = new Set(texts.map(oneLine))
+  return { ...doc, decisions: doc.decisions.filter(t => !drop.has(t)) }
+}
+
+const lines = (s: string): string[] => s.split(/\r?\n/).map(oneLine).filter(Boolean)
+
+export type Input = {
+  focus?: string
+  plan?: string
+  add?: string
+  done?: string
+  ask?: string
+  answered?: string
+  defer?: string
+  drop?: string
+  adopt?: string
+  show?: boolean
+}
+
+export const isWrite = (i: Input): boolean =>
+  (['focus', 'plan', 'add', 'done', 'ask', 'answered', 'defer', 'drop'] as const).some(
+    k => typeof i[k] === 'string',
+  )
+
+// One combined call. Order: focus, plan, add, done, answered, drop, ask, defer.
+// answered/drop numbers are the indices the model saw before this call.
+export function applyInput(start: Doc, input: Input): { doc: Doc; errors: string[] } {
+  let doc = start
+  const errors: string[] = []
+  if (typeof input.focus === 'string') doc = setFocus(doc, input.focus)
+  if (typeof input.plan === 'string') doc = setPlan(doc, input.plan)
+  if (typeof input.add === 'string') {
+    const r = addNodes(doc, input.add)
+    doc = r.doc
+    errors.push(...r.errors)
+  }
+  if (typeof input.done === 'string') {
+    const r = markDone(doc, input.done)
+    doc = r.doc
+    errors.push(...r.errors)
+  }
+  if (typeof input.answered === 'string') {
+    const r = removeIndexes(doc.decisions, input.answered, 'answered')
+    doc = { ...doc, decisions: r.list }
+    errors.push(...r.errors)
+  }
+  if (typeof input.drop === 'string') {
+    const r = removeIndexes(doc.deferred, input.drop, 'drop')
+    doc = { ...doc, deferred: r.list }
+    errors.push(...r.errors)
+  }
+  if (typeof input.ask === 'string') for (const q of lines(input.ask)) doc = addDecision(doc, q).doc
+  if (typeof input.defer === 'string') {
+    for (const t of lines(input.defer)) if (!doc.deferred.includes(t)) doc = { ...doc, deferred: [...doc.deferred, t] }
+  }
+  return { doc, errors }
+}
+
+// ----------------------------------------------------------------- text out
+
+// The default one-line tool result.
+export function summary(doc: Doc, errors: readonly string[] = []): string {
+  const p = progress(doc)
+  const cur = current(doc)
+  const parts: string[] = []
+  if (p.total > 0) {
+    parts.push(cur ? `진행 ${p.done}/${p.total} ▸ ${cur.id} ${cur.path[cur.path.length - 1]}` : `진행 ${p.done}/${p.total} 완료`)
+  }
+  parts.push(`결정 ${doc.decisions.length}`, `미룸 ${doc.deferred.length}`)
+  if (errors.length > 0) parts.push(`오류: ${errors.join(', ')}`)
+  return parts.join(' | ')
+}
+
+function treeText(nodes: readonly Node[], prefix: number[], out: string[]): void {
+  nodes.forEach((n, i) => {
+    const ids = [...prefix, i + 1]
+    const kids = leafStats([n])
+    const count = n.children.length > 0 ? ` (${kids.done}/${kids.total})` : ''
+    out.push(`${'  '.repeat(prefix.length + 1)}${ids.join('.')} ${n.isDone ? '✔' : '☐'} ${n.text}${count}`)
+    treeText(n.children, ids, out)
+  })
+}
+
+// Full list as text, for `show` and for /open-items.
+export function formatList(doc: Doc): string {
+  const out = [`지금 하던 일: ${doc.focus === '' ? '(없음)' : doc.focus}`]
+  const p = progress(doc)
+  out.push(p.total === 0 ? '계획 없음' : `계획 진행 ${p.done}/${p.total}`)
+  treeText(doc.plan, [], out)
+  out.push(`사용자 결정 대기 ${doc.decisions.length}건`)
+  doc.decisions.forEach((t, i) => out.push(`  ${i + 1}. ${t}`))
+  out.push(`미룬 일 ${doc.deferred.length}건`)
+  doc.deferred.forEach((t, i) => out.push(`  ${i + 1}. ${t}`))
+  return out.join('\n')
+}
+
+// At most 3 lines for the model: focus, progress with current path, first decision.
+// Null when nothing is open (a deferred-only list adds nothing here).
+export function reminder(doc: Doc): string | null {
+  const out: string[] = []
+  if (doc.focus !== '') out.push(`하던 일: ${cut(doc.focus, 100)}`)
+  const cur = current(doc)
+  if (cur) {
+    const p = progress(doc)
+    out.push(`진행 ${p.done}/${p.total} ▸ ${cut(cur.path.join(SEP), 100)}`)
+  }
+  if (doc.decisions.length > 0) {
+    const more = doc.decisions.length > 1 ? ` (+${doc.decisions.length - 1})` : ''
+    out.push(`결정 대기 ${doc.decisions.length}건: ${cut(doc.decisions[0] as string, 80)}${more}`)
+  }
+  if (out.length === 0) return null
+  out[0] = `[미결] ${out[0]}`
+  return out.slice(0, 3).join('\n')
+}
+
+const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
+
+// ------------------------------------------------------------- pane rows
+
+export type PaneLine = {
+  depth: number
+  text: string
+  kind: 'done' | 'next' | 'todo' | 'collapsed'
+}
+
+// The pane's plan lines. Fully done parents are one dim line; the parent holding
+// the current leaf is expanded; other parents are one line with their leaf count.
+// Older done top-level steps beyond the last `keepDone` fold into one line.
+export function paneLines(doc: Doc, keepDone = 3): PaneLine[] {
+  const cur = current(doc)
+  const out: PaneLine[] = []
+  const hasCurrent = (n: Node, ids: number[]): boolean => {
+    if (!cur) return false
+    const id = ids.join('.')
+    return cur.id === id || cur.id.startsWith(`${id}.`)
+  }
+  const emit = (n: Node, ids: number[], depth: number): void => {
+    const s = leafStats([n])
+    if (n.children.length === 0) {
+      const isNext = cur?.id === ids.join('.')
+      out.push({
+        depth,
+        text: `${n.isDone ? '✔' : isNext ? '▸' : '☐'} ${n.text}`,
+        kind: n.isDone ? 'done' : isNext ? 'next' : 'todo',
+      })
+      return
+    }
+    const label = `${n.text} (${s.done}/${s.total})`
+    if (n.isDone) out.push({ depth, text: `✔ ${label}`, kind: 'done' })
+    else if (!hasCurrent(n, ids)) out.push({ depth, text: `☐ ${label}`, kind: 'todo' })
+    else {
+      out.push({ depth, text: `☐ ${label}`, kind: 'todo' })
+      n.children.forEach((c, i) => emit(c, [...ids, i + 1], depth + 1))
+    }
+  }
+  const doneTop: number[] = []
+  doc.plan.forEach((n, i) => {
+    if (n.isDone) doneTop.push(i)
+  })
+  const kept = new Set(doneTop.slice(Math.max(0, doneTop.length - keepDone)))
+  const collapsed = doneTop.length - kept.size
+  if (collapsed > 0) out.push({ depth: 0, text: `… 완료 ${collapsed}단계`, kind: 'collapsed' })
+  doc.plan.forEach((n, i) => {
+    if (n.isDone && !kept.has(i)) return
+    emit(n, [i + 1], 0)
+  })
+  return out
+}
+
+export function bar(done: number, total: number, width = 10): string {
+  const filled = total === 0 ? 0 : Math.round((done / total) * width)
+  return '█'.repeat(filled) + '░'.repeat(width - filled)
+}
+
+// ------------------------------------------------------------- band layout
+
+// Terminal cells of a string: CJK and other wide characters count two.
+export function cells(s: string): number {
+  let n = 0
+  for (const ch of s) {
+    const c = ch.codePointAt(0) ?? 0
+    n += c >= 0x1100 && (c <= 0x115f || (c >= 0x2e80 && c <= 0xa4cf) || (c >= 0xac00 && c <= 0xd7a3) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff00 && c <= 0xff60) || c >= 0x1f300) ? 2 : 1
+  }
+  return n
+}
+
+export function fit(s: string, max: number): string {
+  if (cells(s) <= max) return s
+  let out = ''
+  for (const ch of s) {
+    if (cells(out + ch) > Math.max(1, max - 1)) break
+    out += ch
+  }
+  return out + '…'
+}
+
+// Shortens a path "a › b › c" to fit: whole, then "… › c", then c cut.
+export function fitPath(path: readonly string[], max: number): string {
+  const whole = path.join(SEP)
+  if (cells(whole) <= max) return whole
+  const leaf = path[path.length - 1] ?? ''
+  const tail = path.length > 1 ? `…${SEP}${leaf}` : leaf
+  return cells(tail) <= max ? tail : fit(leaf, max)
+}
+
+export type BandParts = {
+  focus: string // "" when absent
+  plan: string // "" when absent: "진행 4/9 ▸ 요리하기 › 레시피 확인하기"
+  decisions: string // never cut
+  deferred: string
+}
+
+// Lays the band line out in `columns` cells: focus and the current path are
+// cut first, then the deferred count is dropped; the decisions count is never cut.
+export function bandParts(doc: Doc, columns: number): BandParts {
+  const FOCUS = '하던 일: '
+  const SEPR = ' │ '
+  const cur = current(doc)
+  const p = progress(doc)
+  const decisions = doc.decisions.length > 0 ? `결정 대기 ${doc.decisions.length}건` : ''
+  let deferred = doc.deferred.length > 0 ? `미룬 일 ${doc.deferred.length}건` : ''
+  const planHead = cur ? `진행 ${p.done}/${p.total}` : ''
+  const nextLabel = cur ? ' ▸ ' : ''
+
+  const fixed = (withDeferred: boolean): number => {
+    const lead =
+      (doc.focus !== '' ? cells(FOCUS) : 0) +
+      (doc.focus !== '' && cur ? 2 : 0) +
+      (cur ? cells(planHead) + cells(nextLabel) : 0)
+    let n = lead
+    if (decisions !== '') n += (lead > 0 ? cells(SEPR) : 0) + cells(decisions)
+    if (withDeferred && deferred !== '') n += (n > 0 ? cells(SEPR) : 0) + cells(deferred)
+    return n
+  }
+
+  let room = columns - fixed(true) - 1
+  const need = (doc.focus !== '' ? 4 : 0) + (cur ? 4 : 0)
+  if (room < need) {
+    deferred = ''
+    room = columns - fixed(false) - 1
+  }
+  room = Math.max(room, 0)
+
+  let focus = doc.focus
+  let path = ''
+  if (focus !== '' && cur) {
+    const f = Math.min(cells(focus), Math.max(3, Math.floor(room / 2)))
+    focus = fit(focus, f)
+    path = fitPath(cur.path, Math.max(3, room - cells(focus)))
+  } else if (focus !== '') {
+    focus = fit(focus, Math.max(3, room))
+  } else if (cur) {
+    path = fitPath(cur.path, Math.max(3, room))
+  }
+
+  return {
+    focus: focus === '' ? '' : `${FOCUS}${focus}`,
+    plan: cur ? `${planHead}${nextLabel}${path}` : '',
+    decisions,
+    deferred,
+  }
+}
+
+// ------------------------------------------------------- per-session files
+
+export const DIR = 'OPEN_ITEMS'
+export const LEGACY_STEM = 'OPEN_ITEMS'
+
+export const idPrefix = (id: string): string => id.slice(0, 8)
+
+const pad2 = (n: number): string => String(n).padStart(2, '0')
+
+// `<YYYY-MM-DD>-<first 8 chars of the id>.md`, date in the given Date's local time.
+export const sessionFileName = (date: Date, id: string): string =>
+  `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}-${idPrefix(id)}.md`
+
+export const isAdopted = (name: string): boolean => name.endsWith('.adopted.md')
+
+export const stemOf = (name: string): string => name.replace(/\.md$/, '')
+
+// This session's file among the names, found by its id suffix (the date may be old).
+export function findOwnFile(names: readonly string[], id: string): string | undefined {
+  const suffix = `-${idPrefix(id)}.md`
+  return names.filter(n => n.endsWith(suffix) && !isAdopted(n)).sort()[0]
+}
+
+// Whether a list still has work: an undone leaf, a decision, or a deferred item.
+export const hasOpen = (d: Doc): boolean =>
+  current(d) !== undefined || d.decisions.length > 0 || d.deferred.length > 0
+
+export type OtherList = { stem: string; doc: Doc }
+
+// Other sessions' lists with open items: no .adopted.md, newest file name first
+// (the old root file last), at most `max`. `total` counts all that qualify.
+export function pickOthers(
+  lists: readonly OtherList[],
+  max = 3,
+): { shown: OtherList[]; total: number } {
+  const open = lists.filter(l => hasOpen(l.doc) && !isAdopted(`${l.stem}.md`))
+  const rank = (l: OtherList): number => (l.stem === LEGACY_STEM ? 1 : 0)
+  open.sort((a, b) => rank(a) - rank(b) || (a.stem < b.stem ? 1 : a.stem > b.stem ? -1 : 0))
+  return { shown: open.slice(0, max), total: open.length }
+}
+
+// One line for the model and for /open-items; null when nothing is on offer.
+export function hintLine(lists: readonly OtherList[]): string | null {
+  const { shown, total } = pickOthers(lists)
+  if (total === 0) return null
+  const items = shown.map(l => {
+    const p = progress(l.doc)
+    const bits: string[] = []
+    if (p.total > 0) bits.push(`진행 ${p.done}/${p.total}`)
+    if (l.doc.decisions.length > 0) bits.push(`결정 ${l.doc.decisions.length}`)
+    if (l.doc.deferred.length > 0) bits.push(`미룸 ${l.doc.deferred.length}`)
+    return `${l.stem} (${bits.join(', ')})`
+  })
+  const more = total > shown.length ? ` 외 ${total - shown.length}개` : ''
+  return `이전 목록 ${total}개에 열린 항목이 있습니다: ${items.join(', ')}${more} — 이어받으려면 adopt`
+}
+
+// The adopt target: the exact stem or the 8-char id; never an adopted file.
+export function resolveAdopt(stems: readonly string[], key: string): string | undefined {
+  const k = key.trim().replace(/\.md$/, '')
+  if (k === '') return undefined
+  return stems.find(s => s === k) ?? stems.find(s => s.endsWith(`-${k}`) && k.length >= 4)
+}

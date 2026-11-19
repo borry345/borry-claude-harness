@@ -280,6 +280,7 @@ def check_placement(skills):
                 or (len(parts) == 3 and parts[:2] == [".claude", "agents"])
                 or (len(parts) == 4 and parts[:2] == [".claude", "skills"] and name == "SKILL.md")
                 or (len(parts) == 2 and parts[0] == "reviews" and REVIEW_NAME.match(name))
+                or (len(parts) == 3 and parts[0] == "plugins" and name == "README.md")
             )
             if not allowed:
                 errors.append("%s: 허용 목록 밖의 md 파일이다" % rel)

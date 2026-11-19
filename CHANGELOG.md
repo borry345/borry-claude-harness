@@ -56,6 +56,20 @@
 - **참조 정리**: 없어진 절을 가리키던 6곳(`CLAUDE.md` 3, `team-lead.md`, `tech-spec-writer.md`, `smoke-round`)과 `README.md` 문서 표 1곳을 새 위치로 고쳤다. `CLAUDE.md`의 빈 행("대화 방식 — 아직 정의 안 됨")을 지웠다.
 - **남은 BUDGET**: 작은 스킬 4개(`pm-session`·`release-review`·`smoke-round`·`tester-round`), 에이전트 정의 4개의 같은 5줄 문단, 뜻이 같은 중복 2건(`tester.md`·`team-lead.md`·`tester-round`의 PJT4 비용 근거). 에이전트 정의의 문장을 줄이는 일이라 다음 묶음으로 넘긴다. 3단계 — 남은 271줄과 `HANDOFF.md`·`CODING_GUIDE.md`를 기준에 맞춰 다시 쓰기(두 단계를 거친 참조 `HANDOFF.md`·`CODING_GUIDE.md`·`README.md`·에이전트 정의의 `ORCHESTRATION.md` "…" 표기 정리 포함).
 
+### r1 검토 반영 (2026-11-19, 미시험)
+
+- **"수정 필요" 5건**(커밋 `5bc7adb`, 근거 `reviews/2026-11-18-unreleased-r1-review.md`): 줄바꿈 훅이 기존 파일을 건드리지 않고 새 파일만 이웃에 맞춘다(`tool_response.type == "create"`, 실측) / 지시서 검사에서 제목 하나가 블록 하나만 채운다 / `ORCHESTRATION.md` "현재 상태만 쓴다"의 범위를 명세·설계 문서로 좁히고 `DECISIONS.md` 갱신을 되살렸다 / `tester.md`의 `description`을 따옴표로 감쌌고 린트가 따옴표 없는 `: `를 ERROR로 잡는다(`tester`만 에이전트 목록에 없던 증상의 유력한 원인 — 새 세션에서 확인 전) / `spec-writer.md`의 깨진 참조.
+
+### 플러그인 2개 추가 (2026-11-19, 미시험 — 사용자가 터미널에서 동작만 확인)
+
+하네스 저장소가 플러그인 설치 목록(`.claude-plugin/marketplace.json`, 이름 `borry-claude-harness`)을 겸한다. 두 플러그인은 본체와 따로 설치한다(`claude plugin marketplace add <저장소>` → `claude plugin install <이름>@borry-claude-harness`). 화면을 그리는 훅 모듈(TypeScript)이라 Claude Code 2.1.287 이상이 필요하다. 구현은 sonnet 하위 에이전트, 검증은 PM이 화면 없는 세션과 `claude plugin test`로 했다.
+
+- **`plugins/open-items`** — 계획(계층 목록)·사용자 결정 대기·미룬 일을 세션별 파일(`OPEN_ITEMS/<날짜>-<세션 ID 8자>.md`)에 두고, 옆 패널과 입력창 위 한 줄로 사용자에게 보이며, 열린 항목이 있으면 메시지마다 3줄 이내로 PM에게 다시 알린다. PM용 도구 `open_items` 하나(여러 필드를 한 호출에, 결과는 한 줄, 설명+형식 514자). 선택지 창으로 물은 질문은 자동 등록된다. 이전 세션의 목록은 자동으로 이어받지 않고 `adopt`로 가져온다. 근거: 사용자 결정이 답 없이 넘어가는 일, 긴 부연 뒤 본래 작업으로 돌아오지 못하는 일, 사용자가 PM의 진행 상황을 한눈에 볼 수 없는 것(2026-11-19 사용자). `/open-items`로 패널을 연다. 테스트 18건.
+- **`plugins/doc-gate`** — 지시 문서(필수 읽기 4개, `.claude/agents/`, `.claude/skills/`, `.claude/settings.json`)를 편집 도구로 직접 고치지 못하게 막고, PM이 `doc_gate` 도구로 제안하면(파일·줄 번호·그 줄의 앞 글자·새 문장·이유) 사용자에게 질문 창이 바로 떠서 건별로 승인·거절한다. 승인된 것만 모드가 쓴다. 기존 문장은 모드가 디스크에서 읽어 보여 주므로 PM이 다시 쓰지 않고, 결과는 한 줄로 돌아온다(설명+형식 502자). 6줄을 넘는 수정은 요약과 두 파일 경로만 보여 편집기에서 비교하게 한다. 화면이 없으면 아무것도 적용하지 않는다. 하위 에이전트는 제안할 수 없다. 근거: "줄 수보다 무엇을 더하고 지우고 고칠지의 판단이 중요하고, 그 판단에는 사용자 승인이 걸려야 한다"(2026-11-19 사용자) — r1 수정 때 PM이 `ORCHESTRATION.md` 규칙 두 줄을 먼저 고치고 나서 보였다. 테스트 28건.
+- **아직 하지 않은 것**: 설정의 거부 규칙(셸 명령·스크립트로 쓰는 길은 `doc-gate`가 막지 못한다), 승인 기록 대조 검사, 두 플러그인을 함께 켰을 때 `doc-gate`의 승인 질문이 `open-items`의 결정 대기에 남는지 확인, 설치 스크립트·`README.md`·`CLAUDE.md` 지도에 플러그인 안내 추가.
+- **린트·훅**: `plugins/<이름>/README.md`를 허용 위치로 등록했다(`scripts/lint-harness.py`, `scripts/harness-hook.py`).
+- **실제 터미널에서 찾은 결함 1건**: `doc-gate`가 스스로 여는 패널은 터미널 144칸 미만에서 자리를 잡지 못하는데 이를 "화면 없음"으로 처리해 제안을 버렸다. 화면 없는 실행으로는 드러나지 않았고 사용자의 시험에서 나왔다. 질문 창 방식으로 바꿔 폭과 무관하게 뜬다.
+
 ## [0.2.3] - 2026-11-02
 
 PJT06(JETANK AGV, Jetson Nano, Python 3.6, `embepjt` 커밋 `1576482`까지) 실운행으로 시험했다. 새 에이전트가 없고 기존 규칙·스킬 보강(새 스킬 `smoke-round` 포함)이라 PATCH다. 릴리스 교차검증은 `reviews/2026-11-02-*` 3문서(r1 수정 필요 5·확인 권장 6 → r2 전건 적용 → r3 무조건 서명). 아래 소절 제목의 "미시험"은 각 항목을 **추가한 시점**의 상태이고, 이 릴리스에서는 전부 시험을 거쳤다.
