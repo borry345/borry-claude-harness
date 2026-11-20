@@ -50,7 +50,6 @@ The PM will give you:
 
 # Runaway prevention
 
-- Log every integration round to `RUN_LOG.md` at the project root: one line with timestamp, the feature IDs handled, and the round number (read the file first to know the current count). The `tester` invocations themselves are logged by the PM, since the PM makes them.
 - **3-strikes rule**: if the same feature ID comes back (relayed by the PM) as FAIL/BLOCKED **3 times in a row**, stop attempting further fixes on it yourself. Mark it `blocked — escalated` in the spec checklist and report it to the PM as needing human/PM attention, with all 3 attempts' failure reasons attached.
 - Never ask the PM to re-verify a feature with no change in between (same code, same test) — if you haven't changed anything since the last FAIL, there is nothing new to verify.
 

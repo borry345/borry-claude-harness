@@ -5,6 +5,11 @@
   python scripts/harness-hook.py eol        (PostToolUse, matcher Edit|Write)
   python scripts/harness-hook.py dispatch-check  (PreToolUse, matcher Agent)
   python scripts/harness-hook.py selfcheck  (SessionStart)
+  python scripts/harness-hook.py guard      (PreToolUse, matcher Read|Grep|Glob|Bash)
+  python scripts/harness-hook.py tool-failure  (PostToolUseFailure, matcher Read|Grep|Glob|Bash)
+  python scripts/harness-hook.py agent-done (PostToolUse, matcher Agent)
+  python scripts/harness-hook.py agent-stop (SubagentStop)
+  python scripts/harness-hook.py agent-notify (UserPromptSubmit)
 
 md-guard stops the creation of a new markdown file outside the known places and asks for a
 decision (edit an existing document, register a new one, or skip). It never blocks edits to
@@ -14,6 +19,11 @@ Agent call that starts with the implementation-dispatch marker and stops the cal
 the eight blocks of the dispatch-implementer skill is missing. selfcheck prints a warning into the session
 when the hooks above are not wired up; the shell command that calls it prints its own warning
 when python itself is missing, since in that case none of these hooks can run.
+
+guard is one spawn for three checks: a subagent reading RUN_LOG.md, an interpreter writing an instruction
+document, and a third identical attempt after two failures (state in a per-session file in the temp dir).
+dispatch-check also appends to logs/dispatch.tsv; agent-done and agent-stop add the completion rows;
+agent-notify adds tokens and duration of finished background agents from their task-notification.
 
 Exit code 2 blocks the tool call and sends stderr to the model. Any internal error exits 0:
 a broken hook must not stop work.
@@ -236,6 +246,269 @@ def eol(event):
     return 0
 
 
+# ---- logs, per-session state, guard (F1-F3) ----
+DISPATCH_LOG = "logs/dispatch.tsv"
+FAILURE_LOG = "logs/tool-failures.tsv"
+# dispatch.tsv columns (no header row, append-only):
+# time, event, agent_id, subagent_type, model, description, attempt, background, tokens, duration_ms, tool_uses
+# tool-failures.tsv columns: time, caller, agent_type, tool, input, error_first_line
+GUARDED_TOOLS = ("Read", "Grep", "Glob", "Bash")
+RUNLOG_NAME = "run_log.md"
+# Instruction documents no script may write (matched case-insensitively, either slash, in a Bash command).
+PROTECTED_PATTERNS = (
+    r"(?<![\w.-])(?:claude|handoff|orchestration|coding_guide)\.md\b",
+    r"\.claude/(?:agents|skills)/",
+    r"\.claude/settings\.json\b",
+)
+# An interpreter running inline code (-c/-e/-Command) or a heredoc, or a shell with -c.
+INTERPRETER_PATTERNS = (
+    r"(?<![\w.-])(?:python3?|py|node|perl|ruby|powershell|pwsh)(?:\.exe)?\s+(?:[^\n;&|]*?\s)?-(?:c|e|command|encodedcommand)\b",
+    r"(?<![\w.-])(?:python3?|py|node|perl|ruby|powershell|pwsh)(?:\.exe)?\b[^\n;&|]*<<",
+    r"(?<![\w.-])(?:sh|bash)(?:\.exe)?\s+(?:-\w+\s+)*-c\b",
+)
+# The hook message is the rule: these sentences are not repeated in the documents.
+MSG_REPEAT_MAIN = "같은 호출이 2회 연속 실패했습니다 — 다시 시도하지 말고 원인을 사용자에게 보고하세요"
+MSG_REPEAT_SUB = "같은 호출이 2회 연속 실패했습니다 — 다시 시도하거나 명령을 바꿔 우회하지 말고, 두 실패의 출력을 근거로 BLOCKED로 보고하세요"
+MSG_RUNLOG = "RUN_LOG.md는 PM 전용입니다 — 필요한 내용은 PM에게 요청하세요"
+MSG_PROTECTED = "지시 문서는 스크립트로 고칠 수 없습니다 — doc_gate로 제안하세요"
+MSG_ATTEMPT = "같은 대상 %d회차 호출입니다 — 멈추고 사용자에게 판단을 요청하세요(하위 에이전트는 사용자에게 물을 수 없습니다)"
+
+
+def repeat_message(event):
+    return MSG_REPEAT_SUB if event.get("agent_id") else MSG_REPEAT_MAIN
+
+
+def clean(value, limit=200):
+    """One TSV-safe line: tabs and line breaks flattened, cut at limit."""
+    text = " ".join(str(value if value is not None else "").split())
+    return text[:limit]
+
+
+def now():
+    import time
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def append_row(rel_path, cells):
+    path = os.path.join(project_root(), rel_path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "ab") as f:
+        f.write(("\t".join(clean(c) for c in cells) + "\n").encode("utf-8"))
+
+
+def say(event_name, text):
+    """Non-blocking message to the model: documented hookSpecificOutput.additionalContext on stdout, exit 0."""
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": text}}, ensure_ascii=False) + "\n")
+
+
+def block(text):
+    sys.stderr.reconfigure(encoding="utf-8")
+    sys.stderr.write(text + "\n")
+    return 2
+
+
+def state_path(event):
+    import tempfile
+    sid = "".join(c for c in str(event.get("session_id") or "nosession") if c.isalnum() or c in "-_")[:80]
+    return os.path.join(tempfile.gettempdir(), "harness-hook-%s.json" % sid)
+
+
+def load_state(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            state = json.load(f)
+        return state if isinstance(state, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(path, state):
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(state, f)
+    os.replace(tmp, path)
+
+
+def caller_of(event):
+    return event.get("agent_id") or "main"
+
+
+def call_key(event):
+    return "%s|%s" % (event.get("tool_name"), json.dumps(event.get("tool_input"), sort_keys=True, ensure_ascii=False))
+
+
+# Streak rule (per caller): a failure of the same key as the previous failure adds 1, any other failure restarts at 1.
+# The streak is cleared at the caller's next guarded call when (a) that call is a different call, or (b) the previous
+# guarded call did not fail (its tool_use_id has no failure event, i.e. it succeeded). The guard sees only
+# Read|Grep|Glob|Bash, so only those tools take part.
+def guard_repeat(event):
+    path = state_path(event)
+    if not os.path.exists(path):  # no failure was ever recorded in this session: nothing to do
+        return 0
+    state = load_state(path)
+    caller, key, uid = caller_of(event), call_key(event), event.get("tool_use_id")
+    slot = state.get(caller)
+    if not slot:
+        return 0
+    if slot.get("last_attempt") and slot["last_attempt"] != slot.get("last_fail_id"):
+        slot["fails"] = 0  # the previous call succeeded
+    if slot.get("fails", 0) >= 2 and slot.get("key") == key:
+        slot["last_attempt"] = slot["last_fail_id"] = uid  # a blocked attempt keeps the streak
+        save_state(path, state)
+        return block(repeat_message(event))
+    if slot.get("key") != key:
+        slot["fails"] = 0
+    slot["last_attempt"] = uid
+    save_state(path, state)
+    return 0
+
+
+def tool_failure(event):
+    if event.get("tool_name") not in GUARDED_TOOLS:
+        return 0
+    path = state_path(event)
+    state = load_state(path)
+    caller, key, uid = caller_of(event), call_key(event), event.get("tool_use_id")
+    slot = state.setdefault(caller, {})
+    slot["last_attempt"] = slot["last_fail_id"] = uid
+    if event.get("is_interrupt"):
+        save_state(path, state)
+        return 0
+    slot["fails"] = slot.get("fails", 0) + 1 if slot.get("key") == key else 1
+    slot["key"] = key
+    save_state(path, state)
+    if slot["fails"] == 2:
+        append_row(FAILURE_LOG, [now(), caller, event.get("agent_type") or "", event.get("tool_name"),
+                                 json.dumps(event.get("tool_input"), ensure_ascii=False),
+                                 str(event.get("error") or "").split("\n")[0]])
+        say("PostToolUseFailure", repeat_message(event))
+    return 0
+
+
+def names_runlog(tool, inp):
+    if tool == "Read":
+        return os.path.basename(str(inp.get("file_path") or "").replace("\\", "/")).lower() == RUNLOG_NAME
+    if tool in ("Grep", "Glob"):
+        return any(RUNLOG_NAME in str(inp.get(k) or "").lower() for k in ("path", "pattern", "glob"))
+    return RUNLOG_NAME in str(inp.get("command") or "").lower()
+
+
+def writes_protected(command):
+    import re
+    text = re.sub(r"/+", "/", command.replace("\\", "/").lower())
+    return (any(re.search(p, text) for p in PROTECTED_PATTERNS)
+            and any(re.search(p, text) for p in INTERPRETER_PATTERNS))
+
+
+def guard(event):
+    tool = event.get("tool_name")
+    inp = event.get("tool_input") or {}
+    if tool not in GUARDED_TOOLS:
+        return 0
+    if event.get("agent_id") and names_runlog(tool, inp):
+        return block(MSG_RUNLOG)
+    if tool == "Bash" and writes_protected(str(inp.get("command") or "")):
+        return block(MSG_PROTECTED)
+    return guard_repeat(event)
+
+
+# ---- dispatch log (F2) ----
+def attempt_number(agent_type, description):
+    n = 0
+    try:
+        with open(os.path.join(project_root(), DISPATCH_LOG), encoding="utf-8") as f:
+            for line in f:
+                c = line.rstrip("\n").split("\t")
+                if len(c) > 5 and c[1] == "dispatch" and c[3] == clean(agent_type) and c[5] == clean(description):
+                    n += 1
+    except OSError:
+        pass
+    return n + 1
+
+
+def log_dispatch(event):
+    inp = event.get("tool_input") or {}
+    agent_type, desc = inp.get("subagent_type") or "", inp.get("description") or ""
+    attempt = attempt_number(agent_type, desc)
+    append_row(DISPATCH_LOG, [now(), "dispatch", "", agent_type, inp.get("model") or "", desc, attempt,
+                              "true" if inp.get("run_in_background") else "false", "", "", ""])
+    if attempt >= 4:
+        say("PreToolUse", MSG_ATTEMPT % attempt)
+
+
+def agent_done(event):
+    inp = event.get("tool_input") or {}
+    resp = event.get("tool_response")
+    resp = resp if isinstance(resp, dict) else {}
+    launched = resp.get("isAsync") or resp.get("status") == "async_launched"
+    append_row(DISPATCH_LOG, [now(), "launched" if launched else "done", resp.get("agentId") or "",
+                              resp.get("agentType") or inp.get("subagent_type") or "", resp.get("resolvedModel") or "",
+                              inp.get("description") or resp.get("description") or "", "",
+                              "true" if launched else "false",
+                              "" if launched else resp.get("totalTokens", ""),
+                              "" if launched else resp.get("totalDurationMs", ""),
+                              "" if launched else resp.get("totalToolUseCount", "")])
+    return 0
+
+
+def subagent_stop(event):
+    # Tokens and duration stay blank: values derived from agent_transcript_path were measured to differ from the
+    # totals the foreground "done" row carries (tokens ~5% lower, duration ~3x lower), so they would mislead.
+    append_row(DISPATCH_LOG, [now(), "stopped", event.get("agent_id") or "", event.get("agent_type") or "", "", "", "",
+                              "", "", "", ""])
+    return 0
+
+
+def tag(block, name):
+    import re
+    m = re.search(r"<%s>\s*(.*?)\s*</%s>" % (name, name), block, re.S)
+    return m.group(1) if m else ""
+
+
+def agent_notify(raw):
+    """UserPromptSubmit: one dispatch.tsv row per background-agent <task-notification> in the prompt, which is the
+    only hook-visible source of tokens and duration for background agents. Prints nothing (stdout would reach the model).
+    Event is "done" when <status> is completed, otherwise the status itself (failed, killed, ...) so that it is
+    visible in the log and never mistaken for a completion. A "done" row for an agent_id already in the log is skipped."""
+    import re
+    if b"<task-notification>" not in raw:
+        return 0
+    prompt = str(json.loads(raw.decode("utf-8")).get("prompt") or "")
+    if "<task-notification>" not in prompt:
+        return 0
+    try:
+        with open(os.path.join(project_root(), DISPATCH_LOG), encoding="utf-8") as f:
+            log = [l.rstrip("\n").split("\t") + [""] * 11 for l in f]
+    except OSError:
+        log = []
+    done_ids = {c[2] for c in log if c[1] == "done" and c[2]}
+    for block in re.findall(r"<task-notification>(.*?)</task-notification>", prompt, re.S):
+        try:
+            task_id = tag(block, "task-id")
+            if not task_id:
+                continue
+            status = re.sub(r"[^\w-]", "", tag(block, "status").lower()) or "unknown"
+            event = "done" if status == "completed" else status
+            if event == "done" and task_id in done_ids:
+                continue
+            m = re.search(r'Agent\s+"(.*)"\s+(?:finished|failed|was stopped|stopped)', tag(block, "summary"), re.S)
+            desc = m.group(1) if m else ""
+            known = [c for c in log if c[1] in ("launched", "dispatch") and
+                     (c[2] == task_id or (desc and c[5] == clean(desc)))]
+            by_id = [c for c in known if c[2] == task_id]
+            ref = by_id[-1] if by_id else (known[-1] if known else None)
+            usage = tag(block, "usage")
+            nums = [tag(usage, n) if re.fullmatch(r"\d+", tag(usage, n)) else "" for n in ("subagent_tokens", "duration_ms", "tool_uses")]
+            append_row(DISPATCH_LOG, [now(), event, task_id, ref[3] if ref else "", ref[4] if ref else "",
+                                      desc or (ref[5] if ref else ""), "", ref[7] if ref and ref[7] else "true"] + nums)
+            if event == "done":
+                done_ids.add(task_id)
+        except Exception:
+            continue
+    return 0
+
+
 def selfcheck():
     """Print one line per problem; print nothing when the hooks are in place."""
     sys.stdout.reconfigure(encoding="utf-8")
@@ -247,7 +520,12 @@ def selfcheck():
         print("하네스 훅 경고: .claude/settings.json을 읽지 못했습니다 (%s). md 가드와 줄바꿈 맞춤이 꺼져 있습니다." % error)
         return 0
     for event, mode, label in (("PreToolUse", "md-guard", "md 가드"), ("PostToolUse", "eol", "줄바꿈 맞춤"),
-                               ("PreToolUse", "dispatch-check", "구현 지시서 검사")):
+                               ("PreToolUse", "dispatch-check", "구현 지시서 검사"),
+                               ("PreToolUse", "guard", "RUN_LOG·지시 문서 보호와 반복 실패 차단"),
+                               ("PostToolUseFailure", "tool-failure", "반복 실패 알림"),
+                               ("PostToolUse", "agent-done", "에이전트 완료 기록"),
+                               ("SubagentStop", "agent-stop", "에이전트 종료 기록"),
+                               ("UserPromptSubmit", "agent-notify", "백그라운드 에이전트 비용 기록")):
         commands = [h.get("command", "") for group in hooks.get(event, []) for h in group.get("hooks", [])]
         if not any("harness-hook.py" in c and c.rstrip().endswith(mode) for c in commands):
             print("하네스 훅 경고: .claude/settings.json의 %s에 %s 훅이 없습니다. %s 기능이 꺼져 있습니다 — 하네스의 settings.json과 병합하세요." % (event, mode, label))
@@ -259,13 +537,26 @@ def main():
     if mode == "selfcheck":
         return selfcheck()
     try:
+        if mode == "agent-notify":  # runs on every user prompt: substring test before any parsing
+            return agent_notify(sys.stdin.buffer.read())
         event = read_event()
         if mode == "md-guard":
             return md_guard(event)
         if mode == "eol":
             return eol(event)
         if mode == "dispatch-check":
-            return dispatch_check(event)
+            code = dispatch_check(event)
+            if code == 0:
+                log_dispatch(event)
+            return code
+        if mode == "guard":
+            return guard(event)
+        if mode == "tool-failure":
+            return tool_failure(event)
+        if mode == "agent-done":
+            return agent_done(event)
+        if mode == "agent-stop":
+            return subagent_stop(event)
     except Exception as error:  # a hook failure must never block the tool call
         sys.stderr.write("harness-hook %s: %r\n" % (mode, error))
     return 0

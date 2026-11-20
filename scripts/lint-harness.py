@@ -313,7 +313,7 @@ def check_hooks():
                     compile(read(script)[1], script, "exec")
                 except SyntaxError as error:
                     errors.append("%s:%s: 훅 스크립트 문법 오류 — %s" % (script, error.lineno, error.msg))
-    for mode in ("selfcheck", "md-guard", "eol", "dispatch-check"):
+    for mode in ("selfcheck", "md-guard", "eol", "dispatch-check", "guard", "tool-failure", "agent-done", "agent-stop", "agent-notify"):
         if not any("harness-hook.py" in c and (" " + mode) in c for c in commands):
             errors.append(".claude/settings.json: `harness-hook.py %s` 훅이 연결돼 있지 않다" % mode)
 

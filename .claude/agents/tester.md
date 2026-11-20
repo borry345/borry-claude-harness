@@ -57,10 +57,6 @@ Cost evidence (PJT06 run, 2026-10-30, JETANK/Python, 5 features · 83 criteria):
 4. Run the tests (Bash) and capture the actual output.
 5. Report, per feature ID: PASS / FAIL / BLOCKED, the test(s) run and their output, and — for anything not PASS — a concrete, specific failure reason (what the acceptance criterion required vs. what actually happened), not a vague "doesn't work." Also state how many prior (regression) tests you re-ran vs. how many new tests you added this round.
 
-# Runaway prevention
-
-If the same tool call (e.g. a test run, or a fix to your own test file) fails **twice in a row for the same reason**, stop — do not try a third variation on your own. Report the feature as `BLOCKED` with both failure outputs as evidence, and let the PM decide the next step. Never loop silently trying to make your own test pass.
-
 # Output contract back to the PM
 
 A structured report, one entry per feature ID requested:

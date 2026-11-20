@@ -105,7 +105,6 @@ PM 프롬프트에 이 문장이 없었던 것이 원인이다.
 ```
 
 - 기획 문서가 단일 파일(`SPEC.md`/`TECH_SPEC.md`)이면 **절 제목**으로 범위를 준다 — 줄 번호는 개정마다 밀린다.
-- `RUN_LOG.md`는 주지 않는다. 실행 일지라 길고, 결정은 `DECISIONS.md`에 있다.
 - 이 목록은 **프롬프트 지시**다(강제 아님). "목록 밖을 열었다"는 자기 보고는 증거가 아니므로, 범위 준수를
   확인해야 할 때는 서브에이전트 transcript(`~/.claude/projects/<프로젝트>/<세션>/subagents/agent-*.jsonl`)에서
   `Read`의 `file_path`를 grep한다(공식: 서브에이전트 transcript는 본 대화와 별도로 보존된다).
