@@ -92,6 +92,12 @@
 - `README.md`: 전제(Python, Claude Code 2.1.287 이상), 플러그인, 훅 표, 기록 파일의 역할, 스킬 13개, 권한 표를 현재 상태에 맞췄다.
 - 하네스 `RUN_LOG.md`에 새 형식의 사고 항목 #1~#2.
 
+### r1 지적에 따른 지시 문서 정리 (2026-11-21, 미시험)
+
+- 줄이면서 사라진 문장을 되살렸다: 비교 실험의 폴더 분리와 가린 채점(`ORCHESTRATION.md`), 스크립트로 한글을 바꿀 때 UTF-8 파일로 저장해 실행(`CODING_GUIDE.md` §7), 커밋에는 관련 파일만(`pm-session`). `harness-limits`에 압축 뒤 에이전트 재개가 미실측이라는 것과 대화형 세션의 훅은 폴더 신뢰 뒤에 실행된다는 공식 설명을 적었다.
+- 옮기기 전 위치를 전제로 한 참조 6곳("위", "아래", 없는 번호)과 `RUN_LOG.md`의 옛 역할을 전제로 한 문장 6곳을 고쳤다(`pm-session`, `project-docs`, `release-review`, `tester-round`, `dispatch-implementer`, `smoke-round`).
+- 겹친 문장을 한 곳으로: 커밋 규칙은 `pm-session`에만, "README를 누가 쓰는지"는 착수 때 읽히는 `project-docs`에만 둔다.
+
 ## [0.2.3] - 2026-11-02
 
 PJT06(JETANK AGV, Jetson Nano, Python 3.6, `embepjt` 커밋 `1576482`까지) 실운행으로 시험했다. 새 에이전트가 없고 기존 규칙·스킬 보강(새 스킬 `smoke-round` 포함)이라 PATCH다. 릴리스 교차검증은 `reviews/2026-11-02-*` 3문서(r1 수정 필요 5·확인 권장 6 → r2 전건 적용 → r3 무조건 서명). 아래 소절 제목의 "미시험"은 각 항목을 **추가한 시점**의 상태이고, 이 릴리스에서는 전부 시험을 거쳤다.
