@@ -70,6 +70,19 @@
 - **린트·훅**: `plugins/<이름>/README.md`를 허용 위치로 등록했다(`scripts/lint-harness.py`, `scripts/harness-hook.py`).
 - **실제 터미널에서 찾은 결함 1건**: `doc-gate`가 스스로 여는 패널은 터미널 144칸 미만에서 자리를 잡지 못하는데 이를 "화면 없음"으로 처리해 제안을 버렸다. 화면 없는 실행으로는 드러나지 않았고 사용자의 시험에서 나왔다. 질문 창 방식으로 바꿔 폭과 무관하게 뜬다.
 
+### 훅이 맡는 규칙을 늘림 (2026-11-20, 미시험)
+
+- `scripts/harness-hook.py`에 다섯 가지를 더했다: 같은 호출의 2회 연속 실패 알림과 세 번째 차단(`tool-failure`, `guard`), 에이전트 호출·완료·비용의 자동 기록과 같은 대상 4회차 알림(`dispatch-check`, `agent-done`, `agent-stop`, `agent-notify` → `logs/dispatch.tsv`), 하위 에이전트의 `RUN_LOG.md` 읽기 차단, 지시 문서 이름이 든 스크립트 명령 차단(`guard`). 설정에 훅 연결 다섯 개. 테스트는 `scripts/test-harness-hook.py`(67건).
+- 훅이 강제하는 규칙은 훅의 메시지에만 둔다. 같은 내용을 적은 문장을 `ORCHESTRATION.md`(루프/폭주 방지 7줄 → 3줄, md 생성 통제 1줄), `tester.md`, `team-lead.md`, `runlog-append`·`dispatch-implementer` 스킬에서 뺐다. 감시 전담 에이전트 금지는 `agent-builder.md`로 옮겼다.
+- 실측(2026-11-19~20, Claude Code 2.1.328): 실패 전용 훅 이벤트가 있다 / 하위 에이전트의 호출에만 `agent_id`가 붙는다 / 훅 한 번에 약 50ms / `Edit` 거부 규칙은 편집·쓰기 도구와 셸 리다이렉션·`sed`를 막지만 스크립트의 쓰기는 못 막는다 / 권한 규칙은 PM과 하위 에이전트를 구별하지 못한다. 샌드박스는 native Windows에서 동작하지 않아 보류(`DESIGN_NOTES.md` B8).
+
+### `RUN_LOG.md`를 사고 기록으로 좁힘 (2026-11-20, 미시험)
+
+- `RUN_LOG.md`는 사고 한 건당 항목 하나(사고 → 원인 → 해결, 상태와 범위)만 담는다. 사고 줄은 PM이 그 자리에서 `scripts/runlog.py add`로 적고, 원인과 해결은 운행 뒤 다른 맥락의 상위 모델이 분석한다. 진행 상태는 `open-items`, 결정은 `DECISIONS.md`, 호출과 비용은 `logs/`가 맡는다.
+- `runlog-append` 스킬을 다시 썼다(58줄 → 33줄). 결정·진행 상태·비용을 `RUN_LOG.md`에 적거나 읽으라던 문장 14곳을 고쳤다(`ORCHESTRATION.md`, `HANDOFF.md`, 스킬 5개). `plan-review` 스킬의 비용 표를 없앴다.
+- `CODING_GUIDE.md` §2에 한 줄: 기존 코드가 없으면 PM이 디스패치 때 네이밍을 정한다.
+- 근거: 사용자 지적(PM이 `RUN_LOG.md`를 직접 길게 쓰는 것은 토큰 낭비, 문서끼리 내용이 겹치면 안 된다)과 사례 조사(공식 문서·Anthropic 하네스 글·superpowers·SRE 사후 분석 — 사고와 원인을 다른 파일로 나누는 곳이 없다).
+
 ## [0.2.3] - 2026-11-02
 
 PJT06(JETANK AGV, Jetson Nano, Python 3.6, `embepjt` 커밋 `1576482`까지) 실운행으로 시험했다. 새 에이전트가 없고 기존 규칙·스킬 보강(새 스킬 `smoke-round` 포함)이라 PATCH다. 릴리스 교차검증은 `reviews/2026-11-02-*` 3문서(r1 수정 필요 5·확인 권장 6 → r2 전건 적용 → r3 무조건 서명). 아래 소절 제목의 "미시험"은 각 항목을 **추가한 시점**의 상태이고, 이 릴리스에서는 전부 시험을 거쳤다.
