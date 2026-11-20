@@ -1,7 +1,7 @@
 # borry-claude-harness
 
 Claude Code 위에서 **PM 세션(사용자와 대화하는 세션)이 전문 서브에이전트들을 조율해 프로젝트를
-진행**하게 하는 하네스다. 코드가 아니라 문서·에이전트 정의·권한 설정·스킬로 이루어져 있고, 어떤
+진행**하게 하는 하네스다. 코드가 아니라 문서·에이전트 정의·권한 설정·스킬·훅 스크립트(와 선택 플러그인 둘)로 이루어져 있고, 어떤
 프로젝트 루트에 설치해도 그대로 동작한다. 프로젝트 콘텐츠(코드, 프로젝트별 스펙)는 담지 않는다.
 
 - 가장 먼저 할 일 → [1. Quick start — 설치](#1-quick-start--설치)
@@ -11,8 +11,10 @@ Claude Code 위에서 **PM 세션(사용자와 대화하는 세션)이 전문 �
 
 ## 1. Quick start — 설치
 
-**전제**: Claude Code, git, POSIX 셸(`sh` — Windows는 Git Bash). 설치 대상은 **프로젝트 루트이며
-git 저장소**여야 한다(승인 게이트와 체크포인트 커밋이 git 위에서 동작한다).
+**전제**: Claude Code, git, POSIX 셸(`sh` — Windows는 Git Bash), Python 3(`python`이 PATH에 있어야 한다 —
+훅과 린트가 이것으로 돈다. 표준 라이브러리만 쓴다). 설치 대상은 **프로젝트 루트이며
+git 저장소**여야 한다(승인 게이트와 체크포인트 커밋이 git 위에서 동작한다). 플러그인(1-4)을 쓰려면
+Claude Code 2.1.287 이상이 필요하다.
 
 ### 1-1. 하네스를 받는다 (프로젝트 바깥에)
 
@@ -37,13 +39,19 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 | `HANDOFF.md`, `ORCHESTRATION.md`, `CODING_GUIDE.md`, `DESIGN_NOTES.md` | PM이 세션 시작 때 읽는 규칙 문서 |
 | `.claude/agents/*.md` | 전문 에이전트 6종 정의 (spec-writer, tech-spec-writer, team-lead, tester, doc-writer, agent-builder) |
 | `.claude/skills/*/SKILL.md` | 반복 절차·참조 스킬 (필요할 때만 로드) |
-| `.claude/settings.json` | 권한 설정 — `git commit/tag/push/reset`, `npm install` 등 **승인 게이트**, `.env` 읽기·강제 푸시 **차단** |
+| `.claude/settings.json` | 권한 설정 — `git commit/tag/push/reset`, `npm install` 등 **승인 게이트**, `.env` 읽기·강제 푸시 **차단** — 과 훅 아홉 개의 연결 |
 | `scripts/checkpoint-commit.sh` | team-lead가 통합 직후 남기는 체크포인트 커밋 스크립트 |
-| `scripts/harness-hook.py` | 훅 두 개 — 등록되지 않은 위치의 새 md 생성을 멈추고 수정·생성·생략을 고르게 함, 새로 쓴 파일의 줄바꿈을 같은 폴더 관례에 맞춤 (`python` 필요) |
+| `scripts/harness-hook.py` | `settings.json`의 훅이 부르는 스크립트(`python` 필요). 무엇을 하는지는 2-6 |
+| `scripts/lint-harness.py` | 지시 문서 린트 — 없는 스킬·경로·절 참조, 머리말 결함, 섞인 줄바꿈 등(ERROR)과 분량·중복(BUDGET). `python scripts/lint-harness.py` |
+| `scripts/runlog.py` | `RUN_LOG.md`에 사고 항목을 덧붙이는 도구. `python scripts/runlog.py add` |
 
-복사되지 **않는** 것: 하네스 자체의 이력(`RUN_LOG.md`, `CHANGELOG.md`, `reviews/`, `.git`).
+복사되지 **않는** 것: 하네스 자체의 이력(`RUN_LOG.md`, `CHANGELOG.md`, `reviews/`, `.git`)과
+플러그인(`plugins/` — 프로젝트 파일이 아니라 사용자 설정에 따로 설치한다, 1-4).
 `.claude/settings.json`은 기존 파일이 있으면 `--force`로도 덮어쓰기 전에 직접 병합 여부를 판단한다
 (스크립트가 차이를 경고한다).
+
+스크립트는 끝에 플러그인 설치 명령을 출력하고, 대상의 `.gitignore`에 `.scratch/`·`OPEN_ITEMS/` 줄이
+없으면 알려 준다(`.gitignore`는 고치지 않는다).
 
 ### 1-3. 설치를 확인한다
 
@@ -57,27 +65,73 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 │   ├── agents/      (6개 .md)
 │   ├── skills/      (스킬마다 폴더 1개)
 │   └── settings.json
-└── scripts/checkpoint-commit.sh
+└── scripts/
+    ├── checkpoint-commit.sh
+    ├── harness-hook.py
+    ├── lint-harness.py
+    └── runlog.py
 ```
 
-### 1-4. 프로젝트 루트에서 Claude Code를 열고 workspace trust를 수락한다
+`.claude/settings.json`에 `harness-hook.py`가 들어 있어야 훅이 켜진다. 세션을 열었을 때 맨 앞에
+"하네스 훅 경고"가 보이면 훅이 꺼져 있다는 뜻이니 그것부터 해결한다(2-6의 `selfcheck`).
+
+### 1-4. 플러그인을 설치한다 (선택, 사용자 설정에 한 번)
+
+하네스 저장소는 플러그인 설치 목록(`.claude-plugin/marketplace.json`, 이름 `borry-claude-harness`)을
+겸한다. 플러그인은 프로젝트 파일이 아니라 사용자 설정에 설치되므로 프로젝트마다 다시 할 필요가 없다.
+
+```sh
+claude plugin marketplace add <하네스 폴더>
+claude plugin install open-items@borry-claude-harness --scope user
+claude plugin install doc-gate@borry-claude-harness --scope user
+```
+
+| 플러그인 | 하는 일 |
+|---|---|
+| `open-items` | 계획(계층 목록)·사용자 결정 대기·미룬 일을 세션별 파일 `OPEN_ITEMS/<날짜>-<세션 id 앞 8자>.md`에 두고, 옆 패널과 입력창 위 한 줄로 사용자에게 보이며, 열린 항목이 있으면 프롬프트마다 짧게 PM에게 다시 알린다. PM은 도구 `open_items`로 쓴다 |
+| `doc-gate` | 지시 문서(`CLAUDE.md`·`HANDOFF.md`·`ORCHESTRATION.md`·`CODING_GUIDE.md`, `.claude/agents/`·`.claude/skills/`·`.claude/settings.json`)를 편집 도구로 직접 고치지 못하게 막고, PM이 도구 `doc_gate`로 **제안**하면 사람이 질문 창에서 건별로 승인·거절한다. 승인된 것만 파일에 쓴다 |
+
+- 패널과 질문 창은 **화면이 있어야** 그려진다. 화면이 없는 실행(`-p`, 백그라운드)에서도 도구는 호출된다 —
+  `doc-gate`는 이때 아무것도 적용하지 않고 이유 한 줄만 돌려준다. `doc-gate`는 `Bash`로 하는 편집은 막지 못한다.
+- 설치돼 있지 않거나 꺼져 있으면 세션을 열 때 `selfcheck`가 플러그인마다 경고 한 줄을 낸다(2-6).
+- 자세한 동작은 각 폴더의 `README.md`(`plugins/open-items/`, `plugins/doc-gate/`)에 있다.
+
+### 1-5. 프로젝트 루트에서 Claude Code를 열고 workspace trust를 수락한다
 
 - `CLAUDE.md`가 자동 로드되면 PM은 `HANDOFF.md` → `ORCHESTRATION.md` → `CODING_GUIDE.md` 순으로 읽고 시작한다.
 - `permissions.deny`·`ask`(차단·승인 게이트)는 즉시 적용되지만, **`permissions.allow`(체크포인트 커밋
   자동 실행)와 `env`는 폴더 trust를 수락한 뒤에만 적용된다.** 수락 전에는 체크포인트도 승인 프롬프트가 뜬다.
 - PM 세션 모델은 fable(가능하면), 아니면 opus로 연다. 하위 에이전트 모델은 PM이 호출할 때 `model` 인자로 넘긴다.
 
-### 1-5. 프로젝트 전용 문서를 만든다
+### 1-6. 프로젝트 전용 문서를 만든다
 
-설치본에는 프로젝트 문서가 없다. PM이 착수 때 프로젝트 루트에 **`RUN_LOG.md`**(결정·이유·실패 이력,
-append-only)를 만든다. `SPEC.md`(필요하면 `PRD.md`, `TECH_SPEC.md`)는 아래 워크플로우에서 에이전트가 만든다.
-`.gitignore`에는 최소 `.env`·`.env.*`·`.scratch/`를 넣는다.
+설치본에는 프로젝트 문서가 없다. PM이 착수 때 프로젝트 루트에 **`RUN_LOG.md`**(사고 기록)와
+**`DECISIONS.md`**(결정 기록)를 만든다. `SPEC.md`(필요하면 `PRD.md`, `TECH_SPEC.md`)는 아래 워크플로우에서
+에이전트가 만든다. 그 밖에 프로젝트가 돌면서 생기는 것:
+
+- `.claude/md-allowlist.txt` — 프로젝트 고유 문서를 등록하는 파일(한 줄에 `경로  # 역할 한 줄`). md 가드가
+  멈춘 뒤 "생성"을 고를 때 쓰고, 이 파일의 수정은 승인 프롬프트를 거친다.
+- `logs/` — 훅이 쓰는 에이전트 호출 기록(`dispatch.tsv`)과 반복 실패 기록(`tool-failures.tsv`). 사람도 에이전트도 쓰지 않는다.
+- `OPEN_ITEMS/` — `open-items` 플러그인이 만드는 세션별 진행 목록.
+- `.gitignore`에는 최소 `.env`·`.env.*`·`.scratch/`·`OPEN_ITEMS/`를 넣는다.
+
+기록 파일은 하나가 한 가지 역할만 맡는다 — 같은 내용을 두 곳에 적지 않는다.
+
+| 파일 | 담는 것 | 쓰는 쪽 |
+|---|---|---|
+| `open-items` 목록(`OPEN_ITEMS/`) | 지금 어디까지 왔고 다음이 무엇인가 — 계획, 사용자 결정 대기, 미룬 일 | PM (도구 `open_items`) |
+| `DECISIONS.md` | 무엇을 정했고 왜 그랬는가 | PM |
+| `RUN_LOG.md` | 사고와 그 원인·해결. 사고 줄은 `python scripts/runlog.py add`로 덧붙이고, 원인과 해결은 운행이 끝난 뒤 분석해 채운다(`runlog-append` 스킬) | PM |
+| `logs/` | 에이전트 호출·완료·비용과 반복 실패의 자동 기록 | 훅 |
 
 ### 흔한 실수
 
 - **하네스 폴더를 옆에 두고 프로젝트에서 작업하기** — `CLAUDE.md` 자동 로드, 승인 게이트, 체크포인트가
   전부 꺼진다. 반드시 프로젝트 루트에 설치한다.
 - **하네스 폴더 안에 프로젝트를 만들기** — 다음 프로젝트에 재사용할 때 다시 정리해야 한다.
+- **python이 없거나 `settings.json`을 병합하지 않은 채 쓰기** — 훅이 전부 꺼진다(md 가드, 줄바꿈 맞춤,
+  디스패치 검사, 호출 기록 등). python이 안 돌면 세션을 열 때 경고가 나오지만, 기존 `settings.json`에
+  하네스의 `hooks` 블록을 병합하지 않았다면 경고하는 훅도 없다 — `settings.json`에 `harness-hook.py`가 있는지 직접 본다.
 - **하네스 업데이트**: 하네스 클론에서 `git pull` 뒤 같은 스크립트를 `--force`로 다시 실행한다.
   프로젝트 쪽 `settings.json`을 손봤다면 덮어쓰기 전에 병합한다.
 
@@ -95,7 +149,7 @@ append-only)를 만든다. `SPEC.md`(필요하면 `PRD.md`, `TECH_SPEC.md`)는 �
 |---|---|---|---|
 | **⓪ 설치** | 1장대로 프로젝트 루트에 설치하고, 그 루트에서 Claude Code를 연다 | PM이 `HANDOFF.md`부터 읽고 프로젝트 전용 `RUN_LOG.md`를 만든다 | 설치본, `RUN_LOG.md` |
 | **① 자연어 명세** | 만들고 싶은 것을 말로 설명한다. 완벽할 필요 없다. README 같은 문서를 직접 쓸지 이때 정한다 | PM이 되묻고, 규모가 크거나 목표가 흐리면 PRD 단계를 제안한다 | (대화) |
-| **② 명세화** | PM이 하나씩 묻는 미확정 사항에 답한다. 답하지 않은 항목은 확정되지 않는다 | spec-writer가 `SPEC.md`(필요하면 `PRD.md` 먼저), 기존 코드·외부 프로토콜이 핵심이면 tech-spec-writer가 `TECH_SPEC.md`를 쓴다. 확정된 결정은 바로 문서에 반영한다 | `SPEC.md`, `TECH_SPEC.md` |
+| **② 명세화** | PM이 하나씩 묻는 미확정 사항에 답한다. 답하지 않은 항목은 확정되지 않는다. 화면이 걸린 결정은 PM이 먼저 "목업을 만들까요?"를 묻고, 승인하면 목업을 보고 정한다 | 화면이 걸리면 sonnet 서브에이전트가 정적 HTML 목업을 먼저 만들고(`ui-mockup` 스킬), spec-writer가 `SPEC.md`(필요하면 `PRD.md` 먼저), 기존 코드·외부 프로토콜이 핵심이면 tech-spec-writer가 `TECH_SPEC.md`를 쓴다. 확정된 결정은 바로 문서에 반영한다 | `SPEC.md`, `TECH_SPEC.md` |
 | **③ 기획 문서 독립 검토** (규모가 크면) | 검토 결과 중 결정이 필요한 것만 답한다. 프로젝트가 크면 PM의 제안에 따라 구현을 **새 세션**에서 이어갈지 정한다 | 맥락 없는 독립 에이전트가 PRD·SPEC·TECH_SPEC을 서로 대조하고, PM이 선별해 소유 에이전트에게 개정시킨다. 2라운드가 상한 | 확정된 명세 |
 | **④ 구현** | 승인 프롬프트(`git commit`, `npm install` 등)에 응답한다 | PM이 기능별 구현자를 디스패치하고 team-lead가 통합·체크포인트 커밋 | 동작하는 코드 |
 | **⑤ 통합 테스트** | 같은 기능이 3회 연속 실패하면 어떻게 할지 정한다 | tester가 수용 기준별로 검증하고, 실패는 ④로 돌려 재작업. 위험한 기능은 독립 검증 모드를 한 번 더 | 기능별 pass/fail |
@@ -137,6 +191,7 @@ append-only)를 만든다. `SPEC.md`(필요하면 `PRD.md`, `TECH_SPEC.md`)는 �
 ① spec-writer ──▶ SPEC.md            PM이 미확정 사항을 사용자에게 "한 번에 하나씩" 확인
   │
   ├─(기존 코드·외부 프로토콜 이해가 핵심이면) tech-spec-writer ──▶ TECH_SPEC.md
+  ├─(화면이 걸린 결정이 열려 있으면) 목업 먼저 (ui-mockup 스킬) — 방향이 정해진 뒤에 문서 개정·검토
   ▼
 ② 기획 문서 독립 검토 (트리거 충족 시, plan-review 스킬)   ·   세션 분리 판단
   ▼
@@ -154,7 +209,7 @@ append-only)를 만든다. `SPEC.md`(필요하면 `PRD.md`, `TECH_SPEC.md`)는 �
 단계별 요점:
 
 1. **스펙** — `SPEC.md`는 spec-writer만 쓴다(파일 소유권: 한 파일 = 한 소유자). 미확정 사항은 PM이
-   사용자에게 하나씩 묻고, **무응답은 동의가 아니다.** 확정된 결정은 같은 턴에 `RUN_LOG.md`에 적고
+   사용자에게 하나씩 묻고, **무응답은 동의가 아니다.** 확정된 결정은 같은 턴에 `DECISIONS.md`에 적고
    소유 에이전트에게 문서 개정을 지시한다. 사용자가 PM 추천과 다르게 정하면 "PM 추천 → 사용자 변경"으로 남긴다.
 2. **독립 검토** — 기능 10개 이상, 수용 기준 100개 이상, SPEC 개정 2회 이상, 또는 마지막 개정 뒤
    확정된 결정이 있으면 맥락 없는 독립 에이전트가 PRD·SPEC·TECH_SPEC을 교차 점검한다. 2라운드가 상한.
@@ -163,13 +218,13 @@ append-only)를 만든다. `SPEC.md`(필요하면 `PRD.md`, `TECH_SPEC.md`)는 �
    구현자는 파일 단위 변경 요약으로 보고한다.
 4. **통합** — team-lead가 소유권 맵대로 스크래치에서 최종 경로로 조립하고 체크포인트 커밋을 남긴다.
    동작이 다른 중복 로직은 고르지 않고 PM에게 올린다.
-5. **검증** — tester 호출 단위는 기능 6개 이하의 그룹. PM이 매 호출에 `model`과 tier를 넘기고 `RUN_LOG.md`에
-   한 줄 남긴다. 구현자의 "됐다"는 검증이 아니다. 위험도가 높으면 독립 검증 모드(team-lead 맥락 차단)를 켠다.
+5. **검증** — tester 호출 단위는 기능 6개 이하의 그룹. PM이 매 호출에 `model`과 tier를 넘긴다(호출과 비용은 훅이 `logs/dispatch.tsv`에 남긴다). 구현자의 "됐다"는 검증이 아니다. 위험도가 높으면 독립 검증 모드(team-lead 맥락 차단)를 켠다.
 6. **마감** — `git status`와 시크릿 스캔, `.scratch/`·빌드 사본이 디스크에 남지 않았는지, 검증이 닿지 않은
    영역(브라우저·외부 서비스)의 수동 체크리스트, "완료"의 의미를 보고에 명시한다.
 
 ### 2-4. 매 세션 시작 때 확인할 것
 
+- 세션 맨 앞에 "하네스 훅 경고"나 "하네스 경고"(플러그인 미설치)가 있으면 그것부터 해결한다.
 - Agent 도구의 `subagent_type` 목록에 커스텀 이름(`spec-writer`, `team-lead` …)이 **보이면 그대로 쓴다.**
   안 보이면 `general-purpose` + "`.claude/agents/<이름>.md` 정의를 따르라"로 우회한다 — 이때 정의 파일의
   `model:`·`tools:`는 적용되지 않으므로 모델은 호출 인자로, 도구 제한은 소프트 제약으로 본다.
@@ -183,18 +238,45 @@ append-only)를 만든다. `SPEC.md`(필요하면 `PRD.md`, `TECH_SPEC.md`)는 �
 | `git commit`, `git tag`, `git push`, `git reset`, `git rm`, `git clean`, `rm -rf`, `npm install` 등 | `ask` | 매번 사용자 승인. "PM도 임의로 커밋하지 않는다"의 기술적 구현 |
 | `git push --force`, `.env`·`env.js` 읽기 | `deny` | 차단 |
 | `scripts/checkpoint-commit.sh` | `allow` | 승인 없이 실행(trust 수락 후). 통합 직후 롤백 지점 전용 — 의미있는 커밋은 여기 쓰지 않는다 |
+| `.claude/md-allowlist.txt`(`Edit(**/md-allowlist.txt)`) | `ask` | 새 문서 종류의 등록은 사용자가 알도록 승인을 거친다 |
 
-### 2-6. 스킬 (필요할 때만 로드)
+### 2-6. 훅 — 언제 무엇을 하는가
+
+`.claude/settings.json`이 `scripts/harness-hook.py`의 모드 아홉 개를 연결한다. 훅 내부 오류는 작업을 막지 않는다(exit 0).
+차단하는 훅의 문구가 곧 규칙이라 지시 문서에 옮겨 적지 않는다 — 정확한 동작은 `scripts/harness-hook.py` 머리 주석과 훅 메시지가 원본이다.
+
+| 언제 | 훅 | 하는 일 |
+|---|---|---|
+| 세션 시작 | `selfcheck` | `settings.json`에 훅 연결이 빠졌거나, python·훅 스크립트를 실행하지 못하거나, 하네스 플러그인(`open-items`, `doc-gate`)이 설치돼 있지 않거나 꺼져 있으면 문제마다 한 줄 경고. 정상이면 아무것도 출력하지 않는다 |
+| 파일 쓰기 전(`Edit`·`Write`) | `md-guard` | 등록되지 않은 위치에 **새** md를 만들려 하면 멈추고 수정·생성·생략 중 고르게 한다. 이미 있는 파일의 수정은 막지 않는다 |
+| 에이전트 호출 전(`Agent`) | `dispatch-check` | 첫 줄이 `[구현 디스패치]`인 지시서에 `dispatch-implementer` 스킬의 여덟 블록 제목이 빠졌으면 멈춘다. 통과한 호출은 `logs/dispatch.tsv`에 적고, 같은 대상 4회차면 사용자 판단을 요청하라고 알린다(차단하지는 않는다) |
+| 읽기·검색·셸 호출 전(`Read`·`Grep`·`Glob`·`Bash`) | `guard` | 하위 에이전트의 `RUN_LOG.md` 접근, 지시 문서를 쓰는 인라인 스크립트(`python -c` 등), 같은 호출이 2회 연속 실패한 뒤의 세 번째 시도를 차단한다 |
+| 파일 쓴 직후(`Edit`·`Write`) | `eol` | `Write`는 항상 LF로 쓰므로 줄바꿈을 바로잡는다 — 새 파일은 같은 폴더·같은 확장자 다수 파일의 줄바꿈으로, 덮어쓴 파일은 원래 줄바꿈으로, 섞인 파일은 그 파일의 다수 쪽으로 |
+| 에이전트 호출 직후(`Agent`) | `agent-done` | `logs/dispatch.tsv`에 호출·완료 줄(토큰·시간·도구 수)을 적는다 |
+| 읽기·검색·셸 호출이 실패한 직후 | `tool-failure` | 같은 호출이 2회 연속 실패하면 알리고 `logs/tool-failures.tsv`에 적는다 |
+| 하위 에이전트 종료 | `agent-stop` | `logs/dispatch.tsv`에 종료 줄을 적는다 |
+| 사용자 프롬프트 제출 | `agent-notify` | 프롬프트에 든 백그라운드 에이전트 완료 알림에서 토큰·시간을 읽어 `logs/dispatch.tsv`에 줄을 더한다 |
+
+하네스 저장소에서는 `python scripts/test-harness-hook.py`, `python scripts/test-runlog.py`로 두 스크립트를,
+`python scripts/lint-harness.py`로 지시 문서를 점검한다(테스트 스크립트는 설치본에 복사되지 않는다).
+
+### 2-7. 스킬 (필요할 때만 로드)
 
 | 스킬 | 언제 |
 |---|---|
 | `dispatch-implementer` | 구현·수정·테스트 작성을 에이전트에 맡길 때의 프롬프트 골격 |
 | `baseline-handoff` | "정상인데 결함으로 보이기 쉬운 것"을 에이전트에 넘길 때 |
 | `plan-review` | SPEC·TECH_SPEC 확정 직후 독립 검토 절차 |
-| `runlog-append` | `RUN_LOG.md`에 CRLF 보존하며 기록할 때 |
+| `ui-mockup` | 화면 배치·모양·메뉴 구성처럼 눈으로 보고 정할 안건을 정적 HTML 목업으로 먼저 보일 때 |
+| `tester-round` | PM이 tester를 호출하는 단계 — tier, 호출 단위, 독립 검증 모드 |
+| `runlog-append` | `RUN_LOG.md`에 사고 항목을 추가하고, 운행 뒤 원인과 해결을 채울 때 |
 | `eol-audit` | 편집 뒤 개행이 바뀌지 않았는지 바이트로 확인할 때 |
 | `pre-push-check` | 푸시·의미있는 커밋 전 시크릿·산출물·원격 상태 점검 |
 | `smoke-round` | SW 기준이 끝나고 실기기·실제 브라우저·외부 서비스 기준만 남았을 때, 사용자가 확인하는 수동 스모크 라운드 |
+| `project-docs` | 프로젝트 문서의 이름·위치·소유자, 기획 문서를 폴더로 나누는 기준, PRD 단계를 거칠지의 판단 |
+| `pm-session` | 세션을 나눌지의 판단, 끊기 전 점검, 새 세션의 시작 순서, 완료 보고 전 종료 점검 |
+| `release-review` | 하네스 자체의 변경을 다른 PM 세션이 공식 문서 기준으로 검증하는 릴리스 교차검증 |
+| `harness-limits` | Claude Code 동작에 대한 실측·공식 문서 확인 기록 |
 
 ## 더 읽을 것
 
@@ -208,3 +290,4 @@ append-only)를 만든다. `SPEC.md`(필요하면 `PRD.md`, `TECH_SPEC.md`)는 �
 | `RUN_LOG.md` | 하네스 자체의 결정·이유·실패 이력 (프로젝트 쪽 `RUN_LOG.md`와 별개) |
 | `DESIGN_NOTES.md` | 확정되지 않은 차기 설계 백로그 |
 | `reviews/` | 릴리스 교차검증 기록 |
+| `plugins/open-items/README.md`, `plugins/doc-gate/README.md` | 플러그인 둘의 동작과 한계 |

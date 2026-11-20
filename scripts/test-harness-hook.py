@@ -17,8 +17,8 @@ HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness-hook.py
 PASSED = FAILED = 0
 
 
-def run(mode, event, project, raw=None):
-    env = dict(os.environ, CLAUDE_PROJECT_DIR=project)
+def run(mode, event, project, raw=None, extra_env=None):
+    env = dict(os.environ, CLAUDE_PROJECT_DIR=project, **(extra_env or {}))
     data = raw if raw is not None else json.dumps(event, ensure_ascii=False).encode("utf-8")
     p = subprocess.run([sys.executable, HOOK, mode], input=data, capture_output=True, env=env, cwd=project)
     return p.returncode, p.stdout.decode("utf-8"), p.stderr.decode("utf-8")
@@ -248,6 +248,134 @@ def main():
         check("failed status keeps its own event", code == 0 and out == "" and r[-1][1] == "failed" and r[-1][2] == "n4", str(r[-1]))
         code, out, _ = run("agent-notify", None, project, raw=b"<task-notification> not json")
         check("bad stdin silent exit 0", code == 0 and out == "")
+
+        # --- eol: an overwritten file keeps the line endings it had (snapshot by md-guard, compare by eol) ---
+        def eol_pair(name, before, after, tool="Write", response=None, snapshot=True, expect=None, folder=None):
+            """before: bytes on disk when md-guard runs (None = file does not exist yet); after: bytes when eol runs."""
+            folder = folder or project
+            path = os.path.join(folder, "eol-%s.txt" % name.replace(" ", "-"))
+            if os.path.exists(path):
+                os.remove(path)
+            n[0] += 1
+            uid = "pair%d" % n[0]
+            if before is not None:
+                with open(path, "wb") as f:
+                    f.write(before)
+            if snapshot:
+                code, out, _ = run("md-guard", ev(tool, {"file_path": path}, tool_use_id=uid), project)
+                check("eol %s: md-guard passes" % name, code == 0 and out == "", out)
+            with open(path, "wb") as f:
+                f.write(after)
+            code, out, _ = run("eol", ev(tool, {"file_path": path}, tool_use_id=uid, tool_response=response), project)
+            with open(path, "rb") as f:
+                got = f.read()
+            check("eol %s" % name, code == 0 and out == "" and got == (after if expect is None else expect), repr(got))
+
+        upd = {"type": "update", "originalFile": "x\ny\n"}  # originalFile is LF-normalised whatever the file had
+        eol_pair("write CRLF to LF restored", b"x\r\ny\r\n", b"a\nb\nc\n", response=upd, expect=b"a\r\nb\r\nc\r\n")
+        eol_pair("write LF to CRLF restored", b"x\ny\n", b"a\r\nb\r\n", response=upd, expect=b"a\nb\n")
+        eol_pair("write same style untouched", b"x\r\ny\r\n", b"a\r\nb\r\n", response=upd)
+        eol_pair("edit CRLF stays CRLF byte for byte", b"alpha\r\nbeta\r\ngamma\r\n", b"alpha\r\nBETA\r\ngamma\r\n", tool="Edit",
+                 response={"originalFile": "alpha\nbeta\ngamma\n", "oldString": "beta", "newString": "BETA"})
+        eol_pair("edit LF stays LF", b"x\ny\n", b"x\nY\n", tool="Edit", response={"originalFile": "x\ny\n"})
+        eol_pair("edit that turned a file to LF is restored", b"x\r\ny\r\n", b"x\nY\n", tool="Edit",
+                 response={"originalFile": "x\ny\n"}, expect=b"x\r\nY\r\n")
+        eol_pair("missing snapshot leaves the file alone", b"x\r\ny\r\n", b"a\nb\n", response=upd, snapshot=False)
+        eol_pair("mixed before, single after, is left alone", b"x\r\ny\nz\r\n", b"a\nb\n", response=upd)
+        eol_pair("mixed after follows its majority", b"x\ny\n", b"a\r\nb\r\nc\r\nd\n", response=upd, expect=b"a\r\nb\r\nc\r\nd\r\n")
+        eol_pair("no line break before is left alone", b"x", b"a\nb\n", response=upd)
+        eol_pair("BOM and no final newline kept", b"\xef\xbb\xbfx\r\ny", b"\xef\xbb\xbfa\nb", response=upd, expect=b"\xef\xbb\xbfa\r\nb")
+        sub_dir = os.path.join(project, "neighbours")
+        os.makedirs(sub_dir)
+        for d in ("n1.txt", "n2.txt"):
+            with open(os.path.join(sub_dir, d), "wb") as f:
+                f.write(b"x\r\ny\r\n")
+        eol_pair("create follows the neighbours", None, b"p\nq\n", response={"type": "create"}, expect=b"p\r\nq\r\n", folder=sub_dir)
+        eol_pair("update without snapshot ignores neighbours", b"x\ny\n", b"p\nq\n", response=upd, snapshot=False, folder=sub_dir)
+        # md-guard decisions are unchanged and a blocked call leaves no snapshot
+        code, _, err = run("md-guard", ev("Write", {"file_path": os.path.join(project, "BLOCKED.md")}, tool_use_id="blk1"), project)
+        check("md-guard still blocks a new unregistered md", code == 2 and "md 가드" in err)
+        code, _, _ = run("md-guard", ev("Write", {"file_path": os.path.join(project, "SPEC.md")}, tool_use_id="blk2"), project)
+        check("md-guard still allows a root doc", code == 0)
+        with open(state_file, encoding="utf-8") as f:
+            ids = [r["id"] for r in json.load(f).get("eol_snapshots", [])]
+        check("snapshots are consumed and capped", "blk1" not in ids and "blk2" not in ids and len(ids) <= 20, str(ids))
+        for i in range(25):
+            run("md-guard", ev("Write", {"file_path": os.path.join(sub_dir, "n1.txt")}, tool_use_id="cap%d" % i), project)
+        with open(state_file, encoding="utf-8") as f:
+            ids = [r["id"] for r in json.load(f).get("eol_snapshots", [])]
+        check("snapshot list is capped at 20, newest kept", len(ids) == 20 and ids[-1] == "cap24", str(ids))
+        with open(state_file, "w") as f:
+            f.write("{broken")
+        code, _, _ = run("md-guard", ev("Write", {"file_path": os.path.join(sub_dir, "n1.txt")}, tool_use_id="brk"), project)
+        check("md-guard tolerates a corrupt state file", code == 0)
+
+        # --- selfcheck: harness plugins installed or not (fake config dir) ---
+        config = tempfile.mkdtemp(prefix="hookconfig-")
+        proj2 = tempfile.mkdtemp(prefix="hookproj-")
+        try:
+            real_settings = os.path.join(os.path.dirname(HOOK), "..", ".claude", "settings.json")
+            os.makedirs(os.path.join(proj2, ".claude"))
+            shutil.copyfile(real_settings, os.path.join(proj2, ".claude", "settings.json"))
+            os.makedirs(os.path.join(config, "plugins"))
+            records = os.path.join(config, "plugins", "installed_plugins.json")
+            user_settings = os.path.join(config, "settings.json")
+            MSG_OPEN = "하네스 경고: open-items 플러그인이 설치되지 않았습니다 — 진행 상태를 넘길 곳이 없습니다(claude plugin install open-items@borry-claude-harness)"
+            MSG_GATE = "하네스 경고: doc-gate 플러그인이 설치되지 않았습니다 — 지시 문서 수정 승인 창이 없습니다(claude plugin install doc-gate@borry-claude-harness)"
+
+            def write_json(path, data):
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(data, f)
+
+            def self_check():
+                code, out, err = run("selfcheck", {}, proj2, extra_env={"CLAUDE_CONFIG_DIR": config})
+                return code, out.splitlines(), err
+
+            def entry(name):
+                return {"%s@borry-claude-harness" % name: [{"scope": "user", "version": "0.1.0"}]}
+
+            both = dict(entry("open-items"), **entry("doc-gate"))
+            write_json(records, {"version": 2, "plugins": both})
+            code, lines, _ = self_check()
+            check("selfcheck silent with both plugins", code == 0 and lines == [], str(lines))
+            write_json(records, {"version": 2, "plugins": entry("open-items")})
+            code, lines, _ = self_check()
+            check("selfcheck warns for the missing doc-gate only", code == 0 and lines == [MSG_GATE], str(lines))
+            write_json(records, {"version": 2, "plugins": entry("doc-gate")})
+            code, lines, _ = self_check()
+            check("selfcheck warns for the missing open-items only", code == 0 and lines == [MSG_OPEN], str(lines))
+            write_json(records, {"version": 2, "plugins": {"other@elsewhere": [{"scope": "user"}]}})
+            code, lines, _ = self_check()
+            check("selfcheck warns for both, one line each", code == 0 and lines == [MSG_OPEN, MSG_GATE], str(lines))
+            write_json(records, {"version": 2, "plugins": both})
+            write_json(user_settings, {"enabledPlugins": {"open-items@borry-claude-harness": True, "doc-gate@borry-claude-harness": False}})
+            code, lines, _ = self_check()
+            check("selfcheck warns for an installed but disabled plugin", code == 0 and lines == [MSG_GATE], str(lines))
+            write_json(user_settings, {"enabledPlugins": {"open-items@borry-claude-harness": True}})
+            code, lines, _ = self_check()
+            check("selfcheck: installed and not listed in enabledPlugins is fine", code == 0 and lines == [], str(lines))
+            with open(user_settings, "w", encoding="utf-8") as f:
+                f.write("{broken")
+            code, lines, _ = self_check()
+            check("selfcheck tolerates a broken user settings file", code == 0 and lines == [], str(lines))
+            write_json(records, {"version": 2, "plugins": ["not", "a", "dict"]})
+            code, lines, _ = self_check()
+            check("selfcheck silent when the records have an unknown shape", code == 0 and lines == [], str(lines))
+            with open(records, "w", encoding="utf-8") as f:
+                f.write("{broken")
+            code, lines, _ = self_check()
+            check("selfcheck silent when the records are unreadable", code == 0 and lines == [], str(lines))
+            os.remove(records)
+            code, lines, _ = self_check()
+            check("selfcheck silent when the records are missing", code == 0 and lines == [], str(lines))
+            # the plugin lines come after a hook warning and also appear when settings.json is unreadable
+            write_json(records, {"version": 2, "plugins": entry("open-items")})
+            os.remove(os.path.join(proj2, ".claude", "settings.json"))
+            code, lines, _ = self_check()
+            check("selfcheck: hook warning first, plugin warning after", code == 0 and len(lines) == 2 and lines[0].startswith("하네스 훅 경고") and lines[1] == MSG_GATE, str(lines))
+        finally:
+            shutil.rmtree(config, ignore_errors=True)
+            shutil.rmtree(proj2, ignore_errors=True)
 
     finally:
         shutil.rmtree(project, ignore_errors=True)

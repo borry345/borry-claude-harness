@@ -14,7 +14,8 @@
 md-guard stops the creation of a new markdown file outside the known places and asks for a
 decision (edit an existing document, register a new one, or skip). It never blocks edits to
 a file that already exists. eol makes a freshly written file follow the line endings of its
-neighbours, because the Write tool always writes LF. dispatch-check reads the prompt of an
+neighbours and keeps the line endings of a file that is overwritten (md-guard notes the style before the call,
+eol compares after it), because the Write tool always writes LF. dispatch-check reads the prompt of an
 Agent call that starts with the implementation-dispatch marker and stops the call when one of
 the eight blocks of the dispatch-implementer skill is missing. selfcheck prints a warning into the session
 when the hooks above are not wired up; the shell command that calls it prints its own warning
@@ -216,6 +217,54 @@ def neighbour_style(path):
     return b"\r\n" if crlf_files > lf_files else b"\n"
 
 
+SNAPSHOT_KEY = "eol_snapshots"
+SNAPSHOT_KEEP = 20
+
+
+def style_name(crlf, lf):
+    if crlf and lf:
+        return "mixed"
+    return "crlf" if crlf else ("lf" if lf else "none")
+
+
+def eol_snapshot(event):
+    """PreToolUse (called by md-guard, so there is one spawn): remember the line-ending style the target file has
+    before an Edit or Write, keyed by tool_use_id. tool_response.originalFile cannot be used after the call because
+    it is LF-normalised whatever the file had. Only the newest SNAPSHOT_KEEP records are kept."""
+    uid = event.get("tool_use_id")
+    path = (event.get("tool_input") or {}).get("file_path") or ""
+    if not uid or not path or not os.path.isfile(path) or relative(path, project_root()) is None:
+        return
+    with open(path, "rb") as f:
+        data = f.read()
+    if b"\0" in data:
+        return
+    state_file = state_path(event)
+    state = load_state(state_file)
+    records = [r for r in state.get(SNAPSHOT_KEY, []) if isinstance(r, dict) and r.get("id") != uid]
+    records.append({"id": uid, "path": os.path.abspath(path), "style": style_name(*line_endings(data))})
+    state[SNAPSHOT_KEY] = records[-SNAPSHOT_KEEP:]
+    save_state(state_file, state)
+
+
+def take_snapshot(event, path):
+    """The style recorded for this call and file ("crlf", "lf", "mixed", "none"), or None. The record is removed."""
+    uid = event.get("tool_use_id")
+    if not uid:
+        return None
+    state_file = state_path(event)
+    if not os.path.exists(state_file):
+        return None
+    state = load_state(state_file)
+    records = state.get(SNAPSHOT_KEY, [])
+    found = [r for r in records if isinstance(r, dict) and r.get("id") == uid and r.get("path") == os.path.abspath(path)]
+    if not found:
+        return None
+    state[SNAPSHOT_KEY] = [r for r in records if r not in found]
+    save_state(state_file, state)
+    return found[-1].get("style")
+
+
 def eol(event):
     path = event.get("tool_input", {}).get("file_path") or ""
     if not path or not os.path.isfile(path) or relative(path, project_root()) is None:
@@ -227,13 +276,17 @@ def eol(event):
     crlf, lf = line_endings(data)
     response = event.get("tool_response")
     created = event.get("tool_name") == "Write" and isinstance(response, dict) and response.get("type") == "create"
+    before = take_snapshot(event, path)
     if crlf and lf:
         # A mixed file follows its own majority: the edit introduced the minority.
         style = b"\r\n" if crlf >= lf else b"\n"
+    elif before in ("crlf", "lf"):
+        # The file had one style before the call (the Write tool turned it into LF): put it back.
+        style = b"\r\n" if before == "crlf" else b"\n"
     elif created:
         style = neighbour_style(path)
     else:
-        # An existing file keeps its line endings even when its neighbours differ.
+        # An existing file without a usable snapshot keeps whatever it has now, even when its neighbours differ.
         return 0
     if style is None:
         return 0
@@ -509,8 +562,49 @@ def agent_notify(raw):
     return 0
 
 
+# Plugins the harness ships (plugins/), installed apart from the project files with
+# "claude plugin install <name>@borry-claude-harness". (name, what is missing without it)
+PLUGINS = (
+    ("open-items", "진행 상태를 넘길 곳이 없습니다"),
+    ("doc-gate", "지시 문서 수정 승인 창이 없습니다"),
+)
+PLUGIN_MARKETPLACE = "borry-claude-harness"
+
+
+def read_json_object(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def plugin_warnings():
+    """One line per harness plugin that is not installed or is switched off for the user.
+
+    Installation is recorded in <config dir>/plugins/installed_plugins.json ("plugins": {"name@marketplace": [records]})
+    and switched off by "name@marketplace": false in <config dir>/settings.json "enabledPlugins". The config dir is
+    CLAUDE_CONFIG_DIR, else ~/.claude. Nothing is printed when the install records cannot be read: an unknown
+    state is not a warning. Any record counts as installed whatever its scope, so a project-scope install is not
+    reported as missing."""
+    config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    installed = (read_json_object(os.path.join(config, "plugins", "installed_plugins.json")) or {}).get("plugins")
+    if not isinstance(installed, dict):
+        return []
+    enabled = (read_json_object(os.path.join(config, "settings.json")) or {}).get("enabledPlugins")
+    enabled = enabled if isinstance(enabled, dict) else {}
+    lines = []
+    for name, missing in PLUGINS:
+        key = "%s@%s" % (name, PLUGIN_MARKETPLACE)
+        if installed.get(key) and enabled.get(key) is not False:
+            continue
+        lines.append("하네스 경고: %s 플러그인이 설치되지 않았습니다 — %s(claude plugin install %s)" % (name, missing, key))
+    return lines
+
+
 def selfcheck():
-    """Print one line per problem; print nothing when the hooks are in place."""
+    """Print one line per problem; print nothing when the hooks are in place and the plugins are installed."""
     sys.stdout.reconfigure(encoding="utf-8")
     root = project_root()
     try:
@@ -518,17 +612,22 @@ def selfcheck():
             hooks = json.load(f).get("hooks", {})
     except (OSError, ValueError) as error:
         print("하네스 훅 경고: .claude/settings.json을 읽지 못했습니다 (%s). md 가드와 줄바꿈 맞춤이 꺼져 있습니다." % error)
-        return 0
+        hooks = None
     for event, mode, label in (("PreToolUse", "md-guard", "md 가드"), ("PostToolUse", "eol", "줄바꿈 맞춤"),
                                ("PreToolUse", "dispatch-check", "구현 지시서 검사"),
                                ("PreToolUse", "guard", "RUN_LOG·지시 문서 보호와 반복 실패 차단"),
                                ("PostToolUseFailure", "tool-failure", "반복 실패 알림"),
                                ("PostToolUse", "agent-done", "에이전트 완료 기록"),
                                ("SubagentStop", "agent-stop", "에이전트 종료 기록"),
-                               ("UserPromptSubmit", "agent-notify", "백그라운드 에이전트 비용 기록")):
+                               ("UserPromptSubmit", "agent-notify", "백그라운드 에이전트 비용 기록")) if hooks is not None else ():
         commands = [h.get("command", "") for group in hooks.get(event, []) for h in group.get("hooks", [])]
         if not any("harness-hook.py" in c and c.rstrip().endswith(mode) for c in commands):
             print("하네스 훅 경고: .claude/settings.json의 %s에 %s 훅이 없습니다. %s 기능이 꺼져 있습니다 — 하네스의 settings.json과 병합하세요." % (event, mode, label))
+    try:
+        for line in plugin_warnings():
+            print(line)
+    except Exception:  # an unreadable record is not a problem to report
+        pass
     return 0
 
 
@@ -541,7 +640,13 @@ def main():
             return agent_notify(sys.stdin.buffer.read())
         event = read_event()
         if mode == "md-guard":
-            return md_guard(event)
+            code = md_guard(event)
+            if code == 0:
+                try:
+                    eol_snapshot(event)
+                except Exception:  # the snapshot is a convenience: it must never change md-guard's decision
+                    pass
+            return code
         if mode == "eol":
             return eol(event)
         if mode == "dispatch-check":

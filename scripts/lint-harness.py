@@ -5,7 +5,7 @@ Usage: python scripts/lint-harness.py [--strict] [root]
 
 ERROR  : something is broken (dangling reference, bad frontmatter, mixed line endings,
          a markdown file outside the allowed places, an unlisted or unrecorded skill).
-BUDGET : something is growing or drifting (always-read size, history markers, small skills,
+BUDGET : something is growing or drifting (always-read size, history markers, small skills (by characters),
          total skill descriptions, sentences or cited figures duplicated across files,
          two languages mixed in one file).
 Exit code is 1 on any ERROR. With --strict, BUDGET findings also fail.
@@ -34,8 +34,9 @@ ROOT_DOCS = set(MUST_READ) | {"DESIGN_NOTES.md", "README.md", "CHANGELOG.md", "R
 # Root documents that need no row in the CLAUDE.md map (the map itself, and the human-facing readme).
 MAP_EXEMPT = {"CLAUDE.md", "README.md"}
 REVIEW_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-[\w.]+-r\d+-[\w-]+\.md$")
-# A skill whose body is shorter than this is asked to justify being a separate file.
-SMALL_SKILL_LINES = 30
+# A skill whose body (frontmatter excluded) is shorter than this many characters is asked to justify
+# being a separate file. Lines are no measure: a skill of 26 long lines can weigh 7 KB.
+SMALL_SKILL_CHARS = 1500
 # Skill descriptions are loaded into every session, so their total is budgeted (characters).
 DESCRIPTION_BUDGET = 2500
 # A sentence this long appearing in two files is reported as duplication.
@@ -47,10 +48,15 @@ SKIP_DIRS = {".git", "node_modules", ".scratch"}
 
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 SKILL_REF = re.compile(r"`([a-z][a-z0-9-]+)` 스킬")
+SKILL_REF_EN = re.compile(r"`([a-z][a-z0-9-]+)` skill")
+# `x` 스킬 "절 이름" (also: 스킬의 "절 이름", several titles joined by "," or "·")
+SKILL_SECTION_REF = re.compile(r"`([a-z][a-z0-9-]+)` 스킬(?:의)?\s*((?:\"[^\"]+\"(?:\s*[,·]\s*)?)+)")
 PATH_REF = re.compile(r"`((?:\.claude|scripts|reviews)/[^`\s]+)`")
 ROOT_DOC_REF = re.compile(r"`([A-Z][A-Z_]*\.md)`")
-SECTION_REF = re.compile(r"`ORCHESTRATION\.md`(?:의)?\s*((?:\"[^\"]+\"(?:\s*[,·]\s*)?)+)")
-GUIDE_SECTION_REF = re.compile(r"`CODING_GUIDE\.md`(?:의)?\s*§(\d+)")
+# A document name followed by quoted section titles, with or without backticks and ".md":
+# `ORCHESTRATION.md` "절", ORCHESTRATION "절", `ORCHESTRATION`의 "절".
+SECTION_REF = re.compile(r"(?<![\w./-])`?ORCHESTRATION(?:\.md)?`?(?:의)?\s*((?:\"[^\"]+\"(?:\s*[,·]\s*)?)+)")
+GUIDE_SECTION_REF = re.compile(r"(?<![\w./-])`?CODING_GUIDE(?:\.md)?`?(?:의)?\s*§(\d+)")
 MARKER = re.compile(r"\d{4}-\d{2}-\d{2}|[A-Z]{2,}\d+|\d[\d,.]*\d\s?[%kKM]?|\d\s?%")
 LIST_ITEM = re.compile(r"\s*(?:[-*]|\d+[.)])\s")
 HANGUL = re.compile(r"[\uac00-\ud7a3]")
@@ -140,15 +146,27 @@ def check_frontmatter(agents, skills):
         if not fields.get("description"):
             errors.append("%s: 머리말에 description이 없다" % posix(path))
         description_total += len(fields.get("description", ""))
-        body_lines = sum(1 for l in body if l.strip())
-        if body_lines < SMALL_SKILL_LINES:
-            budget.append("%s: 본문 %d줄 < %d줄 — 별도 파일일 필요가 있는가" % (posix(path), body_lines, SMALL_SKILL_LINES))
+        body_chars = len("\n".join(body).strip())
+        if body_chars < SMALL_SKILL_CHARS:
+            budget.append("%s: 본문 %d자 < %d자 — 별도 파일일 필요가 있는가" % (posix(path), body_chars, SMALL_SKILL_CHARS))
     notes.append("스킬 %d개, description 합계 %d자" % (len(skills), description_total))
     if description_total > DESCRIPTION_BUDGET:
         budget.append("스킬 description 합계 %d자 > 상한 %d자 (매 세션 읽힌다)" % (description_total, DESCRIPTION_BUDGET))
 
 
-def check_references(scanned, skill_names):
+def skill_anchors(skills):
+    """skill name -> headings and bold lead-ins of its SKILL.md (a section can be named by either)."""
+    found = {}
+    for path in skills:
+        body = split_frontmatter(read(path)[1])[1]
+        text = "\n".join(body)
+        found[os.path.basename(os.path.dirname(path))] = [l for l in body if l.startswith("#")] + re.findall(r"\*\*([^*]+)\*\*", text)
+    return found
+
+
+def check_references(scanned, skills):
+    skill_names = {os.path.basename(os.path.dirname(p)) for p in skills}
+    skill_sections = skill_anchors(skills)
     anchors = []
     guide_sections = set()
     if os.path.isfile("ORCHESTRATION.md"):
@@ -170,9 +188,13 @@ def check_references(scanned, skill_names):
             errors.append("%s: 줄바꿈이 섞여 있다 (CRLF %d, LF %d)" % (posix(path), crlf, lf))
         for n, line in enumerate(text.splitlines(), 1):
             where = "%s:%d" % (posix(path), n)
-            for name in SKILL_REF.findall(line):
+            for name in SKILL_REF.findall(line) + SKILL_REF_EN.findall(line):
                 if name not in skill_names:
                     errors.append("%s: 없는 스킬 `%s`" % (where, name))
+            for name, group in SKILL_SECTION_REF.findall(line):
+                for title in re.findall(r"\"([^\"]+)\"", group):
+                    if name in skill_sections and not any(title in a for a in skill_sections[name]):
+                        errors.append("%s: `%s` 스킬에 없는 절 \"%s\"" % (where, name, title))
             for ref in PATH_REF.findall(line):
                 if any(c in ref for c in "*<>{}") or ref.endswith("/") or ref in PROJECT_PATHS:
                     continue
@@ -350,12 +372,11 @@ def main():
 
     agents = sorted(glob.glob(".claude/agents/*.md"))
     skills = sorted(glob.glob(".claude/skills/*/SKILL.md"))
-    skill_names = {os.path.basename(os.path.dirname(p)) for p in skills}
     scanned = [p for p in MUST_READ if os.path.isfile(p)] + agents + skills
 
     check_budget()
     check_frontmatter(agents, skills)
-    check_references(scanned, skill_names)
+    check_references(scanned, skills)
     check_shared_markers(scanned)
     check_single_language(scanned)
     if os.path.isfile("scripts/install-into-project.sh") and os.path.isfile("CHANGELOG.md"):
