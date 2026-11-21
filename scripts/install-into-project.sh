@@ -12,7 +12,7 @@
 # - 프로젝트 전용 파일(RUN_LOG.md, SPEC.md 등)과 하네스 자체 이력(RUN_LOG.md, CHANGELOG.md, .git)은 복사하지 않는다.
 # - .claude/settings.json은 사용자가 이미 자기 설정을 갖고 있을 수 있으므로 --force 없이는 절대 덮어쓰지 않는다.
 # - plugins/(open-items, doc-gate)는 복사하지 않는다 — 끝에 출력되는 claude plugin 명령으로 사용자 설정에 따로 설치한다.
-# - 대상의 .gitignore는 고치지 않는다. .scratch/, OPEN_ITEMS/ 줄이 없으면 알리기만 한다.
+# - 대상의 .gitignore는 고치지 않는다. .scratch/, OPEN_ITEMS/, logs/ 줄이 없으면 알리기만 한다.
 
 set -e
 
@@ -143,7 +143,7 @@ echo "  claude plugin install doc-gate@borry-claude-harness --scope user"
 
 # .gitignore에 있어야 할 줄. 스크립트는 대상의 .gitignore를 고치지 않고 빠진 줄만 알린다.
 MISSING_IGNORE=""
-for entry in .scratch/ OPEN_ITEMS/; do
+for entry in .scratch/ OPEN_ITEMS/ logs/; do
   bare=${entry%/}
   found=0
   if [ -f "$TARGET/.gitignore" ]; then
@@ -159,7 +159,7 @@ for entry in .scratch/ OPEN_ITEMS/; do
 done
 if [ -n "$MISSING_IGNORE" ]; then
   echo
-  echo "알림: 대상의 .gitignore에 아래 줄이 없습니다(.scratch/ = 에이전트의 임시 작업 폴더, OPEN_ITEMS/ = open-items의 세션별 진행 상태). 스크립트는 .gitignore를 고치지 않으니 직접 추가하세요:"
+  echo "알림: 대상의 .gitignore에 아래 줄이 없습니다(.scratch/ = 에이전트의 임시 작업 폴더, OPEN_ITEMS/ = open-items의 세션별 진행 상태, logs/ = 훅이 쓰는 호출·실패 기록). 스크립트는 .gitignore를 고치지 않으니 직접 추가하세요:"
   for entry in $MISSING_IGNORE; do
     echo "  $entry"
   done

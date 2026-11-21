@@ -50,7 +50,7 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 `.claude/settings.json`은 기존 파일이 있으면 `--force`로도 덮어쓰기 전에 직접 병합 여부를 판단한다
 (스크립트가 차이를 경고한다).
 
-스크립트는 끝에 플러그인 설치 명령을 출력하고, 대상의 `.gitignore`에 `.scratch/`·`OPEN_ITEMS/` 줄이
+스크립트는 끝에 플러그인 설치 명령을 출력하고, 대상의 `.gitignore`에 `.scratch/`·`OPEN_ITEMS/`·`logs/` 줄이
 없으면 알려 준다(`.gitignore`는 고치지 않는다).
 
 ### 1-3. 설치를 확인한다
@@ -113,7 +113,7 @@ claude plugin install doc-gate@borry-claude-harness --scope user
   멈춘 뒤 "생성"을 고를 때 쓰고, 이 파일의 수정은 승인 프롬프트를 거친다.
 - `logs/` — 훅이 쓰는 에이전트 호출 기록(`dispatch.tsv`)과 반복 실패 기록(`tool-failures.tsv`). 사람도 에이전트도 쓰지 않는다.
 - `OPEN_ITEMS/` — `open-items` 플러그인이 만드는 세션별 진행 목록.
-- `.gitignore`에는 최소 `.env`·`.env.*`·`.scratch/`·`OPEN_ITEMS/`를 넣는다.
+- `.gitignore`에는 최소 `.env`·`.env.*`·`.scratch/`·`OPEN_ITEMS/`·`logs/`를 넣는다. `OPEN_ITEMS/`와 `logs/`는 git에 올라가지 않으므로, 컴퓨터를 옮길 때 기록을 이어 가려면 폴더째 따로 복사한다.
 
 기록 파일은 하나가 한 가지 역할만 맡는다 — 같은 내용을 두 곳에 적지 않는다.
 
