@@ -1,0 +1,92 @@
+# 릴리스 교차검증 요청 — `[Unreleased]` 전체(태그 `v0.2.3` 이후 커밋 12개)
+
+**작성**: 변경을 만든 쪽(agentview 기획 세션의 PM).
+**성격**: 4문서(검토 → 응답 → 적용 단위 개정안 → 서명) 바깥의 요청서다. 검토자는 이 문서를 읽고
+`reviews/2026-11-21-unreleased-r1-review.md`를 쓴다. 절차와 상한은 `release-review` 스킬에 있다.
+
+## 0. 이번 검토가 다른 점
+
+2026-11-18에 요청서(r0)를 냈고 그에 대한 r1 검토가 나왔다. 사용자는 그 왕복(r2·r3)을 이어 가지 않고, r1 뒤에 쌓인 변경까지 포함해
+**새 검토를 처음부터 받기로** 정했다. 그러므로 검토자는 지난 r1을 근거로 삼지 말고 현재 상태를 직접 봐 달라.
+지난 r1이 짚은 "수정 필요" 5건은 `5bc7adb`에서 고쳤고, "확인 권장"은 이후 커밋들에서 처리했다.
+
+이번 묶음은 지시 문서를 줄이는 데서 한 걸음 더 나갔다. 훅이 강제할 수 있는 규칙은 훅에만 두고, 기록 파일의 역할을 하나씩으로
+나눴고, 지시 문서의 수정에 사용자 승인 창구(플러그인)를 세웠다. 가장 무거운 질문은 **"옮기다 사라진 규칙이 있는가"와
+"기록 파일의 역할이 정말 겹치지 않는가"**다. 전부 **미시험**이다 — 이 상태의 하네스로 프로젝트를 운행한 적이 없다.
+
+## 1. 근거 표
+
+날짜와 사실은 `CHANGELOG.md`의 `[Unreleased]`에 적힌 것만 썼다. `release-review` 스킬의 새 규칙은 근거를 `RUN_LOG.md`에서
+원인이 확인된 사고로 정하지만, 이번 변경의 근거는 사고 기록이 아니라 **사용자 지시와 r1 지적**이다. 이 요청서는 그 규칙을 지키지 못한다.
+그래서 근거 열에는 "사용자 지시(날짜)" 또는 "r1 지적"을 적었다.
+
+| # | 교훈 | 근거 | 바꾸는 것 | 안 바꾸면 반복되는 일 | 담는 곳 |
+|---|---|---|---|---|---|
+| 1 | 매 세션 읽는 문서가 크면 읽어도 문제, 안 읽어도 문제다. 찾을 수 있는 정보와 중복은 빼고 찾을 수 없는 것만 남긴다 | 사용자 지시(2026-11-18) | 필수 읽기 4개를 825줄에서 지금 197줄로(`ORCHESTRATION.md` 91, `CODING_GUIDE.md` 48 등). 절차는 스킬로 이동 | 중요한 줄이 묻히고 다시 불어남 | 규칙 축소 + 스킬 + 린트 |
+| 2 | 줄 수를 맞추는 것이 아니라 무엇을 더하고 지우고 고칠지의 판단이 핵심이다 | 사용자 지시(2026-11-19) | `ORCHESTRATION.md` 지시 문서 작성 기준, 사라진 문장 복원(r1 지적) | 줄이다가 필요한 규칙까지 지움 | 규칙 + 메모 |
+| 3 | 훅이 강제하는 규칙은 훅에만 둔다. 막힐 때의 메시지가 규칙을 설명한다 | 사용자 지시(2026-11-20) | `ORCHESTRATION.md`·`tester.md`·`team-lead.md`·스킬에서 같은 내용의 문장 삭제, 훅 5가지 추가 | 문서와 훅이 어긋나고 문장이 이중으로 남음 | 훅 |
+| 4 | 기록 파일은 역할을 하나씩 갖는다 — 사고는 `RUN_LOG.md`, 결정은 `DECISIONS.md`, 진행 상태는 `open-items`, 호출·비용은 `logs/` | 사용자 지시(2026-11-20) | `RUN_LOG.md`를 사고 기록으로 좁힘, `runlog-append` 다시 씀, 문장 14곳 | PM이 `RUN_LOG.md`에 길게 쓰는 토큰 낭비, 문서끼리 내용 겹침 | 규칙 + 스킬 |
+| 5 | 사용자가 PM의 진행 상황을 한눈에 보지 못하고, 결정이 답 없이 넘어간다 | 사용자 지시(2026-11-19) | 플러그인 `open-items`(진행 상태 패널) | 결정 대기가 묻히고 본래 작업으로 돌아오지 못함 | 플러그인 |
+| 6 | 지시 문서의 수정은 사용자 승인을 거쳐야 한다 | 사용자 지시(2026-11-19). r1 수정 때 PM이 규칙 두 줄을 먼저 고치고 나서 보였다 | 플러그인 `doc-gate` + 훅 `guard` + `permissions.deny`의 `Edit(...)` 일곱 줄 | 승인 없이 규칙 문장이 바뀜 | 플러그인 + 훅 + 권한 |
+| 7 | 하위 에이전트는 PM용 문서를 읽지 못해야 한다. `CLAUDE.md`를 받으므로 "필수 선행 읽기"를 따라 열 수 있다 | 사용자 지시(2026-11-21)와 실측 | 훅 `guard`가 `RUN_LOG.md`·`HANDOFF.md`·`ORCHESTRATION.md` 읽기 차단 | 하위 에이전트가 PM용 문서를 열어 맥락이 오염됨 | 훅 |
+| 8 | 같은 호출이 반복 실패하거나 같은 대상에 에이전트를 계속 부르는 것을 드러낸다 | 사용자 지시(2026-11-20) | 훅 `tool-failure`, `agent-done`, `agent-stop`, `agent-notify`, `logs/dispatch.tsv` | 폭주를 사람이 알아채야 함 | 훅 |
+| 9 | 줄바꿈 훅이 기존 파일을 건드리면 안 되고, 훅이 조용히 꺼지면 안 된다 | r1 지적 | 줄바꿈을 실행 전에 기록해 복원, 플러그인 미설치 경고, 훅 연결·문법 린트 | 줄바꿈이 뒤섞이거나 꺼진 줄 모르고 운행함 | 훅 + 린트 |
+| 10 | 줄이면서 사라진 문장과 위치가 바뀐 참조는 바로잡아야 한다 | r1 지적 | 문장 복원 3곳, 낡은 참조 11곳과 `RUN_LOG.md` 옛 역할 문장 6곳 수정 | 규칙이 없어지거나 없는 절을 가리킴 | 규칙 + 스킬 |
+| 11 | 고치기 전에 후보와 근거 표를 사용자에게 먼저 보인다 | 사용자 요구(2026-11-02) | `release-review` 스킬 "고치기 전에" 절 | 후보를 검토 없이 고치고, 근거가 기억에 의존함 | 스킬 |
+
+## 2. 검토 대상
+
+기준은 태그 `v0.2.3`이고, 범위는 `849a5e8`부터 이 요청서를 담은 커밋까지다(그 앞까지 커밋 12개). 푸시하지 않았다.
+`git diff v0.2.3..HEAD`로 본다(파일 약 50개). 변경 요약은 `CHANGELOG.md`의 `[Unreleased]` 전체다.
+구성은 `.claude/settings.json`(훅 이벤트 여섯 가지), `scripts/`(훅·린트·`runlog.py`·설치 스크립트), `plugins/open-items`,
+`plugins/doc-gate`, `.claude-plugin/marketplace.json`, `.claude/skills/`(13개), `.claude/agents/`(6개), 지시 문서, `README.md`다.
+`permissions.deny`의 `Edit(...)` 일곱 줄(`CLAUDE.md`, `HANDOFF.md`, `ORCHESTRATION.md`, `CODING_GUIDE.md`, `.claude/settings.json`,
+`.claude/agents/**`, `.claude/skills/**`)은 이 요청서와 같은 커밋에 들어 있다. 이 규칙이 켜진 폴더에서는 `doc-gate` 플러그인이 없으면 에이전트가 지시 문서를 고칠 길이 없다.
+지난 r1 검토는 `reviews/2026-11-18-unreleased-r1-review.md`에 닫힌 기록으로 두었다.
+
+## 3. 검토자가 봐 주었으면 하는 것
+
+- **A. 공식 문서와의 일치.** 훅 이벤트 이름과 입력 필드(`PostToolUseFailure`, `SubagentStop`, `agent_id`, `tool_response.type` 등),
+  `permissions.deny`의 `Edit(경로)`가 어디까지 막는지, 플러그인 구조(`plugin.json`, `hooks/hooks.json`, 마켓플레이스 파일)에 대한 문서 속 주장.
+- **B. 기록 파일의 역할.** `open-items` / `DECISIONS.md` / `RUN_LOG.md` / `logs/` / `HANDOFF.md`가 정말 겹치지 않는가.
+  어느 파일에도 속하지 않게 된 정보가 있는가.
+- **C. 훅으로 옮긴 규칙.** 문서에서 훅으로 옮긴 규칙 가운데 옮기다 사라진 것이 있는가. 훅의 차단·알림 메시지가 그 규칙을 실제로 말하는가.
+- **D. 필요성·비례성.** 1절의 각 행에 대해 근거가 실재하고 교훈을 뒷받침하는가, 이미 있는 규칙과 겹치는가, 담는 곳이 맞는가.
+  판정은 "근거 충분 / 약함 / 없음"까지다. 근거가 사용자 지시인 행은 그 지시를 정책으로 받아들일지는 사용자가 정하므로 판정하지 않아도 된다.
+- **E. 설치와 안내.** `scripts/install-into-project.sh`와 `README.md`가 실제 파일 구성(스크립트, 플러그인, 스킬 13개, 훅 표, 권한 표)과 맞는가.
+
+## 4. 작성자가 이미 아는 약점 (다시 찾을 필요 없음)
+
+- 전부 미시험이다. 이 상태의 하네스로 프로젝트를 한 번도 운행하지 않았다.
+- 훅의 동작은 대부분 `claude -p`에서 쟀다. 대화형 세션에서의 동작은 일부만 확인했다. 실측 환경은 Claude Code 2.1.327~2.1.328, Windows다.
+- `guard`의 검색·셸 판정은 명령문에 파일 이름이 들어 있기만 하면 막는다. 하네스 문서를 조사하는 하위 에이전트가 막힌다(PM이 필요한 부분을 지시문에 담아 준다).
+  읽기 전용 `python -c`도 지시 문서 이름이 들면 막힌다.
+- 스크립트 파일이 지시 문서 이름을 명령문에 드러내지 않고 쓰는 것은 막지 못한다. 운영체제 샌드박스가 필요한데 native Windows에서 동작하지 않아 보류했다(`DESIGN_NOTES.md` B8).
+- `doc-gate`는 시험 세션에서만 써 봤고 실제 작업 세션에 설치한 적이 없다. `open-items`와 함께 켰을 때 승인 질문이 `open-items`의 결정 목록에 남는지 확인하지 않았다.
+- 세션 시작 검사의 플러그인 설치 감지는 사용자 범위 설치로만 확인했다. 프로젝트 범위 설치는 미확인이다.
+- 린트는 "위", "아래"처럼 파일 이름 없는 참조를 잡지 못한다. 이번에 사람이 찾아 11곳을 고쳤다. "영어 문장의 스킬 이름" 검사는 탐침으로 확인하지 못했다.
+- `RUN_LOG.md`의 새 형식 항목 #1, #2는 원인 분석 전이다. 분석은 작업 뒤 다른 맥락의 상위 모델이 하기로 정했다. 그 위에 옛 형식의 긴 기록이 그대로 있다.
+- 이름이 역할을 잘 드러내지 못하는 것이 남아 있다: `RUN_LOG.md`, `runlog-append`, `harness-limits`. 개명은 미뤘다.
+- `CHANGELOG.md`의 `[Unreleased]`가 길다.
+
+## 5. 앵커
+
+| 대상 | 위치 |
+|---|---|
+| 변경 전체 | `git diff v0.2.3..HEAD`, `git log --oneline v0.2.3..HEAD` |
+| 변경 요약 | `CHANGELOG.md` `[Unreleased]` |
+| 테스트 | `scripts/test-harness-hook.py` 120건, `scripts/test-runlog.py` 23건, `plugins/open-items` 18건, `plugins/doc-gate` 28건. 린트 통과(`python scripts/lint-harness.py`) |
+| 훅 연결 | `.claude/settings.json`의 `hooks` 블록, 구현은 `scripts/harness-hook.py` |
+| 플러그인 | `plugins/open-items/README.md`, `plugins/doc-gate/README.md`, `.claude-plugin/marketplace.json` |
+| 실측 기록 | `.claude/skills/harness-limits/SKILL.md` |
+| 공식 문서 | hooks: https://code.claude.com/docs/en/hooks · settings: https://code.claude.com/docs/en/settings · permissions: https://code.claude.com/docs/en/permissions · skills: https://code.claude.com/docs/en/skills · sub-agents: https://code.claude.com/docs/en/sub-agents · plugins: https://code.claude.com/docs/en/plugins |
+| 검증 방법론 | `.claude/skills/harness-limits/SKILL.md` "공식 문서 인용의 검증 방법" |
+
+## 6. 절차 상기
+
+- 검토자는 r1-review를 쓴다(이 폴더의 다른 파일과 같은 CRLF). 작성자는 r2-response(응답 + 적용), 검토자는 r3-signoff.
+  4문서가 상한이고, 세 번째 문서부터 새 논증을 열지 않는다. 서명 뒤에 새 사실이 나오면 다음 릴리스의 교차검증으로 미룬다.
+- 보고 형식: `[수정 필요 / 확인 권장 / 정보] 파일:절 — 무엇이 문제인가 — 근거 — 제안` 한 줄씩, 마지막에 심각도별 집계.
+  문제가 없는 축(A~E)도 "이상 없음"으로 한 줄. B·C축은 **대조한 항목의 수와 전수인지 표본인지**를 적는다.
+- 검토자는 r1 파일을 **생성만** 한다. 다른 파일은 수정하지 않는다. 훅이 켜진 폴더이므로 `reviews/` 밖에 md를 만들면 멈춘다.
+- 하위 에이전트를 쓰는 검토자는 `RUN_LOG.md`·`HANDOFF.md`·`ORCHESTRATION.md`를 하위 에이전트가 읽지 못한다는 점을 알아야 한다. 필요한 부분은 지시문에 담아 준다.

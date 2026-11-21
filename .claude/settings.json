@@ -5,7 +5,14 @@
       "Read(**/.env.*)",
       "Read(**/env.js)",
       "Bash(git push --force:*)",
-      "Bash(git push -f:*)"
+      "Bash(git push -f:*)",
+      "Edit(CLAUDE.md)",
+      "Edit(HANDOFF.md)",
+      "Edit(ORCHESTRATION.md)",
+      "Edit(CODING_GUIDE.md)",
+      "Edit(.claude/settings.json)",
+      "Edit(.claude/agents/**)",
+      "Edit(.claude/skills/**)"
     ],
     "ask": [
       "Bash(git commit:*)",
