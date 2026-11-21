@@ -276,7 +276,7 @@ claude plugin install doc-gate@borry-claude-harness --scope user
 | `project-docs` | 프로젝트 문서의 이름·위치·소유자, 기획 문서를 폴더로 나누는 기준, PRD 단계를 거칠지의 판단 |
 | `pm-session` | 세션을 나눌지의 판단, 끊기 전 점검, 새 세션의 시작 순서, 완료 보고 전 종료 점검 |
 | `release-review` | 하네스 자체의 변경을 다른 PM 세션이 공식 문서 기준으로 검증하는 릴리스 교차검증 |
-| `harness-limits` | Claude Code 동작에 대한 실측·공식 문서 확인 기록 |
+| `claude-code-facts` | Claude Code 동작에 대한 실측·공식 문서 확인 기록 |
 
 ## 더 읽을 것
 

@@ -1,5 +1,5 @@
 ---
-name: harness-limits
+name: claude-code-facts
 description: Claude Code 동작에 대한 실측·공식 문서 확인 기록. 커스텀 에이전트 호출 경로(네이티브·우회·@ 멘션)와 프런트매터(tools·model·skills·hooks) 적용 여부, 중첩 호출, fork mode, 백그라운드 도구 목록, workspace trust, 권한 규칙(deny·ask·allow·경로 패턴), 공식 문서 인용 검증법, 미측정 항목. 에이전트 호출 방식이나 settings.json·훅을 정하거나 바꿀 때, 그리고 예상과 다르게 동작할 때 사용한다.
 ---
 
