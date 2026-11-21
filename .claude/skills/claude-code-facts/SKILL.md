@@ -80,10 +80,10 @@ description: Claude Code 동작에 대한 실측·공식 문서 확인 기록. �
     spawning forks, deny the `fork` subagent type with an `Agent(fork)` rule. **Claude Code still
     runs the subagents Claude spawns in the background.**" fork를 막는 것과 포그라운드를 얻는 것은
     다른 문제다.
-  - **파생**: fork mode가 켜진 세션에서는 아래 "백그라운드 실행은 도구 목록을 한 번 더 거른다"가
+  - **파생**: fork mode가 켜진 세션에서는 아래 ["백그라운드 실행은 도구 목록을 한 번 더 거른다"](#알려진-한계)가
     **예외가 아니라 상시 조건**이다.
 - **"이 파일은 건드리지 마라" 류 경계는 도구 목록만으로는 강제되지 않는다 — 프롬프트상의 소프트 제약이다.** 예: team-lead의 Write/Edit, tester의 Write는 도구 자체가 특정 파일/범위로 제한되지 않으므로, 실제로는 시스템 프롬프트의 "Does NOT" 문구에 의존함. (파일 소유권 원칙도 마찬가지로 소프트 제약 — team-lead의 사후 감지와 PM의 `git diff --numstat` 검증에 의존한다.) **단, 2026-10-15 조사에서 기술적 강제 경로가 확인됐다**: 서브에이전트 프런트매터의 `hooks:` 필드에 `PreToolUse` 훅(`matcher: "Edit|Write"`)을 걸어 `tool_input.file_path`를 검사하고 exit code 2로 차단하면, **그 에이전트에만 적용되는 진짜 경로 제한**이 된다. 도입은 보류이며 근거·함정은 `DESIGN_NOTES.md` 백로그에 있다(프로젝트 레벨 `.claude/agents/` 파일의 프런트매터 훅은 그 폴더의 workspace trust를 수락해야 실행되고, 수락 전에는 에이전트는 돌지만 **훅만 조용히 건너뛰어진다** — 걸어둔 줄 알았는데 안 걸린 상태가 가능하다).
-- **프런트매터의 `tools:`는 네이티브 경로에서 실제로 강제된다 (2026-10-15 실측).** 이 날 세션에서 커스텀 `subagent_type`이 네이티브로 노출됐고, `tools:`에 Edit가 없던 tech-spec-writer가 Edit 호출 시 `No such tool available: Edit`를 받아 파일을 수정하지 못했다. 위에서 "측정하지 않았다"고 남겨둔 항목이 이로써 풀렸다 — **네이티브 경로에서는 `tools:`가 효력을 갖는다**(우회 경로에서 무시되는지는 여전히 미측정).
+- **프런트매터의 `tools:`는 네이티브 경로에서 실제로 강제된다 (2026-10-15 실측).** 이 날 세션에서 커스텀 `subagent_type`이 네이티브로 노출됐고, `tools:`에 Edit가 없던 tech-spec-writer가 Edit 호출 시 `No such tool available: Edit`를 받아 파일을 수정하지 못했다. 위에서 "측정하지 않았다"고 남겨둔 항목이 이로써 풀렸다 — **네이티브 경로에서는 `tools:`가 효력을 갖는다**(우회 경로에서는 적용되지 않는다 — 위 "커스텀 에이전트 호출법" 항목).
 - **백그라운드 실행은 도구 목록을 한 번 더 거른다 (공식 문서 확인, 2026-10-15).** 백그라운드 서브에이전트는 MCP 도구는 전부 유지하되 빌트인은 `Read`, `Grep`, `Glob`, `LSP`, `Bash`, `PowerShell`, `Edit`, `Write`, `NotebookEdit`, `WebFetch`, `WebSearch`, `TodoWrite`, `Skill`, `ToolSearch`, `EnterWorktree`, `ExitWorktree`, `Monitor`, `TaskStop`, `SendMessage`, `Artifact`(+보고용 `SubagentHandback`)만 남고 **나머지는 `tools:`에 적어도 제거된다 — 같은 정의가 포그라운드와 백그라운드에서 다른 도구로 풀린다.** Edit·Write는 둘 다 살아남으므로 문서 작업에는 영향이 없다. 반면 `AskUserQuestion`·`Agent`·`ListAgents`는 빠지므로 "서브에이전트는 사용자에게 직접 못 묻는다"는 전제가 백그라운드에서 특히 사실이다.
 - **아직 쓰지 않는 프런트매터 필드**: `disallowedTools`(허용목록을 다시 쓰지 않고 특정 도구만 제거. 둘 다 설정하면 `disallowedTools`가 먼저 적용된 뒤 `tools`가 해석된다), `permissionMode`, `maxTurns`, `omitClaudeMd`, `isolation: worktree`, `memory`, `skills`, `hooks`, `background`(그 에이전트를 백그라운드에 고정), `effort`, `autoCompactWindow`, `mcpServers`, `model: inherit`. 필요해질 때 검토한다. **`skills:`는 "full content of any skill named in the agent's `skills` field"가 주입되므로**(공식), 스킬 5종을 전부 프리로드하면 상시 컨텍스트가 그만큼 늘어 스킬 도입 목적과 역행한다 — **선택적으로만** 쓴다.
 - **`allow`와 `env`는 workspace trust 수락 후에만 적용된다 (공식 settings, 2026-10-16).**
@@ -110,7 +110,7 @@ description: Claude Code 동작에 대한 실측·공식 문서 확인 기록. �
     한쪽의 확인으로 센다.
 - **미측정 항목과 측정 설계** (2026-10-16 정리):
   - ~~우회 경로에서 `tools:`가 적용되는가~~ — **2026-10-16 측정으로 해소**(적용되지 않는다).
-    세 릴리스째 열려 있던 항목이다. 측정 결과와 설계는 위 "커스텀 에이전트 호출법" 항목에 있다.
+    세 릴리스째 열려 있던 항목이다. 측정 결과와 설계는 위 ["커스텀 에이전트 호출법"](#알려진-한계) 항목에 있다.
     `skills:`·`hooks:`는 **같은 경로에서 따로 측정하지 않았다** — 정황은 같은 방향이므로
     `skills:` 프리로드는 **네이티브 또는 `@` 멘션 경로에서만 유효하다고 보고 쓴다.**
   - **`PreToolUse` + `matcher: "Edit|Write"` + `tool_input.file_path` 차단**(B1의 전제) — 공식

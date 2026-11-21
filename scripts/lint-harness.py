@@ -2,6 +2,7 @@
 """Lint the harness instruction files.
 
 Usage: python scripts/lint-harness.py [--strict] [root]
+       python scripts/lint-harness.py --slugs <file>   (heading line, anchor slug, title)
 
 ERROR  : something is broken (dangling reference, bad frontmatter, mixed line endings,
          a markdown file outside the allowed places, an unlisted or unrecorded skill).
@@ -66,6 +67,9 @@ CODE_SPAN = re.compile(r"`[^`]*`")
 BOLD_LEAD = re.compile(r"\s*(?:(?:[-*]|\d+[.)]|\|)\s*)?\*\*([^*]+)\*\*")
 REL_REF_BEFORE = re.compile(r"(?<![\w])(?:위|아래)(?:의)?\s*[\"“]([^\"”]+)[\"”]")
 REL_REF_AFTER = re.compile(r"[\"“]([^\"”]+)[\"”]\s*(?:위|아래)(?![\w])")
+
+MD_LINK = re.compile(r"\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+EXTERNAL = re.compile(r"^(?:https?:|mailto:)", re.I)
 
 errors, budget, notes = [], [], []
 
@@ -223,6 +227,83 @@ def check_references(scanned, skills):
         if len(files) > 1:
             first = [next(p for p in places if p.startswith(f + ":")) for f in files]
             budget.append("같은 문장이 %d개 파일에 있다: %s — \"%s…\"" % (len(files), ", ".join(first), key[:40]))
+
+
+def slugify(title):
+    """GitHub-style anchor for a heading text (without duplicate suffix)."""
+    s = title.strip().lstrip("#").strip()
+    s = s.replace("`", "").replace("*", "")
+    s = re.sub(r"(?<!\w)_+(.+?)_+(?!\w)", r"\1", s)
+    s = s.lower()
+    s = "".join(c for c in s if c.isalnum() or c in " -_")
+    return s.replace(" ", "-")
+
+
+def heading_slugs(text):
+    """Yield (line number, slug, title) for each heading outside code fences; duplicates get -1, -2."""
+    seen = {}
+    fenced = False
+    for n, line in enumerate(text.splitlines(), 1):
+        if line.strip().startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        m = re.match(r"#{1,6}[ \t]+(.*)$", line)
+        if not m:
+            continue
+        title = m.group(1).strip().rstrip("#").strip()
+        base = slugify(title)
+        count = seen.get(base, 0)
+        seen[base] = count + 1
+        yield n, (base if count == 0 else "%s-%d" % (base, count)), title
+
+
+def print_slugs(path):
+    for n, slug, title in heading_slugs(read(path)[1]):
+        print("%d\t%s\t%s" % (n, slug, title))
+
+
+def check_heading_dates(scanned):
+    """ERROR: a heading outside code fences carrying a date, since the heading becomes a link address."""
+    for path in scanned:
+        for n, _, title in heading_slugs(read(path)[1]):
+            if re.search(r"20\d\d-\d\d-\d\d", title):
+                errors.append("%s:%d: 제목에 날짜가 있다 \u2014 제목은 링크 주소가 된다. 이력은 CHANGELOG에 둔다" % (posix(path), n))
+
+
+def check_links(scanned):
+    """ERROR: a relative markdown link whose file or #anchor does not exist. Returns {file: number checked}."""
+    cache = {}
+
+    def slugs_of(path):
+        if path not in cache:
+            cache[path] = {s for _, s, _ in heading_slugs(read(path)[1])}
+        return cache[path]
+
+    total = {}
+    for path in scanned:
+        fenced = False
+        base = os.path.dirname(path)
+        for n, line in enumerate(read(path)[1].splitlines(), 1):
+            if line.strip().startswith("```"):
+                fenced = not fenced
+                continue
+            if fenced:
+                continue
+            for m in MD_LINK.finditer(CODE_SPAN.sub(" ", line)):
+                target = m.group(2)
+                if EXTERNAL.match(target):
+                    continue
+                total[posix(path)] = total.get(posix(path), 0) + 1
+                file_part, _, frag = target.partition("#")
+                dest = os.path.normpath(os.path.join(base, file_part)) if file_part else path
+                where = "%s:%d" % (posix(path), n)
+                if not os.path.exists(dest):
+                    errors.append("%s: 깨진 링크 \u2014 %s (없는 파일)" % (where, target))
+                elif frag and os.path.isfile(dest) and frag not in slugs_of(dest):
+                    errors.append("%s: 깨진 링크 \u2014 %s (없는 절 \"%s\")" % (where, target, frag))
+    return total
 
 
 def check_relative_refs(scanned):
@@ -409,6 +490,9 @@ def check_changelog_record():
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--slugs":
+        print_slugs(sys.argv[2])
+        return 0
     args = [a for a in sys.argv[1:] if a != "--strict"]
     strict = "--strict" in sys.argv[1:]
     root = args[0] if args else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
@@ -422,6 +506,10 @@ def main():
     check_frontmatter(agents, skills)
     check_references(scanned, skills)
     check_relative_refs(scanned)
+    check_heading_dates(scanned)
+    link_files = scanned + (["README.md"] if os.path.isfile("README.md") else [])
+    counts = check_links(link_files)
+    notes.append("링크 %d개 검사 (%s)" % (sum(counts.values()), ", ".join("%s %d" % (k, v) for k, v in sorted(counts.items()))))
     check_shared_markers(scanned)
     check_single_language(scanned)
     if os.path.isfile("scripts/install-into-project.sh") and os.path.isfile("CHANGELOG.md"):

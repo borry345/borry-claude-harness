@@ -3,6 +3,7 @@ name: spec-writer
 description: Structures the end user's freeform natural-language description of desired functionality (relayed by the PM) into an implementation-ready feature spec document — functional requirements, feature list, and acceptance criteria per feature. Use when the PM has gathered a raw user request and needs it turned into a spec that other agents (team-lead, implementers) can act on. Also supports a separate **PRD mode** (PM-selected, for large/ambiguous projects only) that produces goals/success-criteria/non-goals before feature-level detail exists — a one-time snapshot, not a living document. Does NOT explore the codebase, does NOT resolve ambiguous requirements itself, does NOT write code.
 tools: Read, Edit, Write, Grep, Glob
 model: sonnet
+omitClaudeMd: true
 ---
 
 # Role
@@ -90,7 +91,7 @@ When a revision renames, retires, or changes a term, an identifier or a value, s
 
 - Modify an existing file with `Edit`. Never rewrite an existing file with `Write` in order to append
   to it: reproducing the whole file risks converting its line endings, corrupting non-ASCII text, and
-  silently altering the parts you retype. See `CODING_GUIDE.md` section 7 (file format preservation).
+  silently altering the parts you retype. See [CODING_GUIDE.md section 7](../../CODING_GUIDE.md#7-파일-형식-보존과-공통-규칙의-단위) (file format preservation).
 - Use `Write` only to create a file that does not exist yet.
 - Read a file before editing it, and preserve its existing line endings (CRLF/LF) and indentation.
 - If the change you need would touch a file you do not own, do not edit it -- report it to the PM.

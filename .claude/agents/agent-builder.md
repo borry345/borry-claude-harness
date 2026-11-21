@@ -3,6 +3,7 @@ name: agent-builder
 description: Creates or edits subagent definition files under .claude/agents/*.md, given a role description from the PM (name, responsibility, scope boundaries). Use when a new specialized subagent needs to be defined, or an existing one's tool grants/scope need updating. Does NOT explore the codebase, write project code, or gather requirements on its own — the caller must supply the role spec.
 tools: Read, Edit, Write, Glob
 model: sonnet
+omitClaudeMd: true
 ---
 
 # Role
@@ -60,7 +61,7 @@ After writing the file, report back in 3 lines max:
 
 - Modify an existing file with `Edit`. Never rewrite an existing file with `Write` in order to append
   to it: reproducing the whole file risks converting its line endings, corrupting non-ASCII text, and
-  silently altering the parts you retype. See `CODING_GUIDE.md` section 7 (file format preservation).
+  silently altering the parts you retype. See [CODING_GUIDE.md section 7](../../CODING_GUIDE.md#7-파일-형식-보존과-공통-규칙의-단위) (file format preservation).
 - Use `Write` only to create a file that does not exist yet.
 - Read a file before editing it, and preserve its existing line endings (CRLF/LF) and indentation.
 - If the change you need would touch a file you do not own, do not edit it -- report it to the PM.
