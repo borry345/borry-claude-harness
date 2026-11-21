@@ -306,7 +306,6 @@ FAILURE_LOG = "logs/tool-failures.tsv"
 # time, event, agent_id, subagent_type, model, description, attempt, background, tokens, duration_ms, tool_uses
 # tool-failures.tsv columns: time, caller, agent_type, tool, input, error_first_line
 GUARDED_TOOLS = ("Read", "Grep", "Glob", "Bash")
-RUNLOG_NAME = "run_log.md"
 # Instruction documents no script may write (matched case-insensitively, either slash, in a Bash command).
 PROTECTED_PATTERNS = (
     r"(?<![\w.-])(?:claude|handoff|orchestration|coding_guide)\.md\b",
@@ -323,6 +322,9 @@ INTERPRETER_PATTERNS = (
 MSG_REPEAT_MAIN = "같은 호출이 2회 연속 실패했습니다 — 다시 시도하지 말고 원인을 사용자에게 보고하세요"
 MSG_REPEAT_SUB = "같은 호출이 2회 연속 실패했습니다 — 다시 시도하거나 명령을 바꿔 우회하지 말고, 두 실패의 출력을 근거로 BLOCKED로 보고하세요"
 MSG_RUNLOG = "RUN_LOG.md는 PM 전용입니다 — 필요한 내용은 PM에게 요청하세요"
+MSG_PMDOC = "이 문서는 PM용이라 하위 에이전트는 읽지 않습니다 — 호출한 쪽의 지시와 자기 정의 파일을 따르세요\n꼭 필요한 내용이 있으면 보고에 적어 PM에게 요청하세요"
+# Documents a subagent may not read (lowercase name -> block message); the PM may.
+PM_ONLY_DOCS = {"run_log.md": MSG_RUNLOG, "handoff.md": MSG_PMDOC, "orchestration.md": MSG_PMDOC}
 MSG_PROTECTED = "지시 문서는 스크립트로 고칠 수 없습니다 — doc_gate로 제안하세요"
 MSG_ATTEMPT = "같은 대상 %d회차 호출입니다 — 멈추고 사용자에게 판단을 요청하세요(하위 에이전트는 사용자에게 물을 수 없습니다)"
 
@@ -439,12 +441,18 @@ def tool_failure(event):
     return 0
 
 
-def names_runlog(tool, inp):
-    if tool == "Read":
-        return os.path.basename(str(inp.get("file_path") or "").replace("\\", "/")).lower() == RUNLOG_NAME
-    if tool in ("Grep", "Glob"):
-        return any(RUNLOG_NAME in str(inp.get(k) or "").lower() for k in ("path", "pattern", "glob"))
-    return RUNLOG_NAME in str(inp.get("command") or "").lower()
+def pm_only_message(tool, inp):
+    """Message for the first PM-only document the call names, else None."""
+    for name, msg in PM_ONLY_DOCS.items():
+        if tool == "Read":
+            hit = os.path.basename(str(inp.get("file_path") or "").replace("\\", "/")).lower() == name
+        elif tool in ("Grep", "Glob"):
+            hit = any(name in str(inp.get(k) or "").lower() for k in ("path", "pattern", "glob"))
+        else:
+            hit = name in str(inp.get("command") or "").lower()
+        if hit:
+            return msg
+    return None
 
 
 def writes_protected(command):
@@ -459,8 +467,10 @@ def guard(event):
     inp = event.get("tool_input") or {}
     if tool not in GUARDED_TOOLS:
         return 0
-    if event.get("agent_id") and names_runlog(tool, inp):
-        return block(MSG_RUNLOG)
+    if event.get("agent_id"):
+        pm_msg = pm_only_message(tool, inp)
+        if pm_msg:
+            return block(pm_msg)
     if tool == "Bash" and writes_protected(str(inp.get("command") or "")):
         return block(MSG_PROTECTED)
     return guard_repeat(event)

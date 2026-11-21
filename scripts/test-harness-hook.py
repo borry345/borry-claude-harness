@@ -51,6 +51,7 @@ def context_of(stdout):
 MSG_REPEAT = "같은 호출이 2회 연속 실패했습니다 — 다시 시도하지 말고 원인을 사용자에게 보고하세요"
 MSG_REPEAT_SUB = "같은 호출이 2회 연속 실패했습니다 — 다시 시도하거나 명령을 바꿔 우회하지 말고, 두 실패의 출력을 근거로 BLOCKED로 보고하세요"
 MSG_RUNLOG = "RUN_LOG.md는 PM 전용입니다 — 필요한 내용은 PM에게 요청하세요"
+MSG_PMDOC = "이 문서는 PM용이라 하위 에이전트는 읽지 않습니다 — 호출한 쪽의 지시와 자기 정의 파일을 따르세요\n꼭 필요한 내용이 있으면 보고에 적어 PM에게 요청하세요"
 MSG_PROTECTED = "지시 문서는 스크립트로 고칠 수 없습니다 — doc_gate로 제안하세요"
 
 FULL_PROMPT = "[구현 디스패치]\n" + "\n".join("## " + h for h in
@@ -141,6 +142,23 @@ def main():
             check("main %s RUN_LOG allowed" % tool, code == 0)
         code, _, _ = run("guard", ev("Read", {"file_path": "/p/DECISIONS.md"}, **sub), project)
         check("subagent reads other file", code == 0)
+
+        # --- F3a2 PM-only documents (HANDOFF, ORCHESTRATION) ---
+        pmcases = [("Read", {"file_path": "C:\\p\\HANDOFF.md"}), ("Read", {"file_path": "/p/orchestration.md"}),
+                   ("Grep", {"pattern": "x", "path": "HANDOFF.md"}), ("Glob", {"pattern": "**/ORCHESTRATION.md"}),
+                   ("Bash", {"command": "cat ORCHESTRATION.md"})]
+        for tool, inp in pmcases:
+            name = [v for v in inp.values() if "andoff" in v.lower() or "rchestration" in v.lower() or "HANDOFF" in v][0]
+            code, _, err = run("guard", ev(tool, inp, **sub), project)
+            check("subagent %s %s blocked" % (tool, name), code == 2 and MSG_PMDOC in err.replace("\r\n", "\n"), err)
+            code, _, _ = run("guard", ev(tool, inp), project)
+            check("main %s %s allowed" % (tool, name), code == 0)
+        code, _, _ = run("guard", ev("Read", {"file_path": "/p/CODING_GUIDE.md"}, **sub), project)
+        check("subagent reads CODING_GUIDE", code == 0)
+        code, _, _ = run("guard", ev("Read", {"file_path": "/p/CLAUDE.md"}, **sub), project)
+        check("subagent reads CLAUDE", code == 0)
+        code, _, err = run("guard", ev("Read", {"file_path": "/p/RUN_LOG.md"}, **sub), project)
+        check("RUN_LOG keeps its own message", code == 2 and MSG_RUNLOG in err and MSG_PMDOC not in err, err)
 
         # --- F3b interpreter vs instruction document ---
         bad = ["python -c \"open('ORCHESTRATION.md','w').write('x')\"", "python3 - <<'EOF'\nopen('CLAUDE.md','a')\nEOF",
