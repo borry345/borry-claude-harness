@@ -1,6 +1,6 @@
 # 세션 인수인계
 
-새 세션은 이 문서부터 읽는다. 여기에는 세션이 바뀌면 끊기는 것만 있다. 규칙은 `ORCHESTRATION.md`, 결정의 현재 상태는 프로젝트의 `DECISIONS.md`, 진행 상태는 `open-items`, 사고는 `RUN_LOG.md`가 맡는다.
+새 세션은 이 문서부터 읽는다. 여기에는 세션이 바뀌면 끊기는 것만 있다. 규칙은 `ORCHESTRATION.md`, 결정의 현재 상태는 프로젝트의 `DECISIONS.md`, 진행 상태는 `open-items`, 사고는 `INCIDENTS.md`가 맡는다.
 
 ## 세션을 시작할 때 확인할 것
 
@@ -14,7 +14,7 @@
 
 1. `ORCHESTRATION.md`
 2. `CODING_GUIDE.md`
-3. 프로젝트의 `DECISIONS.md` 색인. 진행 상태는 `open-items`가 보여 준다(이전 세션의 목록은 `adopt`로 이어받는다). `RUN_LOG.md`는 시작할 때 읽지 않는다.
+3. 프로젝트의 `DECISIONS.md` 색인. 진행 상태는 `open-items`가 보여 준다(이전 세션의 목록은 `adopt`로 이어받는다). `INCIDENTS.md`는 시작할 때 읽지 않는다.
 
 ## 하네스 자체를 고칠 때
 

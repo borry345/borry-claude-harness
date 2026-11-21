@@ -127,7 +127,7 @@ description: Claude Code 동작에 대한 실측·공식 문서 확인 기록. �
   에도 적용된다. 따라서 "`Read(./env.js)`를 막아도 `Bash(cat env.js)`는 다른 경로"라고 쓴 이전
   서술은 **틀렸다**(공식 permissions 문서로 확인). 남는 빈틈은 둘이다: ① 파일명을 적지 않는
   명령(`grep -r pattern .`) ② 파일을 직접 여는 하위 프로세스(Python·Node 스크립트). **이 하네스의
-  개행 검사와 RUN_LOG append가 모두 ②에 해당한다** — 우리 운영 방식이 그 빈틈을 상시 통과한다.
+  개행 검사와 INCIDENTS append가 모두 ②에 해당한다** — 우리 운영 방식이 그 빈틈을 상시 통과한다.
   그래도 "프롬프트에 금지라고 쓰는 것"보다는 훨씬 낫다 — PJT5에서 PM은 **13개 에이전트 전부에
   시크릿 파일 금지를 타이핑했고 기술적 강제는 0이었다.** 모든 프로세스를 막는 수단은 훅이 아니라
   **공식 sandbox**다("For OS-level enforcement that blocks all processes from accessing a path,

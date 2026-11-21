@@ -26,11 +26,11 @@ sys.stdout.reconfigure(encoding="utf-8")
 MUST_READ = ["CLAUDE.md", "HANDOFF.md", "ORCHESTRATION.md", "CODING_GUIDE.md"]
 LINE_BUDGET = 200
 # Documents that live in a project root, not in the harness, so a reference to them is not dangling.
-PROJECT_DOCS = {"PRD.md", "SPEC.md", "TECH_SPEC.md", "DECISIONS.md", "RUN_LOG.md"}
+PROJECT_DOCS = {"PRD.md", "SPEC.md", "TECH_SPEC.md", "DECISIONS.md", "INCIDENTS.md"}
 # Files a project creates for itself; the harness only names them.
 PROJECT_PATHS = {".claude/md-allowlist.txt"}
 # The only markdown files the harness root may hold.
-ROOT_DOCS = set(MUST_READ) | {"DESIGN_NOTES.md", "README.md", "CHANGELOG.md", "RUN_LOG.md"}
+ROOT_DOCS = set(MUST_READ) | {"DESIGN_NOTES.md", "README.md", "CHANGELOG.md", "INCIDENTS.md", "RUN_LOG.md"}
 # Root documents that need no row in the CLAUDE.md map (the map itself, and the human-facing readme).
 MAP_EXEMPT = {"CLAUDE.md", "README.md"}
 REVIEW_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-[\w.]+-r\d+-[\w-]+\.md$")
@@ -113,7 +113,7 @@ def check_budget():
         dated = sum(1 for l in lines if DATE.search(l))
         notes.append("%-18s %4d줄, 날짜 표기가 든 줄 %d" % (name, len(lines), dated))
         if dated:
-            budget.append("%s: 날짜 표기가 든 줄 %d개 (이력은 CHANGELOG·RUN_LOG에 둔다)" % (name, dated))
+            budget.append("%s: 날짜 표기가 든 줄 %d개 (이력은 CHANGELOG·INCIDENTS에 둔다)" % (name, dated))
     if total > LINE_BUDGET:
         budget.append("필수 읽기 합계 %d줄 > 상한 %d줄" % (total, LINE_BUDGET))
 

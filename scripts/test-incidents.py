@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Tests for runlog.py. Run: python scripts/test-runlog.py"""
+"""Tests for incidents.py. Run: python scripts/test-incidents.py"""
 import os
 import subprocess
 import sys
 import tempfile
 
-SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runlog.py")
+SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "incidents.py")
 RESULTS = []
 
 
@@ -15,12 +15,12 @@ def run(cwd, args, stdin=b""):
     return p.returncode, p.stdout.decode("utf-8"), p.stderr.decode("utf-8")
 
 
-def rd(d, name="RUN_LOG.md"):
+def rd(d, name="INCIDENTS.md"):
     with open(os.path.join(d, name), "rb") as f:
         return f.read()
 
 
-def wr(d, data, name="RUN_LOG.md"):
+def wr(d, data, name="INCIDENTS.md"):
     with open(os.path.join(d, name), "wb") as f:
         f.write(data)
 
@@ -42,7 +42,7 @@ def t_new_file(eol_bytes, label):
         exp = inp("# 사고 기록") + eol_bytes * 2 + inp(
             "## #1 제목 (2026-11-07) — 미분석") + eol_bytes + inp("- 사고: 사고 내용") + eol_bytes
         check("new " + label, rc == 0 and rd(d) == exp, repr(rd(d)))
-        check("new msg " + label, o.strip() == "#1 추가 — RUN_LOG.md", o)
+        check("new msg " + label, o.strip() == "#1 추가 — INCIDENTS.md", o)
 
 
 def t_numbering():
@@ -112,7 +112,7 @@ def t_missing():
             check("missing " + label, rc == 1 and rd(d) == orig and o.strip() != "", o)
     with tempfile.TemporaryDirectory() as d:
         rc, _, _ = run(d, ["add", "--title", "only"])
-        check("missing nofile", rc == 1 and not os.path.exists(os.path.join(d, "RUN_LOG.md")))
+        check("missing nofile", rc == 1 and not os.path.exists(os.path.join(d, "INCIDENTS.md")))
 
 
 def t_options():
@@ -137,7 +137,7 @@ def t_open():
         wr(d, inp("## #1 a (2026-01-01) — 해결됨\n- 사고: A\n"))
         rc, o, _ = run(d, ["open"])
         check("open none", rc == 0 and o.strip() == "열린 사고 없음", o)
-        os.remove(os.path.join(d, "RUN_LOG.md"))
+        os.remove(os.path.join(d, "INCIDENTS.md"))
         rc, o, _ = run(d, ["open"])
         check("open nofile", rc == 0 and o.strip() == "열린 사고 없음", o)
 
@@ -148,7 +148,7 @@ def t_file_opt():
         os.mkdir(sub)
         rc, o, _ = run(d, ["--file", os.path.join("sub", "LOG.md"), "add", "--title", "t", "--incident", "i"])
         check("file opt", rc == 0 and os.path.isfile(os.path.join(sub, "LOG.md"))
-              and not os.path.exists(os.path.join(d, "RUN_LOG.md")) and "LOG.md" in o, o)
+              and not os.path.exists(os.path.join(d, "INCIDENTS.md")) and "LOG.md" in o, o)
         rc, o, _ = run(d, ["--file", os.path.join("sub", "LOG.md"), "open"])
         check("file opt open", "#1 t" in o, o)
 

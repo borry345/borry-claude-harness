@@ -50,7 +50,8 @@ def context_of(stdout):
 
 MSG_REPEAT = "같은 호출이 2회 연속 실패했습니다 — 다시 시도하지 말고 원인을 사용자에게 보고하세요"
 MSG_REPEAT_SUB = "같은 호출이 2회 연속 실패했습니다 — 다시 시도하거나 명령을 바꿔 우회하지 말고, 두 실패의 출력을 근거로 BLOCKED로 보고하세요"
-MSG_RUNLOG = "RUN_LOG.md는 PM 전용입니다 — 필요한 내용은 PM에게 요청하세요"
+MSG_RUNLOG = "INCIDENTS.md는 PM 전용입니다 — 필요한 내용은 PM에게 요청하세요"
+MSG_OLDLOG = "RUN_LOG.md는 2026-11-21 이전의 실행 기록이라 읽지 않습니다 — 사고는 INCIDENTS.md, 결정은 DECISIONS.md를 보세요\n옛 항목이 꼭 필요하면 사용자에게 그 부분을 요청하세요"
 MSG_PMDOC = "이 문서는 PM용이라 하위 에이전트는 읽지 않습니다 — 호출한 쪽의 지시와 자기 정의 파일을 따르세요\n꼭 필요한 내용이 있으면 보고에 적어 PM에게 요청하세요"
 MSG_PROTECTED = "지시 문서는 스크립트로 고칠 수 없습니다 — doc_gate로 제안하세요"
 
@@ -84,6 +85,10 @@ def main():
         check("md-guard blocks unregistered md", code == 2 and "md 가드" in err)
         code, _, _ = run("md-guard", ev("Write", {"file_path": os.path.join(project, "SPEC.md")}), project)
         check("md-guard allows root doc", code == 0)
+        code, _, _ = run("md-guard", ev("Write", {"file_path": os.path.join(project, "INCIDENTS.md")}), project)
+        check("md-guard allows new INCIDENTS.md", code == 0)
+        code, _, err = run("md-guard", ev("Write", {"file_path": os.path.join(project, "RUN_LOG.md")}), project)
+        check("md-guard blocks new RUN_LOG.md", code == 2 and "md 가드" in err)
         for d in ("a.txt", "b.txt"):
             with open(os.path.join(project, d), "wb") as f:
                 f.write(b"x\r\ny\r\n")
@@ -131,17 +136,48 @@ def main():
         r = rows(project, "dispatch.tsv")[-1]
         check("stopped row without transcript", r[1] == "stopped" and r[8] == "" and r[9] == "", str(r))
 
-        # --- F3a RUN_LOG ---
+        # --- F3a INCIDENTS (PM only) ---
         sub = {"agent_id": "ag1", "agent_type": "Explore"}
-        cases = [("Read", {"file_path": "C:\\p\\RUN_LOG.md"}), ("Grep", {"pattern": "x", "path": "RUN_LOG.md"}),
-                 ("Glob", {"pattern": "**/run_log.md"}), ("Bash", {"command": "tail -5 RUN_LOG.md"})]
+        cases = [("Read", {"file_path": "C:\\p\\INCIDENTS.md"}), ("Grep", {"pattern": "x", "path": "INCIDENTS.md"}),
+                 ("Glob", {"pattern": "**/incidents.md"}), ("Bash", {"command": "tail -5 INCIDENTS.md"})]
         for tool, inp in cases:
             code, _, err = run("guard", ev(tool, inp, **sub), project)
-            check("subagent %s RUN_LOG blocked" % tool, code == 2 and MSG_RUNLOG in err, err)
+            check("subagent %s INCIDENTS blocked" % tool, code == 2 and MSG_RUNLOG in err, err)
             code, _, _ = run("guard", ev(tool, inp), project)
-            check("main %s RUN_LOG allowed" % tool, code == 0)
+            check("main %s INCIDENTS allowed" % tool, code == 0)
         code, _, _ = run("guard", ev("Read", {"file_path": "/p/DECISIONS.md"}, **sub), project)
         check("subagent reads other file", code == 0)
+
+        # --- F3a1 old RUN_LOG (nobody reads it) ---
+        def old_blocked(label, tool, inp):
+            for who, extra in (("main", {}), ("subagent", sub)):
+                code, _, err = run("guard", ev(tool, inp, **extra), project)
+                check("%s %s old log blocked: %s" % (who, tool, label), code == 2 and MSG_OLDLOG in err.replace("\r\n", "\n"), err)
+
+        def old_allowed(label, tool, inp):
+            code, _, err = run("guard", ev(tool, inp), project)
+            check("main %s old log allowed: %s" % (tool, label), code == 0, err)
+
+        old_blocked("read", "Read", {"file_path": "C:\\p\\RUN_LOG.md"})
+        old_blocked("read lower", "Read", {"file_path": "/p/run_log.md"})
+        old_blocked("grep path", "Grep", {"pattern": "x", "path": "RUN_LOG.md"})
+        old_blocked("grep path abs", "Grep", {"pattern": "x", "path": "C:\\p\\RUN_LOG.md"})
+        old_blocked("grep glob", "Grep", {"pattern": "x", "glob": "RUN_LOG.md"})
+        for c in ["cat RUN_LOG.md", "head -5 RUN_LOG.md", "tail -n 3 RUN_LOG.md", "less RUN_LOG.md", "more RUN_LOG.md",
+                  "type RUN_LOG.md", "sed -n 1,5p RUN_LOG.md", "awk 'NR<3' RUN_LOG.md", "grep -n x RUN_LOG.md",
+                  "rg x RUN_LOG.md", "findstr x RUN_LOG.md", "Get-Content RUN_LOG.md", "git diff RUN_LOG.md",
+                  "git show HEAD:RUN_LOG.md", "git add . && cat RUN_LOG.md", "python -c \"print(open('RUN_LOG.md').read())\"",
+                  "python3 x.py RUN_LOG.md", "node -e \"require('fs').readFileSync('RUN_LOG.md')\"", "cat C:\\p\\RUN_LOG.md"]:
+            old_blocked(c[:30], "Bash", {"command": c})
+        old_allowed("grep repo", "Grep", {"pattern": "RUN_LOG"})
+        old_allowed("grep dir", "Grep", {"pattern": "RUN_LOG", "path": "."})
+        old_allowed("glob", "Glob", {"pattern": "**/RUN_LOG.md"})
+        for c in ["git add RUN_LOG.md", "git diff --stat", "git diff --stat RUN_LOG.md", "git status", "git mv RUN_LOG.md OLD.md",
+                  "ls RUN_LOG.md", "wc -l RUN_LOG.md", "git commit -m \"update RUN_LOG.md head\"", "cat CHANGELOG.md",
+                  "git show --stat HEAD", "wc -l RUN_LOG.md | head -1"]:
+            old_allowed(c[:30], "Bash", {"command": c})
+        code, _, _ = run("guard", ev("Read", {"file_path": "/p/DECISIONS.md"}), project)
+        check("main reads other file", code == 0)
 
         # --- F3a2 PM-only documents (HANDOFF, ORCHESTRATION) ---
         pmcases = [("Read", {"file_path": "C:\\p\\HANDOFF.md"}), ("Read", {"file_path": "/p/orchestration.md"}),
@@ -157,8 +193,10 @@ def main():
         check("subagent reads CODING_GUIDE", code == 0)
         code, _, _ = run("guard", ev("Read", {"file_path": "/p/CLAUDE.md"}, **sub), project)
         check("subagent reads CLAUDE", code == 0)
+        code, _, err = run("guard", ev("Read", {"file_path": "/p/INCIDENTS.md"}, **sub), project)
+        check("INCIDENTS keeps its own message", code == 2 and MSG_RUNLOG in err and MSG_PMDOC not in err, err)
         code, _, err = run("guard", ev("Read", {"file_path": "/p/RUN_LOG.md"}, **sub), project)
-        check("RUN_LOG keeps its own message", code == 2 and MSG_RUNLOG in err and MSG_PMDOC not in err, err)
+        check("old RUN_LOG keeps its own message", code == 2 and MSG_OLDLOG in err.replace("\r\n", "\n") and MSG_PMDOC not in err and MSG_RUNLOG not in err, err)
 
         # --- F3b interpreter vs instruction document ---
         bad = ["python -c \"open('ORCHESTRATION.md','w').write('x')\"", "python3 - <<'EOF'\nopen('CLAUDE.md','a')\nEOF",

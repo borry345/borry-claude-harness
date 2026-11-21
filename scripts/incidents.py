@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RUN_LOG.md incident helper: `add` appends one entry, `open` lists unresolved ones.
+"""INCIDENTS.md incident helper: `add` appends one entry, `open` lists unresolved ones.
 
 Only appends; never rewrites existing bytes. Stdlib only.
 """
@@ -174,8 +174,8 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8")
         except (AttributeError, ValueError):
             pass
-    p = argparse.ArgumentParser(description="RUN_LOG.md 사고 기록 도우미")
-    p.add_argument("--file", default="RUN_LOG.md", help="대상 파일 (기본 RUN_LOG.md)")
+    p = argparse.ArgumentParser(description="INCIDENTS.md 사고 기록 도우미")
+    p.add_argument("--file", default="INCIDENTS.md", help="대상 파일 (기본 INCIDENTS.md)")
     sub = p.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("add", help="사고 항목 추가 (stdin 또는 --title/--incident)")
     a.add_argument("--title")

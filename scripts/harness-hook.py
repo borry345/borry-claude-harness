@@ -21,7 +21,7 @@ the eight blocks of the dispatch-implementer skill is missing. selfcheck prints 
 when the hooks above are not wired up; the shell command that calls it prints its own warning
 when python itself is missing, since in that case none of these hooks can run.
 
-guard is one spawn for three checks: a subagent reading RUN_LOG.md, an interpreter writing an instruction
+guard is one spawn for three checks: a subagent reading INCIDENTS.md or anyone reading the old RUN_LOG.md, an interpreter writing an instruction
 document, and a third identical attempt after two failures (state in a per-session file in the temp dir).
 dispatch-check also appends to logs/dispatch.tsv; agent-done and agent-stop add the completion rows;
 agent-notify adds tokens and duration of finished background agents from their task-notification.
@@ -45,7 +45,7 @@ ROOT_DOCS = {
     "DESIGN_NOTES.md": "하네스 다음 버전 후보(확정 아님)",
     "README.md": "사람이 읽는 소개와 사용법",
     "CHANGELOG.md": "버전별 변경 내용",
-    "RUN_LOG.md": "실행 일지 — 디스패치·비용·실패·사고",
+    "INCIDENTS.md": "사고 기록 — 사고, 원인, 해결",
     "DECISIONS.md": "결정의 현재 상태와 이유(주제별)",
     "PRD.md": "목표·성공 기준·비목표",
     "SPEC.md": "기능 요구사항과 수용 기준",
@@ -321,10 +321,19 @@ INTERPRETER_PATTERNS = (
 # The hook message is the rule: these sentences are not repeated in the documents.
 MSG_REPEAT_MAIN = "같은 호출이 2회 연속 실패했습니다 — 다시 시도하지 말고 원인을 사용자에게 보고하세요"
 MSG_REPEAT_SUB = "같은 호출이 2회 연속 실패했습니다 — 다시 시도하거나 명령을 바꿔 우회하지 말고, 두 실패의 출력을 근거로 BLOCKED로 보고하세요"
-MSG_RUNLOG = "RUN_LOG.md는 PM 전용입니다 — 필요한 내용은 PM에게 요청하세요"
+MSG_RUNLOG = "INCIDENTS.md는 PM 전용입니다 — 필요한 내용은 PM에게 요청하세요"
+MSG_OLDLOG = "RUN_LOG.md는 2026-11-21 이전의 실행 기록이라 읽지 않습니다 — 사고는 INCIDENTS.md, 결정은 DECISIONS.md를 보세요\n옛 항목이 꼭 필요하면 사용자에게 그 부분을 요청하세요"
 MSG_PMDOC = "이 문서는 PM용이라 하위 에이전트는 읽지 않습니다 — 호출한 쪽의 지시와 자기 정의 파일을 따르세요\n꼭 필요한 내용이 있으면 보고에 적어 PM에게 요청하세요"
-# Documents a subagent may not read (lowercase name -> block message); the PM may.
-PM_ONLY_DOCS = {"run_log.md": MSG_RUNLOG, "handoff.md": MSG_PMDOC, "orchestration.md": MSG_PMDOC}
+# Documents a subagent may not read (lowercase name -> block message); the PM may. The old log is listed too
+# (a subagent is blocked by the broad name match); the PM is blocked from it by reads_old_log below.
+PM_ONLY_DOCS = {"incidents.md": MSG_RUNLOG, "run_log.md": MSG_OLDLOG, "handoff.md": MSG_PMDOC, "orchestration.md": MSG_PMDOC}
+# The old log is closed to everyone: lowercase name, and the commands that print file content.
+OLD_LOG = "run_log.md"
+CONTENT_READERS = {"cat", "head", "tail", "less", "more", "type", "sed", "awk", "grep", "egrep", "fgrep", "rg", "findstr",
+                   "get-content", "gc", "select-string", "tac", "nl", "python", "python3", "py", "node"}
+# git subcommands that print content, unless one of these flags limits the output to names or counts.
+GIT_CONTENT_CMDS = {"diff", "show", "blame", "log"}
+GIT_NO_CONTENT_FLAGS = {"--stat", "--numstat", "--shortstat", "--name-only", "--name-status", "--check", "--summary", "-s", "--oneline"}
 MSG_PROTECTED = "지시 문서는 스크립트로 고칠 수 없습니다 — doc_gate로 제안하세요"
 MSG_ATTEMPT = "같은 대상 %d회차 호출입니다 — 멈추고 사용자에게 판단을 요청하세요(하위 에이전트는 사용자에게 물을 수 없습니다)"
 
@@ -455,6 +464,37 @@ def pm_only_message(tool, inp):
     return None
 
 
+def prints_content(words):
+    """True when one shell segment (a word list) is a command that prints file content."""
+    if not words:
+        return False
+    first = os.path.basename(words[0].replace("\\", "/")).lower()
+    if first.endswith(".exe"):
+        first = first[:-4]
+    if first == "git":
+        rest = [w.lower() for w in words[1:]]
+        sub = next((w for w in rest if not w.startswith("-")), "")
+        return sub in GIT_CONTENT_CMDS and not any(w in GIT_NO_CONTENT_FLAGS for w in rest)
+    return first in CONTENT_READERS
+
+
+def reads_old_log(tool, inp):
+    """True when the call would show the content of the old RUN_LOG.md (applies to the PM as well)."""
+    import re
+
+    def base(value):
+        return os.path.basename(str(value or "").replace("\\", "/")).lower()
+    if tool == "Read":
+        return base(inp.get("file_path")) == OLD_LOG
+    if tool == "Grep":
+        return OLD_LOG in (base(inp.get("path")), base(inp.get("glob")))
+    if tool == "Bash":
+        for segment in re.split(r"[;&|\n]+", str(inp.get("command") or "")):
+            if OLD_LOG in segment.lower() and prints_content(segment.replace("(", " ").split()):
+                return True
+    return False
+
+
 def writes_protected(command):
     import re
     text = re.sub(r"/+", "/", command.replace("\\", "/").lower())
@@ -467,6 +507,8 @@ def guard(event):
     inp = event.get("tool_input") or {}
     if tool not in GUARDED_TOOLS:
         return 0
+    if reads_old_log(tool, inp):
+        return block(MSG_OLDLOG)
     if event.get("agent_id"):
         pm_msg = pm_only_message(tool, inp)
         if pm_msg:
@@ -625,7 +667,7 @@ def selfcheck():
         hooks = None
     for event, mode, label in (("PreToolUse", "md-guard", "md 가드"), ("PostToolUse", "eol", "줄바꿈 맞춤"),
                                ("PreToolUse", "dispatch-check", "구현 지시서 검사"),
-                               ("PreToolUse", "guard", "RUN_LOG·지시 문서 보호와 반복 실패 차단"),
+                               ("PreToolUse", "guard", "INCIDENTS·옛 RUN_LOG·지시 문서 보호와 반복 실패 차단"),
                                ("PostToolUseFailure", "tool-failure", "반복 실패 알림"),
                                ("PostToolUse", "agent-done", "에이전트 완료 기록"),
                                ("SubagentStop", "agent-stop", "에이전트 종료 기록"),

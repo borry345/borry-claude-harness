@@ -9,7 +9,7 @@
 #   sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트> [--force]
 #
 # - 이미 있는 파일은 덮어쓰지 않고 건너뛴다(--force를 주면 덮어씀).
-# - 프로젝트 전용 파일(RUN_LOG.md, SPEC.md 등)과 하네스 자체 이력(RUN_LOG.md, CHANGELOG.md, .git)은 복사하지 않는다.
+# - 프로젝트 전용 파일(INCIDENTS.md, SPEC.md 등)과 하네스 자체 이력(INCIDENTS.md, RUN_LOG.md, CHANGELOG.md, .git)은 복사하지 않는다.
 # - .claude/settings.json은 사용자가 이미 자기 설정을 갖고 있을 수 있으므로 --force 없이는 절대 덮어쓰지 않는다.
 # - plugins/(open-items, doc-gate)는 복사하지 않는다 — 끝에 출력되는 claude plugin 명령으로 사용자 설정에 따로 설치한다.
 # - 대상의 .gitignore는 고치지 않는다. .scratch/, OPEN_ITEMS/, logs/ 줄이 없으면 알리기만 한다.
@@ -98,9 +98,9 @@ copy_one "scripts/checkpoint-commit.sh"
 # 훅 스크립트(md 가드·개행 정규화 등) — settings.json의 hooks가 이 경로를 부른다. python이 PATH에 있어야 한다.
 copy_one "scripts/harness-hook.py"
 
-# 지시 문서 린트와 RUN_LOG 도구 — 설치한 프로젝트에서도 python scripts/lint-harness.py, python scripts/runlog.py add가 돈다.
+# 지시 문서 린트와 INCIDENTS 도구 — 설치한 프로젝트에서도 python scripts/lint-harness.py, python scripts/incidents.py add가 돈다.
 copy_one "scripts/lint-harness.py"
-copy_one "scripts/runlog.py"
+copy_one "scripts/incidents.py"
 if [ -f "$TARGET/scripts/checkpoint-commit.sh" ]; then
   chmod +x "$TARGET/scripts/checkpoint-commit.sh" 2>/dev/null || true
 fi
@@ -165,4 +165,4 @@ if [ -n "$MISSING_IGNORE" ]; then
   done
 fi
 echo
-echo "다음 단계(PM): 프로젝트 루트에 이 프로젝트 전용 RUN_LOG.md, SPEC.md(필요시 PRD.md/TECH_SPEC.md)를 만든다. 하네스 문서는 프로젝트 내용을 담지 않는다."
+echo "다음 단계(PM): 프로젝트 루트에 이 프로젝트 전용 INCIDENTS.md, SPEC.md(필요시 PRD.md/TECH_SPEC.md)를 만든다. 하네스 문서는 프로젝트 내용을 담지 않는다."
