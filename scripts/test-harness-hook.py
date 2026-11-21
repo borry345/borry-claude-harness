@@ -89,15 +89,6 @@ def main():
         check("md-guard allows new INCIDENTS.md", code == 0)
         code, _, err = run("md-guard", ev("Write", {"file_path": os.path.join(project, "RUN_LOG.md")}), project)
         check("md-guard blocks new RUN_LOG.md", code == 2 and "md 가드" in err)
-        for d in ("a.txt", "b.txt"):
-            with open(os.path.join(project, d), "wb") as f:
-                f.write(b"x\r\ny\r\n")
-        newtxt = os.path.join(project, "c.txt")
-        with open(newtxt, "wb") as f:
-            f.write(b"p\nq\n")
-        run("eol", ev("Write", {"file_path": newtxt}, tool_response={"type": "create"}), project)
-        with open(newtxt, "rb") as f:
-            check("eol converts new file to neighbour CRLF", f.read() == b"p\r\nq\r\n")
         code, _, _ = run("md-guard", None, project, raw=b"not json")
         check("bad stdin fails open", code == 0)
 
@@ -305,66 +296,11 @@ def main():
         code, out, _ = run("agent-notify", None, project, raw=b"<task-notification> not json")
         check("bad stdin silent exit 0", code == 0 and out == "")
 
-        # --- eol: an overwritten file keeps the line endings it had (snapshot by md-guard, compare by eol) ---
-        def eol_pair(name, before, after, tool="Write", response=None, snapshot=True, expect=None, folder=None):
-            """before: bytes on disk when md-guard runs (None = file does not exist yet); after: bytes when eol runs."""
-            folder = folder or project
-            path = os.path.join(folder, "eol-%s.txt" % name.replace(" ", "-"))
-            if os.path.exists(path):
-                os.remove(path)
-            n[0] += 1
-            uid = "pair%d" % n[0]
-            if before is not None:
-                with open(path, "wb") as f:
-                    f.write(before)
-            if snapshot:
-                code, out, _ = run("md-guard", ev(tool, {"file_path": path}, tool_use_id=uid), project)
-                check("eol %s: md-guard passes" % name, code == 0 and out == "", out)
-            with open(path, "wb") as f:
-                f.write(after)
-            code, out, _ = run("eol", ev(tool, {"file_path": path}, tool_use_id=uid, tool_response=response), project)
-            with open(path, "rb") as f:
-                got = f.read()
-            check("eol %s" % name, code == 0 and out == "" and got == (after if expect is None else expect), repr(got))
-
-        upd = {"type": "update", "originalFile": "x\ny\n"}  # originalFile is LF-normalised whatever the file had
-        eol_pair("write CRLF to LF restored", b"x\r\ny\r\n", b"a\nb\nc\n", response=upd, expect=b"a\r\nb\r\nc\r\n")
-        eol_pair("write LF to CRLF restored", b"x\ny\n", b"a\r\nb\r\n", response=upd, expect=b"a\nb\n")
-        eol_pair("write same style untouched", b"x\r\ny\r\n", b"a\r\nb\r\n", response=upd)
-        eol_pair("edit CRLF stays CRLF byte for byte", b"alpha\r\nbeta\r\ngamma\r\n", b"alpha\r\nBETA\r\ngamma\r\n", tool="Edit",
-                 response={"originalFile": "alpha\nbeta\ngamma\n", "oldString": "beta", "newString": "BETA"})
-        eol_pair("edit LF stays LF", b"x\ny\n", b"x\nY\n", tool="Edit", response={"originalFile": "x\ny\n"})
-        eol_pair("edit that turned a file to LF is restored", b"x\r\ny\r\n", b"x\nY\n", tool="Edit",
-                 response={"originalFile": "x\ny\n"}, expect=b"x\r\nY\r\n")
-        eol_pair("missing snapshot leaves the file alone", b"x\r\ny\r\n", b"a\nb\n", response=upd, snapshot=False)
-        eol_pair("mixed before, single after, is left alone", b"x\r\ny\nz\r\n", b"a\nb\n", response=upd)
-        eol_pair("mixed after follows its majority", b"x\ny\n", b"a\r\nb\r\nc\r\nd\n", response=upd, expect=b"a\r\nb\r\nc\r\nd\r\n")
-        eol_pair("no line break before is left alone", b"x", b"a\nb\n", response=upd)
-        eol_pair("BOM and no final newline kept", b"\xef\xbb\xbfx\r\ny", b"\xef\xbb\xbfa\nb", response=upd, expect=b"\xef\xbb\xbfa\r\nb")
-        sub_dir = os.path.join(project, "neighbours")
-        os.makedirs(sub_dir)
-        for d in ("n1.txt", "n2.txt"):
-            with open(os.path.join(sub_dir, d), "wb") as f:
-                f.write(b"x\r\ny\r\n")
-        eol_pair("create follows the neighbours", None, b"p\nq\n", response={"type": "create"}, expect=b"p\r\nq\r\n", folder=sub_dir)
-        eol_pair("update without snapshot ignores neighbours", b"x\ny\n", b"p\nq\n", response=upd, snapshot=False, folder=sub_dir)
-        # md-guard decisions are unchanged and a blocked call leaves no snapshot
+        # md-guard decisions: a new unregistered md is blocked, a root doc is allowed
         code, _, err = run("md-guard", ev("Write", {"file_path": os.path.join(project, "BLOCKED.md")}, tool_use_id="blk1"), project)
         check("md-guard still blocks a new unregistered md", code == 2 and "md 가드" in err)
         code, _, _ = run("md-guard", ev("Write", {"file_path": os.path.join(project, "SPEC.md")}, tool_use_id="blk2"), project)
         check("md-guard still allows a root doc", code == 0)
-        with open(state_file, encoding="utf-8") as f:
-            ids = [r["id"] for r in json.load(f).get("eol_snapshots", [])]
-        check("snapshots are consumed and capped", "blk1" not in ids and "blk2" not in ids and len(ids) <= 20, str(ids))
-        for i in range(25):
-            run("md-guard", ev("Write", {"file_path": os.path.join(sub_dir, "n1.txt")}, tool_use_id="cap%d" % i), project)
-        with open(state_file, encoding="utf-8") as f:
-            ids = [r["id"] for r in json.load(f).get("eol_snapshots", [])]
-        check("snapshot list is capped at 20, newest kept", len(ids) == 20 and ids[-1] == "cap24", str(ids))
-        with open(state_file, "w") as f:
-            f.write("{broken")
-        code, _, _ = run("md-guard", ev("Write", {"file_path": os.path.join(sub_dir, "n1.txt")}, tool_use_id="brk"), project)
-        check("md-guard tolerates a corrupt state file", code == 0)
 
         # --- selfcheck: harness plugins installed or not (fake config dir) ---
         config = tempfile.mkdtemp(prefix="hookconfig-")

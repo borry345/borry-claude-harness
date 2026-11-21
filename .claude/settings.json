@@ -37,7 +37,7 @@
   "hooks": {
     "SessionStart": [
       {
-        "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/scripts/harness-hook.py\" selfcheck 2>/dev/null || echo \"하네스 훅 경고: 훅 스크립트를 실행하지 못했습니다(python이 없거나 scripts/harness-hook.py에 오류). md 가드와 줄바꿈 맞춤이 동작하지 않습니다.\"" }]
+        "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/scripts/harness-hook.py\" selfcheck 2>/dev/null || echo \"하네스 훅 경고: 훅 스크립트를 실행하지 못했습니다(python이 없거나 scripts/harness-hook.py에 오류). md 가드가 동작하지 않습니다.\"" }]
       }
     ],
     "PreToolUse": [
@@ -55,10 +55,6 @@
       }
     ],
     "PostToolUse": [
-      {
-        "matcher": "Edit|Write",
-        "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/scripts/harness-hook.py\" eol" }]
-      },
       {
         "matcher": "Agent",
         "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/scripts/harness-hook.py\" agent-done" }]

@@ -30,7 +30,7 @@
 | 6 | 지시 문서의 수정은 사용자 승인을 거쳐야 한다 | 사용자 지시(2026-11-19). r1 수정 때 PM이 규칙 두 줄을 먼저 고치고 나서 보였다 | 플러그인 `doc-gate` + 훅 `guard` + `permissions.deny`의 `Edit(...)` 일곱 줄 | 승인 없이 규칙 문장이 바뀜 | 플러그인 + 훅 + 권한 |
 | 7 | 하위 에이전트는 PM용 문서를 읽지 못해야 한다. `CLAUDE.md`를 받으므로 "필수 선행 읽기"를 따라 열 수 있다 | 사용자 지시(2026-11-21)와 실측 | 훅 `guard`가 `INCIDENTS.md`·`HANDOFF.md`·`ORCHESTRATION.md` 읽기 차단. 옛 `RUN_LOG.md`는 PM도 차단 | 하위 에이전트가 PM용 문서를 열어 맥락이 오염됨 | 훅 |
 | 8 | 같은 호출이 반복 실패하거나 같은 대상에 에이전트를 계속 부르는 것을 드러낸다 | 사용자 지시(2026-11-20) | 훅 `tool-failure`, `agent-done`, `agent-stop`, `agent-notify`, `logs/dispatch.tsv` | 폭주를 사람이 알아채야 함 | 훅 |
-| 9 | 줄바꿈 훅이 기존 파일을 건드리면 안 되고, 훅이 조용히 꺼지면 안 된다 | r1 지적 | 줄바꿈을 실행 전에 기록해 복원, 플러그인 미설치 경고, 훅 연결·문법 린트 | 줄바꿈이 뒤섞이거나 꺼진 줄 모르고 운행함 | 훅 + 린트 |
+| 9 | 줄바꿈은 훅으로 되돌리지 않고 `.gitattributes`로 저장소 안에서 통일한다. 훅이 조용히 꺼지면 안 된다 | r1 지적, `INCIDENTS.md` #2, 사용자 지시(2026-11-21) | `.gitattributes` 추가, 줄바꿈 훅(`eol`)과 `eol-audit` 스킬 삭제, 플러그인 미설치 경고, 훅 연결·문법 린트 | 줄바꿈 훅이 다시 사고를 내거나, 꺼진 줄 모르고 운행함 | 저장소 설정 + 린트 |
 | 10 | 줄이면서 사라진 문장과 위치가 바뀐 참조는 바로잡아야 한다 | r1 지적 | 문장 복원 3곳, 낡은 참조 11곳과 `RUN_LOG.md` 옛 역할 문장 6곳 수정 | 규칙이 없어지거나 없는 절을 가리킴 | 규칙 + 스킬 |
 | 11 | 고치기 전에 후보와 근거 표를 사용자에게 먼저 보인다 | 사용자 요구(2026-11-02) | `release-review` 스킬 "고치기 전에" 절 | 후보를 검토 없이 고치고, 근거가 기억에 의존함 | 스킬 |
 
@@ -39,7 +39,7 @@
 기준은 태그 `v0.2.3`이고, 범위는 `849a5e8`부터 `HEAD`까지다. 푸시하지 않았다.
 `git diff v0.2.3..HEAD`로 본다(파일 약 50개). 변경 요약은 `CHANGELOG.md`의 `[Unreleased]` 전체다.
 구성은 `.claude/settings.json`(훅 이벤트 여섯 가지), `scripts/`(훅·린트·`incidents.py`·설치 스크립트), `plugins/open-items`,
-`plugins/doc-gate`, `.claude-plugin/marketplace.json`, `.claude/skills/`(13개), `.claude/agents/`(6개), 지시 문서, `README.md`다.
+`plugins/doc-gate`, `.claude-plugin/marketplace.json`, `.claude/skills/`(12개), `.claude/agents/`(6개), 지시 문서, `README.md`다.
 `permissions.deny`의 `Edit(...)` 일곱 줄(`CLAUDE.md`, `HANDOFF.md`, `ORCHESTRATION.md`, `CODING_GUIDE.md`, `.claude/settings.json`,
 `.claude/agents/**`, `.claude/skills/**`)은 이 요청서와 같은 커밋에 들어 있다. 이 규칙이 켜진 폴더에서는 `doc-gate` 플러그인이 없으면 에이전트가 지시 문서를 고칠 길이 없다.
 지난 r1 검토는 `reviews/2026-11-18-unreleased-r1-review.md`에 닫힌 기록으로 두었다.
@@ -53,7 +53,7 @@
 - **C. 훅으로 옮긴 규칙.** 문서에서 훅으로 옮긴 규칙 가운데 옮기다 사라진 것이 있는가. 훅의 차단·알림 메시지가 그 규칙을 실제로 말하는가.
 - **D. 필요성·비례성.** 1절의 각 행에 대해 근거가 실재하고 교훈을 뒷받침하는가, 이미 있는 규칙과 겹치는가, 담는 곳이 맞는가.
   판정은 "근거 충분 / 약함 / 없음"까지다. 근거가 사용자 지시인 행은 그 지시를 정책으로 받아들일지는 사용자가 정하므로 판정하지 않아도 된다.
-- **E. 설치와 안내.** `scripts/install-into-project.sh`와 `README.md`가 실제 파일 구성(스크립트, 플러그인, 스킬 13개, 훅 표, 권한 표)과 맞는가.
+- **E. 설치와 안내.** `scripts/install-into-project.sh`와 `README.md`가 실제 파일 구성(스크립트, 플러그인, 스킬 12개, 훅 표, 권한 표)과 맞는가.
 
 ## 4. 작성자가 이미 아는 약점 (다시 찾을 필요 없음)
 
@@ -65,7 +65,8 @@
 - `doc-gate`는 시험 세션에서만 써 봤고 실제 작업 세션에 설치한 적이 없다. `open-items`와 함께 켰을 때 승인 질문이 `open-items`의 결정 목록에 남는지 확인하지 않았다.
 - 세션 시작 검사의 플러그인 설치 감지는 사용자 범위 설치로만 확인했다. 프로젝트 범위 설치는 미확인이다.
 - 린트는 "위", "아래"처럼 파일 이름 없는 참조를 잡지 못한다. 이번에 사람이 찾아 11곳을 고쳤다. "영어 문장의 스킬 이름" 검사는 탐침으로 확인하지 못했다.
-- `INCIDENTS.md`의 항목 #1, #2는 원인 분석 전이다. 분석은 작업 뒤 다른 맥락의 상위 모델이 하기로 정했다.
+- `INCIDENTS.md`의 #1, #2는 다른 맥락의 상위 모델이 분석했다. 두 건의 원인은 같다: PM이 지시서에 Claude Code의 동작을 사실처럼 적었고, 구현 에이전트가 보고에 "확인하지 못했다"고 적은 항목을 풀지 않고 완료로 쳤다. 이 원인을 막는 절차(지시서의 전제 표기, 미확인 항목의 처리)는 아직 스킬에 넣지 않았다.
+- 줄바꿈 훅을 없앴으므로 작업 폴더에는 CRLF 파일과 LF 파일이 섞인다. 저장소 안은 `.gitattributes`가 LF로 통일한다(임시 프로젝트의 실제 세션에서 확인).
 - 옛 `RUN_LOG.md`를 에이전트가 읽지 못하므로, 다른 문서에 남은 "`RUN_LOG.md` <날짜> 항목" 같은 출처 표기는 사람만 따라가 볼 수 있다. 이름 셋(`INCIDENTS.md`, `incidents`, `claude-code-facts`)은 요청서를 쓴 뒤에 바꿨다.
 - `CHANGELOG.md`의 `[Unreleased]`가 길다.
 
@@ -75,7 +76,7 @@
 |---|---|
 | 변경 전체 | `git diff v0.2.3..HEAD`, `git log --oneline v0.2.3..HEAD` |
 | 변경 요약 | `CHANGELOG.md` `[Unreleased]` |
-| 테스트 | `scripts/test-harness-hook.py` 186건, `scripts/test-incidents.py` 23건, `plugins/open-items` 18건, `plugins/doc-gate` 28건. 린트 통과(`python scripts/lint-harness.py`) |
+| 테스트 | `scripts/test-harness-hook.py` 158건, `scripts/test-incidents.py` 23건, `plugins/open-items` 18건, `plugins/doc-gate` 28건. 린트 통과(`python scripts/lint-harness.py`) |
 | 훅 연결 | `.claude/settings.json`의 `hooks` 블록, 구현은 `scripts/harness-hook.py` |
 | 플러그인 | `plugins/open-items/README.md`, `plugins/doc-gate/README.md`, `.claude-plugin/marketplace.json` |
 | 실측 기록 | `.claude/skills/claude-code-facts/SKILL.md` |

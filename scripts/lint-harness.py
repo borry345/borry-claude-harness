@@ -62,6 +62,10 @@ LIST_ITEM = re.compile(r"\s*(?:[-*]|\d+[.)])\s")
 HANGUL = re.compile(r"[\uac00-\ud7a3]")
 LATIN = re.compile(r"[A-Za-z]")
 CODE_SPAN = re.compile(r"`[^`]*`")
+# "위/아래" pointing at a quoted section name: 위 "X", 아래의 "X", "X" 아래. Word boundaries keep 위험/위치/아래쪽 out.
+BOLD_LEAD = re.compile(r"\s*(?:(?:[-*]|\d+[.)]|\|)\s*)?\*\*([^*]+)\*\*")
+REL_REF_BEFORE = re.compile(r"(?<![\w])(?:위|아래)(?:의)?\s*[\"“]([^\"”]+)[\"”]")
+REL_REF_AFTER = re.compile(r"[\"“]([^\"”]+)[\"”]\s*(?:위|아래)(?![\w])")
 
 errors, budget, notes = [], [], []
 
@@ -221,6 +225,37 @@ def check_references(scanned, skills):
             budget.append("같은 문장이 %d개 파일에 있다: %s — \"%s…\"" % (len(files), ", ".join(first), key[:40]))
 
 
+def check_relative_refs(scanned):
+    """Notes (not errors): a "위/아래 \"X\"" pointer whose X is no heading or bold lead-in of the same file."""
+    for path in scanned:
+        lines = read(path)[1].splitlines()
+        anchors, hits, fenced = [], [], False
+        for n, line in enumerate(lines, 1):
+            if line.strip().startswith("```"):
+                fenced = not fenced
+                continue
+            if fenced:
+                continue
+            if line.startswith("#"):
+                anchors.append(line)
+            lead = BOLD_LEAD.match(line)
+            if lead:
+                anchors.append(lead.group(1))
+            if line.lstrip().startswith(">"):
+                continue
+            plain = CODE_SPAN.sub(" ", line)
+            if plain.count('"') % 2 or plain.count("“") > plain.count("”"):
+                # An opening quote without its closing one: the name wraps onto the next line.
+                if n < len(lines) and lines[n].strip() and not lines[n].strip().startswith("```"):
+                    plain += " " + CODE_SPAN.sub(" ", lines[n].strip())
+            for rx in (REL_REF_BEFORE, REL_REF_AFTER):
+                for title in rx.findall(plain):
+                    hits.append((n, title.strip()))
+        for n, title in hits:
+            if title and not any(title in a for a in anchors):
+                notes.append("%s:%d: 같은 파일에 없는 절을 \"위/아래\"로 가리킨다 — \"%s\"" % (posix(path), n, title))
+
+
 def paragraphs(text):
     """Yield (first line number, text) for each paragraph or list item outside frontmatter and code fences."""
     lines = text.splitlines()
@@ -335,9 +370,18 @@ def check_hooks():
                     compile(read(script)[1], script, "exec")
                 except SyntaxError as error:
                     errors.append("%s:%s: 훅 스크립트 문법 오류 — %s" % (script, error.lineno, error.msg))
-    for mode in ("selfcheck", "md-guard", "eol", "dispatch-check", "guard", "tool-failure", "agent-done", "agent-stop", "agent-notify"):
+    for mode in ("selfcheck", "md-guard", "dispatch-check", "guard", "tool-failure", "agent-done", "agent-stop", "agent-notify"):
         if not any("harness-hook.py" in c and (" " + mode) in c for c in commands):
             errors.append(".claude/settings.json: `harness-hook.py %s` 훅이 연결돼 있지 않다" % mode)
+    # Line endings are not guarded by a hook any more: .gitattributes is the only device.
+    try:
+        attributes = read(".gitattributes")[1]
+    except OSError:
+        attributes = None
+    if attributes is None:
+        errors.append(".gitattributes: 없다 — 줄바꿈 통일은 이 파일 하나가 맡는다 (`* text=auto` 줄이 있어야 한다)")
+    elif not any(l.split("#")[0].split() == ["*", "text=auto"] for l in attributes.splitlines()):
+        errors.append(".gitattributes: `* text=auto` 줄이 없다 — 줄바꿈 통일은 이 파일 하나가 맡는다")
 
 
 def check_changelog_record():
@@ -377,6 +421,7 @@ def main():
     check_budget()
     check_frontmatter(agents, skills)
     check_references(scanned, skills)
+    check_relative_refs(scanned)
     check_shared_markers(scanned)
     check_single_language(scanned)
     if os.path.isfile("scripts/install-into-project.sh") and os.path.isfile("CHANGELOG.md"):

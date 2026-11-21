@@ -142,3 +142,6 @@ description: Claude Code 동작에 대한 실측·공식 문서 확인 기록. �
   but never consults it, and warns at startup"이다. 쓰기를 막으려면 `Edit(경로)`로 쓴다(그 규칙이
   Write 도구까지 덮는다). `.ipynb`를 다루게 되면 `NotebookEdit`은 Read deny로 덮이지 않으므로
   별도 `Edit` 규칙이 필요하다.
+- **셸 도구로 줄바꿈을 세면 틀린다 (Windows, Git Bash).** `grep -c $'\r'`와 `tr -cd '\r' | wc -c`는 CR을 잘못 세고, `sed -i 's/\r$//'`는 조용히 실패하며, `sed -i` 자체가 파일을 LF로 바꾼다. 줄바꿈을 세야 하면 Python 바이트 모드(`open(p, "rb")`)로 센다. 다만 줄바꿈은 `.gitattributes`가 저장소 안에서 통일하므로 평소에는 세거나 맞출 일이 없다.
+- **플러그인의 패널은 좁은 터미널에서 자리를 잡지 못한다 (2026-11-19, 2.1.325).** 사용자가 요청하지 않은 패널(`$.ui.open`)은 터미널 폭이 144칸 이상일 때만 놓이고, 그렇지 않으면 `{ isPlaced: false }`가 온다. 화면이 없는 것(`$.session.surfaces()`가 빔)과 다른 상태다. 사용자가 명령으로 연 패널은 폭과 무관하게 놓인다. 근거: `INCIDENTS.md` #1.
+- **훅 입력의 `tool_response.originalFile`은 줄바꿈이 LF로 바뀌어 들어온다 (2026-11-20, 2.1.328, Windows).** CRLF 파일을 덮어써도 `originalFile`에는 LF만 있다. 원본의 줄바꿈을 알려면 실행 전에 파일을 직접 읽어야 한다. LF 파일로만 재면 이 차이가 드러나지 않는다 — 결과가 갈리는 입력으로 잰다. 근거: `INCIDENTS.md` #2.

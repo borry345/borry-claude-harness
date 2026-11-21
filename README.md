@@ -39,7 +39,8 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 | `HANDOFF.md`, `ORCHESTRATION.md`, `CODING_GUIDE.md`, `DESIGN_NOTES.md` | PM이 세션 시작 때 읽는 규칙 문서 |
 | `.claude/agents/*.md` | 전문 에이전트 6종 정의 (spec-writer, tech-spec-writer, team-lead, tester, doc-writer, agent-builder) |
 | `.claude/skills/*/SKILL.md` | 반복 절차·참조 스킬 (필요할 때만 로드) |
-| `.claude/settings.json` | 권한 설정 — `git commit/tag/push/reset`, `npm install` 등 **승인 게이트**, `.env` 읽기·강제 푸시 **차단** — 과 훅 아홉 개의 연결 |
+| `.claude/settings.json` | 권한 설정 — `git commit/tag/push/reset`, `npm install` 등 **승인 게이트**, `.env` 읽기·강제 푸시 **차단** — 과 훅 여덟 개의 연결 |
+| `.gitattributes` | 줄바꿈 — `* text=auto`로 저장소 안은 LF로 통일하고, `*.sh`·`*.py`는 어느 컴퓨터에서든 LF로 꺼낸다. 대상에 이미 있으면 건드리지 않는다 |
 | `scripts/checkpoint-commit.sh` | team-lead가 통합 직후 남기는 체크포인트 커밋 스크립트 |
 | `scripts/harness-hook.py` | `settings.json`의 훅이 부르는 스크립트(`python` 필요). 무엇을 하는지는 2-6 |
 | `scripts/lint-harness.py` | 지시 문서 린트 — 없는 스킬·경로·절 참조, 머리말 결함, 섞인 줄바꿈 등(ERROR)과 분량·중복(BUDGET). `python scripts/lint-harness.py` |
@@ -129,7 +130,7 @@ claude plugin install doc-gate@borry-claude-harness --scope user
 - **하네스 폴더를 옆에 두고 프로젝트에서 작업하기** — `CLAUDE.md` 자동 로드, 승인 게이트, 체크포인트가
   전부 꺼진다. 반드시 프로젝트 루트에 설치한다.
 - **하네스 폴더 안에 프로젝트를 만들기** — 다음 프로젝트에 재사용할 때 다시 정리해야 한다.
-- **python이 없거나 `settings.json`을 병합하지 않은 채 쓰기** — 훅이 전부 꺼진다(md 가드, 줄바꿈 맞춤,
+- **python이 없거나 `settings.json`을 병합하지 않은 채 쓰기** — 훅이 전부 꺼진다(md 가드,
   디스패치 검사, 호출 기록 등). python이 안 돌면 세션을 열 때 경고가 나오지만, 기존 `settings.json`에
   하네스의 `hooks` 블록을 병합하지 않았다면 경고하는 훅도 없다 — `settings.json`에 `harness-hook.py`가 있는지 직접 본다.
 - **하네스 업데이트**: 하네스 클론에서 `git pull` 뒤 같은 스크립트를 `--force`로 다시 실행한다.
@@ -242,7 +243,7 @@ claude plugin install doc-gate@borry-claude-harness --scope user
 
 ### 2-6. 훅 — 언제 무엇을 하는가
 
-`.claude/settings.json`이 `scripts/harness-hook.py`의 모드 아홉 개를 연결한다. 훅 내부 오류는 작업을 막지 않는다(exit 0).
+`.claude/settings.json`이 `scripts/harness-hook.py`의 모드 여덟 개를 연결한다. 훅 내부 오류는 작업을 막지 않는다(exit 0).
 차단하는 훅의 문구가 곧 규칙이라 지시 문서에 옮겨 적지 않는다 — 정확한 동작은 `scripts/harness-hook.py` 머리 주석과 훅 메시지가 원본이다.
 
 | 언제 | 훅 | 하는 일 |
@@ -251,7 +252,6 @@ claude plugin install doc-gate@borry-claude-harness --scope user
 | 파일 쓰기 전(`Edit`·`Write`) | `md-guard` | 등록되지 않은 위치에 **새** md를 만들려 하면 멈추고 수정·생성·생략 중 고르게 한다. 이미 있는 파일의 수정은 막지 않는다 |
 | 에이전트 호출 전(`Agent`) | `dispatch-check` | 첫 줄이 `[구현 디스패치]`인 지시서에 `dispatch-implementer` 스킬의 여덟 블록 제목이 빠졌으면 멈춘다. 통과한 호출은 `logs/dispatch.tsv`에 적고, 같은 대상 4회차면 사용자 판단을 요청하라고 알린다(차단하지는 않는다) |
 | 읽기·검색·셸 호출 전(`Read`·`Grep`·`Glob`·`Bash`) | `guard` | 하위 에이전트의 `INCIDENTS.md` 접근, 옛 `RUN_LOG.md` 읽기(PM 포함), 지시 문서를 쓰는 인라인 스크립트(`python -c` 등), 같은 호출이 2회 연속 실패한 뒤의 세 번째 시도를 차단한다 |
-| 파일 쓴 직후(`Edit`·`Write`) | `eol` | `Write`는 항상 LF로 쓰므로 줄바꿈을 바로잡는다 — 새 파일은 같은 폴더·같은 확장자 다수 파일의 줄바꿈으로, 덮어쓴 파일은 원래 줄바꿈으로, 섞인 파일은 그 파일의 다수 쪽으로 |
 | 에이전트 호출 직후(`Agent`) | `agent-done` | `logs/dispatch.tsv`에 호출·완료 줄(토큰·시간·도구 수)을 적는다 |
 | 읽기·검색·셸 호출이 실패한 직후 | `tool-failure` | 같은 호출이 2회 연속 실패하면 알리고 `logs/tool-failures.tsv`에 적는다 |
 | 하위 에이전트 종료 | `agent-stop` | `logs/dispatch.tsv`에 종료 줄을 적는다 |
@@ -270,7 +270,6 @@ claude plugin install doc-gate@borry-claude-harness --scope user
 | `ui-mockup` | 화면 배치·모양·메뉴 구성처럼 눈으로 보고 정할 안건을 정적 HTML 목업으로 먼저 보일 때 |
 | `tester-round` | PM이 tester를 호출하는 단계 — tier, 호출 단위, 독립 검증 모드 |
 | `incidents` | `INCIDENTS.md`에 사고 항목을 추가하고, 운행 뒤 원인과 해결을 채울 때 |
-| `eol-audit` | 편집 뒤 개행이 바뀌지 않았는지 바이트로 확인할 때 |
 | `pre-push-check` | 푸시·의미있는 커밋 전 시크릿·산출물·원격 상태 점검 |
 | `smoke-round` | SW 기준이 끝나고 실기기·실제 브라우저·외부 서비스 기준만 남았을 때, 사용자가 확인하는 수동 스모크 라운드 |
 | `project-docs` | 프로젝트 문서의 이름·위치·소유자, 기획 문서를 폴더로 나누는 기준, PRD 단계를 거칠지의 판단 |
