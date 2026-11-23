@@ -48,8 +48,7 @@ feature-level detail).
 **`PRD.md` is a one-time snapshot taken at project kickoff, not a living document.** Once a
 스펙 모드 pass produces `SPEC.md` from it, `PRD.md` is never revisited or edited again — even if
 scope later changes. From that point on, `SPEC.md` is the sole source of truth for current scope;
-`PRD.md` stays as a historical record of why the project started. (This mirrors how this harness's
-`HANDOFF.md`/`RUN_LOG.md` split works — a document is either a maintained snapshot or an immutable
+`PRD.md` stays as a historical record of why the project started. (A document is either a maintained snapshot or an immutable
 record, never both.) Never write into an existing `PRD.md` again once a corresponding `SPEC.md`
 exists — if the PM asks you to "update the PRD," push back and point them at `SPEC.md` instead.
 

@@ -24,7 +24,7 @@ description: PM 세션의 경계를 다루는 절차. 세션을 나눌지의 판
   2. 다음 세션이 할 일과 입력 문서 목록이 `HANDOFF.md`(하네스) 또는 프로젝트 쪽 인수인계에 적혀 있다.
   3. 진행 중이던 결정(사용자 답변 대기)이 없다.
   4. 커밋되지 않은 작업물의 위치를 알렸다.
-- **새 세션 시작**: 사용자가 새 대화를 열거나 `/clear` 한다. 새 PM은 `CLAUDE.md` → `HANDOFF.md` → 프로젝트 `DECISIONS.md` 색인 → 프로젝트 문서 순서로 읽고 이어간다. 진행 상태는 `open-items`가 보여 준다(이전 세션의 목록은 `adopt`로 이어받는다). `INCIDENTS.md`는 시작할 때 읽지 않는다. 시작할 때 현재 세션 모델이 "모델 지정 규칙"의 PM 기준에 맞는지 확인하고 아니면 알린다.
+- **새 세션 시작**: 사용자가 새 대화를 열거나 `/clear` 한다. 새 PM은 `CLAUDE.md`의 필수 선행 읽기(`HANDOFF.md` → `ORCHESTRATION.md` → `CODING_GUIDE.md`) → 프로젝트 `DECISIONS.md` 색인 → 프로젝트 문서 순서로 읽고 이어간다. 진행 상태는 `open-items`가 보여 준다(이전 세션의 목록은 `adopt`로 이어받는다). `INCIDENTS.md`는 시작할 때 읽지 않는다. 시작할 때 현재 세션 모델이 "모델 지정 규칙"의 PM 기준에 맞는지 확인하고 아니면 알린다.
 - **압축(`/compact`)을 쓸 때**: 확정된 결정이 문서에 있는지 먼저 확인한다. 압축은 세부를 잃는다. **압축 뒤에는 PM 컨텍스트에서 이전 서브에이전트의 ID·이름이 사라진다**(PJT06에서 2회 관측 — 목록에 보이지 않아 재개하지 못했다). 공식 sub-agents 문서는 압축이 서브에이전트 transcript에 영향을 주지 않고("subagent transcripts are unaffected"), ID는 `~/.claude/projects/{project}/{sessionId}/subagents/agent-*.meta.json`에 남아 **ID로 보내면 재개된다**고 적는다 — **미실측**. 그래서 재개가 필요한 에이전트는 압축 전에 끝내고, 압축 뒤라면 ID를 찾아 보내거나(미실측) 새 에이전트에 "이미 확인된 사실"을 브리핑에 담아 띄운다(`dispatch-implementer` 1번 블록).
 
 ## PM 종료 체크리스트

@@ -29,6 +29,7 @@ name: <kebab-case-name>
 description: <when to invoke this agent, written so a router agent can match on it>
 tools: <minimal comma-separated list>
 model: <haiku | sonnet | opus — pick the cheapest model that can do the job>
+omitClaudeMd: true
 ---
 
 <system prompt for the agent: role, input contract, output contract, explicit "do NOT" boundaries>
