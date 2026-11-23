@@ -1,36 +1,50 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { OpenItemsPane, OpenItemsView } from '../types/index'
+import type { OpenItemsChange, OpenItemsMirror, OpenItemsPane, OpenItemsTree, OpenItemsView } from '../types/index'
 import {
   addDecision,
   applyInput,
   bandParts,
   bar,
+  changesLine,
   DIR,
   detectEol,
   EMPTY,
   emptyDoc,
   findOwnFile,
+  FOLD_KEY,
   formatList,
+  GATE_DENY,
+  hasOpenStep,
   hintLine,
   isAdopted,
   isBlank,
+  isGated,
   isEmpty,
   isWrite,
+  mirrorAdd,
+  mirrorDone,
+  mirrorRemove,
+  mirrorTodos,
   LEGACY_STEM,
+  oneLine,
   paneLines,
   parse,
+  pathKey,
   progress,
+  pushChange,
   reminder,
   removeExact,
   resolveAdopt,
+  resolveRow,
   serialise,
   sessionFileName,
+  setDoneAt,
   stemOf,
   summary,
 } from './store'
-import type { Doc, Eol, Input, OtherList } from './store'
+import type { Change, Doc, Eol, Input, OtherList } from './store'
 
 const LEGACY = `${LEGACY_STEM}.md`
 const TOOL = 'mcp__open-items__open_items'
@@ -45,9 +59,31 @@ const pane = atom(
   { isPlaced: false, isDismissed: false, hasAutoOpened: false } as OpenItemsPane,
 )
 
+// The person's open/close choices (override the default per parent), session-long.
+const tree = atom({ plugin: 'open-items', key: 'tree' } as const, { open: {} } as OpenItemsTree)
+
+// What the person changed by hand since the last prompt; the next reminder names it, then it clears.
+const changes = atom({ plugin: 'open-items', key: 'changes' } as const, [] as OpenItemsChange[])
+
+// Why a call is refused, or null to let it run. Only the main thread is gated; any read
+// error lets the call through, so a broken list file can never lock the session.
+async function gateDeny($: Ctx, agentId: string | undefined, path: string | undefined): Promise<string | null> {
+  if (agentId !== undefined) return null
+  try {
+    const cur = await load($)
+    return isGated(path, cur.root) && !hasOpenStep(cur.doc) ? GATE_DENY : null
+  } catch (err) {
+    $.ui.log(`open-items: gate skipped: ${String(err)}`, { to: 'debug' })
+    return null
+  }
+}
+
+// Built-in task id -> the plan step mirrored from it.
+const mirror = atom({ plugin: 'open-items', key: 'mirror' } as const, { tasks: {} } as OpenItemsMirror)
+
 const DESCRIPTION = [
   '필드 여러 개를 한 호출에. adopt=이전 목록 id. plan=2칸 들여쓴 개요, done/answered/drop=번호(공백 구분), add="1: 항목"(1번 아래), defer=미룬 일, show=전체.',
-  '여러 단계 일은 plan, 끝날 때마다 같은 턴에 done. 글로 사용자에게 물으면 ask, 답 받으면 answered(무응답≠동의). 딴 이야기 전 focus에 하던 일 기록, 끝나면 복귀.',
+  '열린 단계가 없으면 Edit·Write·NotebookEdit·Agent는 거부됨. 여러 단계 일은 plan, 끝날 때마다 같은 턴에 done. 글로 사용자에게 물으면 ask, 답 받으면 answered(무응답≠동의). 딴 이야기 전 focus에 하던 일 기록, 끝나면 복귀.',
 ].join('\n')
 
 const SCHEMA = {
@@ -143,6 +179,19 @@ function mutate<T>($: Ctx, fn: (doc: Doc) => { doc: Doc; out: T }): Promise<T> {
   })
   lock = run.catch(() => undefined)
   return run
+}
+
+// A press in the pane: edits the file through mutate and records what changed for the model.
+async function press($: Ctx, fn: (doc: Doc) => { doc: Doc; change?: Change }): Promise<void> {
+  try {
+    const change = await mutate($, d => {
+      const r = fn(d)
+      return { doc: r.doc, out: r.change }
+    })
+    if (change !== undefined) await update($, changes, l => pushChange(l, change))
+  } catch (err) {
+    $.ui.log(`open-items: press failed: ${String(err)}`, { to: 'debug' })
+  }
 }
 
 async function refresh($: Ctx): Promise<Doc> {
@@ -341,6 +390,12 @@ ${await openPane($)}` }
     try {
       const note = reminder(await refresh($))
       if (note !== null) notes.push(note)
+      // What the person changed in the pane since the last prompt: said once.
+      const mine = changesLine(await read($, changes))
+      if (mine !== null) {
+        notes.push(mine)
+        await update($, changes, () => [])
+      }
       // Other sessions' lists: offered on this session's first prompt only.
       const cur = await load($)
       if (!hinted.has(cur.id)) {
@@ -352,6 +407,74 @@ ${await openPane($)}` }
       $.ui.log(`open-items: reminder skipped: ${String(err)}`, { to: 'debug' })
     }
     return next(notes.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...notes] })
+  })
+
+  // Plan gate: no edit or agent call while the plan has no open step.
+  on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
+    const deny = await gateDeny($, e.agentId, e.file_path)
+    return deny === null ? next(e) : { deny }
+  })
+  on('tool.call', { tool: 'Write' }, async ($, e, next) => {
+    const deny = await gateDeny($, e.agentId, e.file_path)
+    return deny === null ? next(e) : { deny }
+  })
+  on('tool.call', { tool: 'NotebookEdit' }, async ($, e, next) => {
+    const deny = await gateDeny($, e.agentId, e.notebook_path)
+    return deny === null ? next(e) : { deny }
+  })
+  on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
+    const deny = await gateDeny($, e.agentId, undefined)
+    return deny === null ? next(e) : { deny }
+  })
+
+  // Mirror of the built-in task list into the plan: add, mark done, remove only what we added.
+  // Main thread only, after the call succeeded; the model's own steps are never touched.
+  on('tool.call', { tool: 'TaskCreate' }, async ($, e, next) => {
+    const ran = await next(e)
+    if (e.agentId !== undefined || ran.deny !== undefined || ran.isError === true) return ran
+    try {
+      const id = (ran.result as { task?: { id?: string } } | undefined)?.task?.id
+      const r = await mutate($, d => {
+        const a = mirrorAdd(d, e.subject)
+        return { doc: a.doc, out: a.isOwn }
+      })
+      if (id !== undefined) await update($, mirror, m => ({ tasks: { ...m.tasks, [id]: { text: oneLine(e.subject), isOwn: r } } }))
+    } catch (err) {
+      $.ui.log(`open-items: task mirror failed: ${String(err)}`, { to: 'debug' })
+    }
+    return ran
+  })
+
+  on('tool.call', { tool: 'TaskUpdate' }, async ($, e, next) => {
+    const ran = await next(e)
+    if (e.agentId !== undefined || ran.deny !== undefined || ran.isError === true) return ran
+    if ((ran.result as { success?: boolean } | undefined)?.success !== true) return ran
+    try {
+      const task = (await read($, mirror)).tasks[e.taskId]
+      if (task === undefined) return ran
+      if (e.status === 'completed') await mutate($, d => ({ doc: mirrorDone(d, task.text), out: null }))
+      if (e.status === 'deleted') {
+        if (task.isOwn) await mutate($, d => ({ doc: mirrorRemove(d, task.text), out: null }))
+        await update($, mirror, m => {
+          const { [e.taskId]: _gone, ...rest } = m.tasks
+          return { tasks: rest }
+        })
+      }
+    } catch (err) {
+      $.ui.log(`open-items: task mirror failed: ${String(err)}`, { to: 'debug' })
+    }
+    return ran
+  })
+
+  on('tool.call', { tool: 'TodoWrite' }, async ($, e, next) => {
+    const ran = await next(e)
+    if (e.agentId !== undefined || ran.deny !== undefined || ran.isError === true) return ran
+    try {
+      await mutate($, d => ({ doc: mirrorTodos(d, e.todos), out: null }))
+    } catch (err) {
+      $.ui.log(`open-items: todo mirror failed: ${String(err)}`, { to: 'debug' })
+    }
+    return ran
   })
 
   // Pick up hand edits to the file between prompts.
@@ -372,12 +495,14 @@ ${await openPane($)}` }
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const doc = await read($, view)
-    const { Box, Text } = $.ui.resolve(e)
+    const open = (await read($, tree)).open
+    const { Box, Text, Button } = $.ui.resolve(e)
 
     if (isBlank(doc)) return <Text dimColor>열린 항목이 없습니다.</Text>
 
     const p = progress(doc)
-    const lines = paneLines(doc)
+    const lines = paneLines(doc, 3, open)
+    const setOpen = (key: string, isOpen: boolean) => update($, tree, t => ({ open: { ...t.open, [key]: isOpen } }))
     const n = doc.decisions.length
     return (
       <Box flexDirection="column">
@@ -391,13 +516,38 @@ ${await openPane($)}` }
           <Box flexDirection="column" marginTop={doc.focus !== '' ? 1 : 0}>
             <Text bold>{`계획  ${p.done}/${p.total}  ${bar(p.done, p.total)}`}</Text>
             {lines.map(l => {
-              const text = `${'  '.repeat(l.depth)}${l.text}`
-              return l.kind === 'next' ? (
-                <Text bold color="success">{text}</Text>
-              ) : l.kind === 'todo' ? (
-                <Text>{text}</Text>
-              ) : (
-                <Text dimColor>{text}</Text>
+              const k = l.kind === 'collapsed' ? FOLD_KEY : pathKey(l.path)
+              // '+' / '-' open and close; the mark (✔ ☐ ▸) checks. '▸' stays the current step only.
+              const label =
+                l.kind === 'next' ? (
+                  <Text bold color="success">{` ${l.label}`}</Text>
+                ) : l.kind === 'todo' ? (
+                  <Text>{` ${l.label}`}</Text>
+                ) : (
+                  <Text dimColor>{` ${l.label}`}</Text>
+                )
+              return (
+                <Box>
+                  <Text>{'  '.repeat(l.depth)}</Text>
+                  {l.kind === 'collapsed' ? (
+                    <Button plain key="open:fold" onPress={() => setOpen(k, !l.isOpen)}>
+                      {`${l.isOpen ? '-' : '+'} ${l.text}`}
+                    </Button>
+                  ) : l.isParent ? (
+                    <Button plain key={`open:${k}`} onPress={() => setOpen(k, !l.isOpen)}>
+                      {l.isOpen ? '-' : '+'}
+                    </Button>
+                  ) : (
+                    <Text> </Text>
+                  )}
+                  {l.kind !== 'collapsed' && <Text> </Text>}
+                  {l.kind !== 'collapsed' && (
+                    <Button plain key={`check:${k}`} onPress={() => press($, d => setDoneAt(d, l.path, !l.isDone))}>
+                      {l.mark}
+                    </Button>
+                  )}
+                  {l.kind !== 'collapsed' && label}
+                </Box>
               )
             })}
           </Box>
@@ -410,14 +560,24 @@ ${await openPane($)}` }
           )}
           {n === 0 && <Text dimColor>없음</Text>}
           {doc.decisions.map((t, i) => (
-            <Text>{`${i + 1}. ${t}`}</Text>
+            <Box>
+              <Button plain key={`decision:${t}`} onPress={() => press($, d => resolveRow(d, 'decisions', t))}>
+                ☐
+              </Button>
+              <Text>{` ${i + 1}. ${t}`}</Text>
+            </Box>
           ))}
         </Box>
         {doc.deferred.length > 0 && (
           <Box flexDirection="column" marginTop={1}>
             <Text bold>{`미룬 일 ${doc.deferred.length}건`}</Text>
             {doc.deferred.map((t, i) => (
-              <Text>{`${i + 1}. ${t}`}</Text>
+              <Box>
+                <Button plain key={`deferred:${t}`} onPress={() => press($, d => resolveRow(d, 'deferred', t))}>
+                  ☐
+                </Button>
+                <Text>{` ${i + 1}. ${t}`}</Text>
+              </Box>
             ))}
           </Box>
         )}

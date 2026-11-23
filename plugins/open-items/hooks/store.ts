@@ -42,6 +42,12 @@ const setAllDone = (n: Node): Node => ({
   children: n.children.map(setAllDone),
 })
 
+const setAllTo = (n: Node, isDone: boolean): Node => ({
+  ...n,
+  isDone,
+  children: n.children.map(c => setAllTo(c, isDone)),
+})
+
 export const leafStats = (nodes: readonly Node[]): { done: number; total: number } => {
   let done = 0
   let total = 0
@@ -302,6 +308,80 @@ export function removeExact(doc: Doc, texts: readonly string[]): Doc {
   return { ...doc, decisions: doc.decisions.filter(t => !drop.has(t)) }
 }
 
+// ------------------------------------------------- changes made by the person
+
+// One thing the person changed by hand in the pane; the model hears it once.
+export type Change = { kind: 'done' | 'undone' | 'answered' | 'dropped'; text: string }
+
+// Finds a plan node by its text path (first sibling with that text at each level).
+function findByPath(plan: Node[], path: readonly string[]): { list: Node[]; index: number; id: string } | undefined {
+  let list = plan
+  const ids: number[] = []
+  for (let k = 0; k < path.length; k++) {
+    const i = list.findIndex(n => n.text === path[k])
+    if (i < 0) return undefined
+    ids.push(i + 1)
+    if (k === path.length - 1) return { list, index: i, id: ids.join('.') }
+    list = (list[i] as Node).children
+  }
+  return undefined
+}
+
+// The person's check: a parent takes its whole subtree, either way; a leaf may be unchecked.
+// A node already in that state (or gone) changes nothing and reports no change.
+export function setDoneAt(doc: Doc, path: readonly string[], isDone: boolean): { doc: Doc; change?: Change } {
+  const plan = cloneTree(doc.plan)
+  const at = findByPath(plan, path)
+  if (!at) return { doc }
+  const node = at.list[at.index] as Node
+  if (node.isDone === isDone) return { doc }
+  at.list[at.index] = setAllTo(node, isDone)
+  return { doc: { ...doc, plan: norm(plan) }, change: { kind: isDone ? 'done' : 'undone', text: `${at.id} ${node.text}` } }
+}
+
+// The person's press on a decision or a deferred row: removes it (same as answered / drop).
+export function resolveRow(doc: Doc, list: 'decisions' | 'deferred', text: string): { doc: Doc; change?: Change } {
+  if (!doc[list].includes(text)) return { doc }
+  return {
+    doc: { ...doc, [list]: doc[list].filter(t => t !== text) },
+    change: { kind: list === 'decisions' ? 'answered' : 'dropped', text },
+  }
+}
+
+// Adds a change; the opposite of one already pending on the same text cancels it out.
+export function pushChange(list: readonly Change[], c: Change): Change[] {
+  const opposite: Record<Change['kind'], Change['kind'] | undefined> = {
+    done: 'undone',
+    undone: 'done',
+    answered: undefined,
+    dropped: undefined,
+  }
+  const o = opposite[c.kind]
+  if (o !== undefined && list.some(x => x.kind === o && x.text === c.text)) {
+    return list.filter(x => !(x.kind === o && x.text === c.text))
+  }
+  return list.some(x => x.kind === c.kind && x.text === c.text) ? [...list] : [...list, c]
+}
+
+const CHANGE_LABEL: Record<Change['kind'], string> = {
+  done: '사용자가 직접 완료 표시',
+  undone: '사용자가 완료 해제',
+  answered: '사용자가 직접 결정 대기에서 지움',
+  dropped: '사용자가 직접 미룬 일에서 지움',
+}
+
+// One line for the model naming what the person changed; at most `cap` names per kind.
+export function changesLine(list: readonly Change[], cap = 3): string | null {
+  const parts: string[] = []
+  for (const kind of ['done', 'undone', 'answered', 'dropped'] as const) {
+    const names = list.filter(c => c.kind === kind).map(c => cut(c.text, 40))
+    if (names.length === 0) continue
+    const more = names.length > cap ? ` (+${names.length - cap})` : ''
+    parts.push(`${CHANGE_LABEL[kind]}: ${names.slice(0, cap).join(', ')}${more}`)
+  }
+  return parts.length === 0 ? null : parts.join(' / ')
+}
+
 const lines = (s: string): string[] => s.split(/\r?\n/).map(oneLine).filter(Boolean)
 
 export type Input = {
@@ -415,54 +495,159 @@ export function reminder(doc: Doc): string | null {
 
 const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
 
+// ------------------------------------------------- mirror of the built-in task list
+
+// First node with this text, depth first.
+function findByText(plan: Node[], text: string): { list: Node[]; index: number } | undefined {
+  for (let i = 0; i < plan.length; i++) {
+    const n = plan[i] as Node
+    if (n.text === text) return { list: plan, index: i }
+    const hit = findByText(n.children, text)
+    if (hit) return hit
+  }
+  return undefined
+}
+
+// A task appears as a top-level step unless a step with that text exists (then it is not ours).
+export function mirrorAdd(doc: Doc, subject: string): { doc: Doc; isOwn: boolean } {
+  const text = oneLine(subject)
+  if (text === '' || findByText(doc.plan, text)) return { doc, isOwn: false }
+  return { doc: { ...doc, plan: norm([...cloneTree(doc.plan), { text, isDone: false, children: [] }]) }, isOwn: true }
+}
+
+// A completed task marks the matching step (and its substeps) done.
+export function mirrorDone(doc: Doc, text: string): Doc {
+  const plan = cloneTree(doc.plan)
+  const at = findByText(plan, text)
+  if (!at) return doc
+  at.list[at.index] = setAllTo(at.list[at.index] as Node, true)
+  return { ...doc, plan: norm(plan) }
+}
+
+// A deleted task removes only a step this mirror created and nobody added substeps to.
+export function mirrorRemove(doc: Doc, text: string): Doc {
+  const plan = cloneTree(doc.plan)
+  const at = findByText(plan, text)
+  if (!at || (at.list[at.index] as Node).children.length > 0) return doc
+  at.list.splice(at.index, 1)
+  return { ...doc, plan: norm(plan) }
+}
+
+// TodoWrite: each item is added if missing and marked done if completed; never a replace.
+export function mirrorTodos(doc: Doc, todos: readonly { content: string; status: string }[]): Doc {
+  let d = doc
+  for (const t of todos) {
+    d = mirrorAdd(d, t.content).doc
+    if (t.status === 'completed') d = mirrorDone(d, oneLine(t.content))
+  }
+  return d
+}
+
+// ------------------------------------------------------------- plan gate
+
+// Whether the plan still has an unfinished step (an empty plan or all leaves done: no).
+export const hasOpenStep = (d: Doc): boolean => current(d) !== undefined
+
+// What the model reads when an edit or an agent call is refused.
+export const GATE_DENY = '계획에 열린 단계가 없습니다. 먼저 open_items의 plan(또는 add)으로 지금 할 일을 올린 뒤 다시 시도하세요.'
+
+// Slash-separated, `.` and `..` resolved, no trailing slash; case folded when the path
+// carries a drive letter (Windows paths compare without case).
+export function normPath(p: string): string {
+  const s = p.trim().split('\\').join('/')
+  const isWin = /^[A-Za-z]:(\/|$)/.test(s)
+  const lead = s.startsWith('//') ? '//' : s.startsWith('/') ? '/' : ''
+  const out: string[] = []
+  for (const seg of s.split('/')) {
+    if (seg === '' || seg === '.') continue
+    if (seg === '..' && out.length > 0 && out[out.length - 1] !== '..') out.pop()
+    else out.push(seg)
+  }
+  const joined = lead + out.join('/')
+  return isWin ? joined.toLowerCase() : joined
+}
+
+const under = (path: string, dir: string): boolean => path === dir || path.startsWith(`${dir}/`)
+
+// Whether a call is subject to the gate: no path (an agent call) always; a file only when it
+// lies inside the session root and not inside OPEN_ITEMS/ (temp, memory, scratch are free).
+// A relative path counts as inside the root.
+export function isGated(path: string | undefined, root: string): boolean {
+  if (path === undefined) return true
+  const isAbs = /^([A-Za-z]:)?[\\/]/.test(path.trim())
+  const p = normPath(isAbs ? path : `${root}/${path}`)
+  return under(p, normPath(root)) && !under(p, normPath(`${root}/${DIR}`))
+}
+
 // ------------------------------------------------------------- pane rows
 
 export type PaneLine = {
   depth: number
-  text: string
+  text: string // `${mark} ${label}`
   kind: 'done' | 'next' | 'todo' | 'collapsed'
+  mark: string
+  label: string
+  path: string[] // text path of the plan node; empty for the folded-steps row
+  isDone: boolean
+  isParent: boolean
+  isOpen: boolean // for a parent, and for the folded-steps row
 }
 
-// The pane's plan lines. Fully done parents are one dim line; the parent holding
-// the current leaf is expanded; other parents are one line with their leaf count.
-// Older done top-level steps beyond the last `keepDone` fold into one line.
-export function paneLines(doc: Doc, keepDone = 3): PaneLine[] {
+// The person's open/close choices, keyed by `pathKey(text path)` (FOLD_KEY: the folded steps).
+export type OpenMap = Readonly<Record<string, boolean>>
+export const pathKey = keyOf
+export const FOLD_KEY = 'fold'
+
+// The pane's plan lines. A fully done parent is one dim line; the parent holding
+// the current leaf is expanded; other parents are one line with their leaf count;
+// `open` overrides that default per parent. Older done top-level steps beyond the
+// last `keepDone` fold into one line, which `open[FOLD_KEY]` unfolds.
+export function paneLines(doc: Doc, keepDone = 3, open: OpenMap = {}): PaneLine[] {
   const cur = current(doc)
   const out: PaneLine[] = []
-  const hasCurrent = (n: Node, ids: number[]): boolean => {
+  const hasCurrent = (ids: number[]): boolean => {
     if (!cur) return false
     const id = ids.join('.')
     return cur.id === id || cur.id.startsWith(`${id}.`)
   }
-  const emit = (n: Node, ids: number[], depth: number): void => {
+  const emit = (n: Node, ids: number[], depth: number, path: string[]): void => {
     const s = leafStats([n])
     if (n.children.length === 0) {
       const isNext = cur?.id === ids.join('.')
+      const mark = n.isDone ? '✔' : isNext ? '▸' : '☐'
       out.push({
         depth,
-        text: `${n.isDone ? '✔' : isNext ? '▸' : '☐'} ${n.text}`,
+        text: `${mark} ${n.text}`,
         kind: n.isDone ? 'done' : isNext ? 'next' : 'todo',
+        mark,
+        label: n.text,
+        path,
+        isDone: n.isDone,
+        isParent: false,
+        isOpen: false,
       })
       return
     }
     const label = `${n.text} (${s.done}/${s.total})`
-    if (n.isDone) out.push({ depth, text: `✔ ${label}`, kind: 'done' })
-    else if (!hasCurrent(n, ids)) out.push({ depth, text: `☐ ${label}`, kind: 'todo' })
-    else {
-      out.push({ depth, text: `☐ ${label}`, kind: 'todo' })
-      n.children.forEach((c, i) => emit(c, [...ids, i + 1], depth + 1))
-    }
+    const mark = n.isDone ? '✔' : '☐'
+    const isOpen = open[keyOf(path)] ?? hasCurrent(ids)
+    out.push({ depth, text: `${mark} ${label}`, kind: n.isDone ? 'done' : 'todo', mark, label, path, isDone: n.isDone, isParent: true, isOpen })
+    if (isOpen) n.children.forEach((c, i) => emit(c, [...ids, i + 1], depth + 1, [...path, c.text]))
   }
   const doneTop: number[] = []
   doc.plan.forEach((n, i) => {
     if (n.isDone) doneTop.push(i)
   })
-  const kept = new Set(doneTop.slice(Math.max(0, doneTop.length - keepDone)))
-  const collapsed = doneTop.length - kept.size
-  if (collapsed > 0) out.push({ depth: 0, text: `… 완료 ${collapsed}단계`, kind: 'collapsed' })
+  const folded = Math.max(0, doneTop.length - keepDone)
+  const unfolded = open[FOLD_KEY] === true
+  const kept = new Set(unfolded ? doneTop : doneTop.slice(folded))
+  if (folded > 0) {
+    const label = `… 완료 ${folded}단계`
+    out.push({ depth: 0, text: label, kind: 'collapsed', mark: '…', label, path: [], isDone: true, isParent: false, isOpen: unfolded })
+  }
   doc.plan.forEach((n, i) => {
     if (n.isDone && !kept.has(i)) return
-    emit(n, [i + 1], 0)
+    emit(n, [i + 1], 0, [n.text])
   })
   return out
 }

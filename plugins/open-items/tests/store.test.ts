@@ -2,6 +2,20 @@ import { expect, test } from 'claude-code/testing'
 
 import {
   applyInput,
+  changesLine,
+  GATE_DENY,
+  hasOpenStep,
+  isGated,
+  mirrorAdd,
+  mirrorDone,
+  mirrorRemove,
+  mirrorTodos,
+  FOLD_KEY,
+  paneLines,
+  pathKey,
+  pushChange,
+  resolveRow,
+  setDoneAt,
   bandParts,
   cells,
   current,
@@ -213,4 +227,166 @@ test('adopt target by stem or 8-char id', async () => {
   expect(resolveAdopt(stems, 'OPEN_ITEMS')).toBe('OPEN_ITEMS')
   expect(resolveAdopt(stems, 'zzzz')).toBeUndefined()
   expect(resolveAdopt(stems, '')).toBeUndefined()
+})
+
+const lineTexts = (d: Doc, open: Record<string, boolean> = {}) =>
+  paneLines(d, 3, open).map(l => `${'  '.repeat(l.depth)}${l.text}`)
+
+test('a toggle overrides the default open state, both ways', async () => {
+  // 1.1 done: "요리하기" holds the current step (default open); "마무리 숙제하기" is closed.
+  const d = markDone(base(), '1.1').doc
+  const def = lineTexts(d)
+  expect(def).toContain('  ▸ 도구 준비하기')
+  expect(def).not.toContain('  ☐ 수학')
+  // open a closed parent that holds no current step
+  const opened = lineTexts(d, { [pathKey(['마무리 숙제하기'])]: true })
+  expect(opened).toContain('  ☐ 수학')
+  // close the parent that holds the current step: its children and the current mark vanish
+  const closed = lineTexts(d, { [pathKey(['요리하기'])]: false })
+  expect(closed).toContain('☐ 요리하기 (1/3)')
+  expect(closed.some(t => t.includes('▸'))).toBe(false)
+  // a fully done parent opens too
+  const all = markDone(base(), '1').doc
+  expect(lineTexts(all)).not.toContain('  ✔ 재료 사기')
+  expect(lineTexts(all, { [pathKey(['요리하기'])]: true })).toContain('  ✔ 재료 사기')
+  // the key is the whole text path
+  const nested = paneLines(d, 3, { [pathKey(['마무리 숙제하기'])]: true }).find(l => l.label === '수학')
+  expect(nested?.path).toEqual(['마무리 숙제하기', '수학'])
+  // the rows say what a press would flip
+  const rows = paneLines(d)
+  expect(rows[0]).toMatchObject({ isParent: true, isOpen: true, mark: '☐', path: ['요리하기'] })
+  expect(rows.find(l => l.label.startsWith('마무리'))).toMatchObject({ isParent: true, isOpen: false })
+})
+
+test('the folded-done row expands to every done step and folds back', async () => {
+  const outline = Array.from({ length: 6 }, (_, i) => `단계${i + 1}`).join('\n')
+  const d = markDone(setPlan(emptyDoc(), outline), '1 2 3 4 5').doc
+  const folded = paneLines(d)
+  expect(folded[0]).toMatchObject({ text: '… 완료 2단계', kind: 'collapsed', isOpen: false })
+  expect(folded.map(l => l.text)).not.toContain('✔ 단계1')
+  const open = paneLines(d, 3, { [FOLD_KEY]: true })
+  expect(open[0]).toMatchObject({ text: '… 완료 2단계', isOpen: true })
+  expect(open.map(l => l.text)).toEqual(['… 완료 2단계', '✔ 단계1', '✔ 단계2', '✔ 단계3', '✔ 단계4', '✔ 단계5', '▸ 단계6'])
+  expect(paneLines(d, 3, { [FOLD_KEY]: false }).map(l => l.text)).toEqual(folded.map(l => l.text))
+})
+
+test('the person checks and unchecks a leaf and a parent', async () => {
+  const d = base()
+  // leaf
+  const a = setDoneAt(d, ['요리하기', '재료 사기'], true)
+  expect(a.change).toEqual({ kind: 'done', text: '1.1 재료 사기' })
+  expect(a.doc.plan[0]?.children[0]?.isDone).toBe(true)
+  const b = setDoneAt(a.doc, ['요리하기', '재료 사기'], false)
+  expect(b.change).toEqual({ kind: 'undone', text: '1.1 재료 사기' })
+  expect(b.doc).toEqual(d)
+  // a parent takes every descendant, either way
+  const c = setDoneAt(d, ['마무리 숙제하기'], true)
+  expect(c.change?.text).toBe('3 마무리 숙제하기')
+  expect(c.doc.plan[2]?.children.every(x => x.isDone)).toBe(true)
+  const e = setDoneAt(c.doc, ['마무리 숙제하기'], false)
+  expect(e.change?.kind).toBe('undone')
+  expect(e.doc.plan[2]?.children.some(x => x.isDone)).toBe(false)
+  expect(e.doc.plan[2]?.isDone).toBe(false)
+  // unchecking one leaf of a done parent reopens the parent but keeps the others
+  const f = setDoneAt(markDone(d, '1').doc, ['요리하기', '도구 준비하기'], false)
+  expect(f.doc.plan[0]?.isDone).toBe(false)
+  expect(f.doc.plan[0]?.children.map(x => x.isDone)).toEqual([true, false, true])
+  // already in that state, or a path that is gone: no change
+  expect(setDoneAt(d, ['요리하기'], false).change).toBeUndefined()
+  expect(setDoneAt(d, ['없는 단계'], true).change).toBeUndefined()
+  expect(setDoneAt(d, ['요리하기', '없음'], true).change).toBeUndefined()
+  // the file keeps its format
+  expect(parse(serialise(c.doc, '\n'))).toEqual(c.doc)
+})
+
+test('a press removes a decision or a deferred row, like answered / drop', async () => {
+  const d = { ...base(), decisions: ['A?', 'B?'], deferred: ['린트', '문서'] }
+  const r = resolveRow(d, 'decisions', 'A?')
+  expect(r.doc.decisions).toEqual(['B?'])
+  expect(r.change).toEqual({ kind: 'answered', text: 'A?' })
+  const q = resolveRow(d, 'deferred', '문서')
+  expect(q.doc.deferred).toEqual(['린트'])
+  expect(q.change).toEqual({ kind: 'dropped', text: '문서' })
+  expect(applyInput(d, { answered: '1' }).doc.decisions).toEqual(r.doc.decisions)
+  expect(applyInput(d, { drop: '2' }).doc.deferred).toEqual(q.doc.deferred)
+  expect(resolveRow(d, 'decisions', '없는 질문').change).toBeUndefined()
+})
+
+test('the changes line names each kind, caps names, and an undo cancels the check', async () => {
+  expect(changesLine([])).toBeNull()
+  let l = pushChange([], { kind: 'done', text: '1.2 레시피 확인하기' })
+  expect(changesLine(l)).toBe('사용자가 직접 완료 표시: 1.2 레시피 확인하기')
+  l = pushChange(l, { kind: 'undone', text: '1.1 재료 사기' })
+  expect(changesLine(l)).toBe('사용자가 직접 완료 표시: 1.2 레시피 확인하기 / 사용자가 완료 해제: 1.1 재료 사기')
+  // check then uncheck the same row: nothing to tell
+  expect(pushChange(l, { kind: 'undone', text: '1.2 레시피 확인하기' }).map(c => c.text)).toEqual(['1.1 재료 사기'])
+  // the same press twice is one name
+  expect(pushChange(l, { kind: 'done', text: '1.2 레시피 확인하기' }).length).toBe(2)
+  // cap: three names, then (+N)
+  const many = ['a', 'b', 'c', 'd', 'e'].reduce((acc, t) => pushChange(acc, { kind: 'done', text: t }), [] as ReturnType<typeof pushChange>)
+  expect(changesLine(many)).toBe('사용자가 직접 완료 표시: a, b, c (+2)')
+  const long = changesLine([{ kind: 'dropped', text: 'x'.repeat(100) }])
+  expect(long?.includes('\n')).toBe(false)
+  expect((long ?? '').length).toBeLessThan(80)
+  expect(changesLine([{ kind: 'answered', text: 'A?' }])).toBe('사용자가 직접 결정 대기에서 지움: A?')
+})
+
+test('the task mirror adds, marks done and removes only its own steps', async () => {
+  const hand = base() // 요리하기 (3 children), 컴퓨터로 놀기, 마무리 숙제하기 (2 children)
+  // add: new step at the end; an existing text (any depth) is left alone and not ours
+  const a = mirrorAdd(hand, '테스트 돌리기')
+  expect(a.isOwn).toBe(true)
+  expect(a.doc.plan.map(n => n.text)).toEqual(['요리하기', '컴퓨터로 놀기', '마무리 숙제하기', '테스트 돌리기'])
+  expect(mirrorAdd(hand, '컴퓨터로 놀기')).toEqual({ doc: hand, isOwn: false })
+  expect(mirrorAdd(hand, '수학')).toEqual({ doc: hand, isOwn: false })
+  // done
+  expect(mirrorDone(a.doc, '테스트 돌리기').plan[3]?.isDone).toBe(true)
+  expect(mirrorDone(hand, '없는 일')).toBe(hand)
+  // remove: ours goes, order of the rest kept; a step with substeps stays
+  expect(mirrorRemove(a.doc, '테스트 돌리기').plan.map(n => n.text)).toEqual(['요리하기', '컴퓨터로 놀기', '마무리 숙제하기'])
+  expect(mirrorRemove(hand, '요리하기')).toBe(hand)
+  // todos: add missing, done when completed, no replace
+  const t = mirrorTodos(hand, [
+    { content: '컴퓨터로 놀기', status: 'completed' },
+    { content: '새 할 일', status: 'pending' },
+  ])
+  expect(t.plan.map(n => n.text)).toEqual(['요리하기', '컴퓨터로 놀기', '마무리 숙제하기', '새 할 일'])
+  expect(t.plan[1]?.isDone).toBe(true)
+  expect(t.plan[0]).toEqual(hand.plan[0])
+  expect(mirrorTodos(t, []).plan).toEqual(t.plan)
+})
+
+test('an open step is what opens the gate', async () => {
+  expect(hasOpenStep(emptyDoc())).toBe(false)
+  expect(hasOpenStep(base())).toBe(true)
+  expect(hasOpenStep(markDone(base(), '1 2 3').doc)).toBe(false)
+  expect(hasOpenStep(markDone(base(), '1 3').doc)).toBe(true) // 2 is still open
+  expect(hasOpenStep({ ...emptyDoc(), decisions: ['A?'], deferred: ['x'], focus: 'f' })).toBe(false) // only plan steps count
+  expect(GATE_DENY.length).toBeLessThan(120)
+})
+
+test('which paths the gate covers: inside the root only, never OPEN_ITEMS, Windows-safe', async () => {
+  const cases: [string | undefined, string, boolean][] = [
+    ['C:\\proj\\src\\a.ts', 'C:\\proj', true],
+    ['C:/proj/src/a.ts', 'C:\\proj', true],
+    ['c:\\PROJ\\Src\\a.ts', 'C:\\proj\\', true], // case and trailing separator
+    ['C:\\proj', 'C:\\proj', true],
+    ['C:\\proj2\\a.ts', 'C:\\proj', false], // sibling with the same prefix
+    ['C:\\Users\\me\\AppData\\Local\\Temp\\x.txt', 'C:\\proj', false],
+    ['C:\\Users\\me\\.claude\\projects\\p\\memory\\m.md', 'C:\\proj', false],
+    ['C:\\proj\\..\\other\\a.ts', 'C:\\proj', false], // .. leaves the root
+    ['C:\\proj\\src\\..\\a.ts', 'C:\\proj', true],
+    ['C:\\proj\\OPEN_ITEMS\\2026-11-23-abcd.md', 'C:\\proj', false],
+    ['c:/proj/open_items/x.md', 'C:\\proj', false],
+    ['C:\\proj\\OPEN_ITEMS2\\x.md', 'C:\\proj', true],
+    ['C:\\proj\\a\\OPEN_ITEMS\\x.md', 'C:\\proj', true], // only the root-level folder is exempt
+    ['/home/u/proj/src/a.ts', '/home/u/proj', true],
+    ['/home/u/proj/OPEN_ITEMS/x.md', '/home/u/proj/', false],
+    ['/home/u/Proj/a.ts', '/home/u/proj', false], // POSIX is case sensitive
+    ['/tmp/x', '/home/u/proj', false],
+    ['src/a.ts', '/home/u/proj', true], // relative: inside the root
+    ['OPEN_ITEMS/x.md', 'C:\\proj', false],
+    [undefined, 'C:\\proj', true], // an agent call has no path
+  ]
+  for (const [path, root, want] of cases) expect(isGated(path, root)).toBe(want)
 })

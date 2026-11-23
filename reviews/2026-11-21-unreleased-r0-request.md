@@ -68,6 +68,7 @@
 - `INCIDENTS.md`의 #1, #2는 다른 맥락의 상위 모델이 분석했다. 두 건의 원인은 같다: PM이 지시서에 Claude Code의 동작을 사실처럼 적었고, 구현 에이전트가 보고에 "확인하지 못했다"고 적은 항목을 풀지 않고 완료로 쳤다. 이 원인을 막는 절차 둘을 스킬에 넣었다(`claude-code-facts`의 머리 문단, `dispatch-implementer`의 "디스패치 후 PM이 하는 일"). 다만 미확인 항목을 `open_items`에 올리는 흐름은 플러그인이 켜진 세션에서 해 보지 못했다.
 - 스킬과 에이전트 정의에 사고 경위, 실측 수치, 프로젝트 이름이 쌓여 있다(공식 도구 `/doctor prompt-audit`이 8개 파일에서 지적). "하네스는 특정 프로젝트의 내용을 담지 않는다"는 자체 원칙과 어긋나지만 이번에는 걷어내지 않았다. 같은 도구를 현재 상태에 다시 돌려 찾은 낡은 사실 여섯 건(쓰는 프런트매터 필드, 없앤 개행 검사, 읽기가 막힌 `RUN_LOG.md`를 가리키던 출처, 에이전트 견본, 새 PM이 읽는 순서)은 고쳤다.
 - 절을 가리키는 참조 36곳을 마크다운 링크로 바꿨고 린트가 깨진 링크를 오류로 잡는다. 다만 목록의 번호("3번")와 굵은 글씨 소제목은 링크의 목적지가 될 수 없어 글로 남았다(9곳). 린트는 뜻의 모순을 잡지 못한다 — 고치기 전의 자료에서 사람이 찾은 17건 가운데 린트 3건, 공식 도구 7건이었고 서로 거의 겹치지 않았다.
+- `open-items`의 패널 누르기(열고 닫기, 직접 완료 체크)는 테스트 엔진에서만 확인했고 실제 터미널 패널에서 눌리는지는 사용자 확인이 남았다. 계획 관문은 `Edit`·`Write`·`NotebookEdit`·`Agent`만 막고 셸 명령은 막지 않는다. PM이 글로 물은 결정을 스스로 올리게 하는 강제는 없다(관문으로 목록이 차 있으면 알림이 매번 나가므로 먼저 지켜보기로 했다).
 - `claude-code-facts` 스킬이 길고(약 150줄), 공식 문서에 그대로 있는 내용의 인용과 지난 버전의 관찰이 섞여 있다. 문서에 없거나 문서와 달랐던 것만 남기는 정리는 하지 않았다.
 - 줄바꿈 훅을 없앴으므로 작업 폴더에는 CRLF 파일과 LF 파일이 섞인다. 저장소 안은 `.gitattributes`가 LF로 통일한다(임시 프로젝트의 실제 세션에서 확인).
 - 옛 `RUN_LOG.md`를 에이전트가 읽지 못하므로, 다른 문서에 남은 "`RUN_LOG.md` <날짜> 항목" 같은 출처 표기는 사람만 따라가 볼 수 있다. 이름 셋(`INCIDENTS.md`, `incidents`, `claude-code-facts`)은 요청서를 쓴 뒤에 바꿨다.
@@ -79,7 +80,7 @@
 |---|---|
 | 변경 전체 | `git diff v0.2.3..HEAD`, `git log --oneline v0.2.3..HEAD` |
 | 변경 요약 | `CHANGELOG.md` `[Unreleased]` |
-| 테스트 | `scripts/test-harness-hook.py` 158건, `scripts/test-incidents.py` 23건, `plugins/open-items` 18건, `plugins/doc-gate` 28건. 린트 통과(`python scripts/lint-harness.py`) |
+| 테스트 | `scripts/test-harness-hook.py` 158건, `scripts/test-incidents.py` 23건, `scripts/test-split-doc.py` 45건, `plugins/open-items` 38건, `plugins/doc-gate` 28건. 린트 통과(`python scripts/lint-harness.py`) |
 | 훅 연결 | `.claude/settings.json`의 `hooks` 블록, 구현은 `scripts/harness-hook.py` |
 | 플러그인 | `plugins/open-items/README.md`, `plugins/doc-gate/README.md`, `.claude-plugin/marketplace.json` |
 | 실측 기록 | `.claude/skills/claude-code-facts/SKILL.md` |
