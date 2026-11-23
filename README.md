@@ -45,6 +45,7 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 | `scripts/harness-hook.py` | `settings.json`의 훅이 부르는 스크립트(`python` 필요). 무엇을 하는지는 2-6 |
 | `scripts/lint-harness.py` | 지시 문서 린트 — 없는 스킬·경로·절 참조, 머리말 결함, 섞인 줄바꿈 등(ERROR)과 분량·중복(BUDGET). `python scripts/lint-harness.py` |
 | `scripts/incidents.py` | `INCIDENTS.md`에 사고 항목을 덧붙이는 도구. `python scripts/incidents.py add` |
+| `scripts/split-doc.py` | 큰 기획 문서를 제목 단위로 폴더에 나누는 도구. 기본 실행은 자를 곳만 보여 주고 쓰지 않는다. 쓴 뒤 다시 이어 붙여 원본과 바이트 단위로 같은지 확인한다. `python scripts/split-doc.py SPEC.md --out spec` |
 
 복사되지 **않는** 것: 하네스 자체의 이력(`INCIDENTS.md`, `RUN_LOG.md`, `CHANGELOG.md`, `reviews/`, `.git`)과
 플러그인(`plugins/` — 프로젝트 파일이 아니라 사용자 설정에 따로 설치한다, 1-4).
@@ -70,7 +71,8 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
     ├── checkpoint-commit.sh
     ├── harness-hook.py
     ├── lint-harness.py
-    └── incidents.py
+    ├── incidents.py
+    └── split-doc.py
 ```
 
 `.claude/settings.json`에 `harness-hook.py`가 들어 있어야 훅이 켜진다. 세션을 열었을 때 맨 앞에
@@ -257,7 +259,7 @@ claude plugin install doc-gate@borry-claude-harness --scope user
 | 하위 에이전트 종료 | `agent-stop` | `logs/dispatch.tsv`에 종료 줄을 적는다 |
 | 사용자 프롬프트 제출 | `agent-notify` | 프롬프트에 든 백그라운드 에이전트 완료 알림에서 토큰·시간을 읽어 `logs/dispatch.tsv`에 줄을 더한다 |
 
-하네스 저장소에서는 `python scripts/test-harness-hook.py`, `python scripts/test-incidents.py`로 두 스크립트를,
+하네스 저장소에서는 `python scripts/test-harness-hook.py`, `python scripts/test-incidents.py`, `python scripts/test-split-doc.py`로 세 스크립트를,
 `python scripts/lint-harness.py`로 지시 문서를 점검한다(테스트 스크립트는 설치본에 복사되지 않는다).
 
 ### 2-7. 스킬 (필요할 때만 로드)

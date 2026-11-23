@@ -104,6 +104,7 @@ copy_one ".gitattributes"
 # 지시 문서 린트와 INCIDENTS 도구 — 설치한 프로젝트에서도 python scripts/lint-harness.py, python scripts/incidents.py add가 돈다.
 copy_one "scripts/lint-harness.py"
 copy_one "scripts/incidents.py"
+copy_one "scripts/split-doc.py"
 if [ -f "$TARGET/scripts/checkpoint-commit.sh" ]; then
   chmod +x "$TARGET/scripts/checkpoint-commit.sh" 2>/dev/null || true
 fi
