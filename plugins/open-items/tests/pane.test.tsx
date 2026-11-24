@@ -311,3 +311,63 @@ test('a task mirrored by TaskCreate opens the gate', async ($, on) => {
   await callTool($, { tool: 'TaskCreate', subject: '테스트 돌리기', description: '' })
   expect((await edit($, p)).deny).toBeUndefined()
 })
+
+// Pressing a mark twice: the row must still be there after the first press, and the second
+// press must put it back to [ ] in the file.
+const row = (...p: string[]) => `check:${pathKey(p)}`
+
+test('press the same leaf twice: done, then open again', async ($, on) => {
+  const w = world(on, setPlan(emptyDoc(), OUTLINE))
+  const t1 = await pressAndRedraw($, row('요리하기', '재료 사기'))
+  expect(w.file().plan[0]?.children[0]?.isDone).toBe(true)
+  expect(has(t1, '재료 사기')).toBe(true)
+  const t2 = await pressAndRedraw($, row('요리하기', '재료 사기'))
+  expect(w.file().plan[0]?.children[0]?.isDone).toBe(false)
+  expect(has(t2, '재료 사기')).toBe(true)
+})
+
+test('the last child of a branch stays on screen when its parent becomes done', async ($, on) => {
+  const w = world(on, markDone(setPlan(emptyDoc(), OUTLINE), '1.1 1.2').doc)
+  const t1 = await pressAndRedraw($, row('요리하기', '레시피 확인하기'))
+  expect(w.file().plan[0]?.isDone).toBe(true)
+  expect(has(t1, '레시피 확인하기')).toBe(true) // the row the person pressed did not vanish
+  const t2 = await pressAndRedraw($, row('요리하기', '레시피 확인하기'))
+  expect(w.file().plan[0]?.children[2]?.isDone).toBe(false)
+  expect(w.file().plan[0]?.isDone).toBe(false)
+  expect(has(t2, '레시피 확인하기')).toBe(true)
+})
+
+test('a top-level step pressed twice, also when checking it would fold it away', async ($, on) => {
+  const outline = Array.from({ length: 5 }, (_, i) => `단계${i + 1}`).join('\n')
+  const w = world(on, markDone(setPlan(emptyDoc(), outline), '2 3 4').doc) // three done: none folded yet
+  const t1 = await pressAndRedraw($, row('단계1'))
+  expect(w.file().plan[0]?.isDone).toBe(true)
+  expect(has(t1, '단계1')).toBe(true) // four done now: the oldest would fold, but not under the finger
+  await pressAndRedraw($, row('단계1'))
+  expect(w.file().plan[0]?.isDone).toBe(false)
+  const t3 = await pressAndRedraw($, row('단계2'))
+  expect(w.file().plan[1]?.isDone).toBe(false)
+  expect(has(t3, '단계2')).toBe(true)
+})
+
+test('a row revealed by unfolding the done steps can be pressed twice', async ($, on) => {
+  const outline = Array.from({ length: 6 }, (_, i) => `단계${i + 1}`).join('\n')
+  const w = world(on, markDone(setPlan(emptyDoc(), outline), '1 2 3 4 5').doc)
+  await pressAndRedraw($, 'open:fold')
+  const t1 = await pressAndRedraw($, row('단계1'))
+  expect(w.file().plan[0]?.isDone).toBe(false)
+  expect(has(t1, '단계1')).toBe(true)
+  const t2 = await pressAndRedraw($, row('단계1'))
+  expect(w.file().plan[0]?.isDone).toBe(true)
+  expect(has(t2, '단계1')).toBe(true)
+})
+
+test('a done parent can be pressed back to open, and then a leaf under it', async ($, on) => {
+  const w = world(on, markDone(setPlan(emptyDoc(), OUTLINE), '1').doc)
+  await pressAndRedraw($, row('요리하기'))
+  expect(w.file().plan[0]?.children.some(c => c.isDone)).toBe(false)
+  await pressAndRedraw($, row('요리하기'))
+  expect(w.file().plan[0]?.children.every(c => c.isDone)).toBe(true)
+  const t = await pressAndRedraw($, row('요리하기'))
+  expect(has(t, '요리하기')).toBe(true)
+})

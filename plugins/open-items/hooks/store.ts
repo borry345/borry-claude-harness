@@ -202,11 +202,12 @@ export function serialise(doc: Doc, eol: Eol): string {
 
 export const setFocus = (doc: Doc, text: string): Doc => ({ ...doc, focus: oneLine(text) })
 
-// "a\n  b\nc" -> tree. Optional bullets and [x] marks are tolerated.
+// "a\n  b\nc" -> tree. Indent is the hierarchy. The only marker is a bullet followed by a
+// checkbox ("- [ ] a", "* [x] a", "+ [X] a"); any other leading "-", "+", "*" or "[x]" is text.
 export function parseOutline(outline: string): Node[] {
   const entries: Entry[] = []
   for (const line of outline.split(/\r?\n/)) {
-    const m = /^(\s*)(?:[-*+]\s+)?(?:\[([ xX]?)\]\s*)?(.*)$/.exec(line)
+    const m = /^(\s*)(?:[-*+]\s+\[([ xX])\](?:\s+|$))?(.*)$/.exec(line)
     const body = oneLine(m?.[3] ?? '')
     if (body === '') continue
     entries.push({
@@ -597,6 +598,19 @@ export type PaneLine = {
 export type OpenMap = Readonly<Record<string, boolean>>
 export const pathKey = keyOf
 export const FOLD_KEY = 'fold'
+
+// After the person's check on `path`, the open map that keeps that row on screen: a branch that
+// closes by itself on completion, or a done step that would fold away, stays shown for them.
+export function keepVisible(doc: Doc, open: OpenMap, path: readonly string[]): OpenMap {
+  if (!findByPath(cloneTree(doc.plan), path)) return open
+  const isShown = (o: OpenMap): boolean =>
+    paneLines(doc, 3, o).some(l => l.kind !== 'collapsed' && l.path.length === path.length && l.path.every((t, i) => t === path[i]))
+  if (isShown(open)) return open
+  let o: Record<string, boolean> = { ...open }
+  for (let i = 1; i < path.length; i++) o[keyOf(path.slice(0, i))] = true
+  if (!isShown(o)) o = { ...o, [FOLD_KEY]: true }
+  return o
+}
 
 // The pane's plan lines. A fully done parent is one dim line; the parent holding
 // the current leaf is expanded; other parents are one line with their leaf count;

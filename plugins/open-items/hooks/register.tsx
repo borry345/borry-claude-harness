@@ -20,6 +20,7 @@ import {
   hintLine,
   isAdopted,
   isBlank,
+  keepVisible,
   isGated,
   isEmpty,
   isWrite,
@@ -82,7 +83,7 @@ async function gateDeny($: Ctx, agentId: string | undefined, path: string | unde
 const mirror = atom({ plugin: 'open-items', key: 'mirror' } as const, { tasks: {} } as OpenItemsMirror)
 
 const DESCRIPTION = [
-  '필드 여러 개를 한 호출에. adopt=이전 목록 id. plan=2칸 들여쓴 개요, done/answered/drop=번호(공백 구분), add="1: 항목"(1번 아래), defer=미룬 일, show=전체.',
+  '필드 여러 개를 한 호출에. adopt=이전 목록 id. plan=2칸 들여쓴 개요(글머리표 없이: 앞의 -·+·*는 글자), done/answered/drop=번호(공백 구분), add="1: 항목"(1번 아래), defer=미룬 일, show=전체.',
   '열린 단계가 없으면 Edit·Write·NotebookEdit·Agent는 거부됨. 여러 단계 일은 plan, 끝날 때마다 같은 턴에 done. 글로 사용자에게 물으면 ask, 답 받으면 answered(무응답≠동의). 딴 이야기 전 focus에 하던 일 기록, 끝나면 복귀.',
 ].join('\n')
 
@@ -192,6 +193,18 @@ async function press($: Ctx, fn: (doc: Doc) => { doc: Doc; change?: Change }): P
   } catch (err) {
     $.ui.log(`open-items: press failed: ${String(err)}`, { to: 'debug' })
   }
+}
+
+// The person's check: first keep the row on screen (its branch stays open, a step that would
+// fold stays shown), then write.
+async function checkRow($: Ctx, path: string[], isDone: boolean): Promise<void> {
+  try {
+    const after = setDoneAt(await read($, view), path, isDone).doc
+    await update($, tree, t => ({ open: { ...keepVisible(after, t.open, path) } }))
+  } catch (err) {
+    $.ui.log(`open-items: keep-visible failed: ${String(err)}`, { to: 'debug' })
+  }
+  await press($, d => setDoneAt(d, path, isDone))
 }
 
 async function refresh($: Ctx): Promise<Doc> {
@@ -542,7 +555,7 @@ ${await openPane($)}` }
                   )}
                   {l.kind !== 'collapsed' && <Text> </Text>}
                   {l.kind !== 'collapsed' && (
-                    <Button plain key={`check:${k}`} onPress={() => press($, d => setDoneAt(d, l.path, !l.isDone))}>
+                    <Button plain key={`check:${k}`} onPress={() => checkRow($, l.path, !l.isDone)}>
                       {l.mark}
                     </Button>
                   )}

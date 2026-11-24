@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import {
+  addNodes,
   applyInput,
   changesLine,
   GATE_DENY,
@@ -389,4 +390,36 @@ test('which paths the gate covers: inside the root only, never OPEN_ITEMS, Windo
     [undefined, 'C:\\proj', true], // an agent call has no path
   ]
   for (const [path, root, want] of cases) expect(isGated(path, root)).toBe(want)
+})
+
+const LEADING: string[] = ['+ / - 로 열고 닫히는지 (사용자)', '- 3도 이하', '* 별표', '[x] 표시 확인', '[ ] 빈 칸', '-1 처리', '+ 더하기', '1. 번호처럼']
+
+test('plan text that starts with + - * [x] survives plan, add and the file', async () => {
+  for (const text of LEADING) {
+    // tool input `plan`: top level and nested (two-space indent)
+    const viaPlan = setPlan(emptyDoc(), `${text}\n  ${text}`)
+    expect(viaPlan.plan[0]?.text).toBe(text)
+    expect(viaPlan.plan[0]?.children[0]?.text).toBe(text)
+    expect(viaPlan.plan[0]?.isDone).toBe(false)
+    // tool input `add`: top level and under 1
+    const viaAdd = addNodes(addNodes(emptyDoc(), text).doc, `1: ${text}`).doc
+    expect(viaAdd.plan[0]?.text).toBe(text)
+    expect(viaAdd.plan[0]?.children[0]?.text).toBe(text)
+    // the file, both line endings, as leaf, parent and in the other sections
+    const d = { ...viaPlan, decisions: [text], deferred: [text] }
+    for (const eol of ['\n', '\r\n'] as const) expect(parse(serialise(d, eol))).toEqual(d)
+    // a done node keeps its text and state through the file
+    const done = markDone(viaPlan, '1').doc
+    expect(parse(serialise(done, '\n'))).toEqual(done)
+  }
+})
+
+test('only a bullet followed by a checkbox is a marker in plan input', async () => {
+  const d = setPlan(emptyDoc(), ['- [ ] 열린 것', '* [x] 닫힌 것', '+ [X] 대문자', '- [x]붙음', '- [ ]'].join('\n'))
+  expect(d.plan.map(n => [n.text, n.isDone])).toEqual([
+    ['열린 것', false],
+    ['닫힌 것', true],
+    ['대문자', true],
+    ['- [x]붙음', false], // no space after the box: it is text
+  ])
 })
