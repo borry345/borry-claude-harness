@@ -71,6 +71,11 @@
         "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/scripts/harness-hook.py\" agent-stop" }]
       }
     ],
+    "Stop": [
+      {
+        "hooks": [{ "type": "command", "timeout": 30, "command": "python \"$CLAUDE_PROJECT_DIR/scripts/harness-hook.py\" stop-check" }]
+      }
+    ],
     "UserPromptSubmit": [
       {
         "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/scripts/harness-hook.py\" agent-notify" }]
