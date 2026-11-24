@@ -97,7 +97,7 @@ export const isEmpty = (d: Doc): boolean =>
 
 // Only a wholly blank doc gets the pane's hint.
 export const isBlank = (d: Doc): boolean =>
-  d.focus === '' && d.plan.length === 0 && d.decisions.length === 0 && d.deferred.length === 0 && d.history.length === 0
+  d.focus === '' && d.plan.length === 0 && d.decisions.length === 0 && d.deferred.length === 0
 
 function nodeAt(plan: readonly Node[], id: string): { list: Node[]; index: number } | undefined {
   const parts = id.split('.').map(Number)
@@ -205,10 +205,6 @@ export function serialise(doc: Doc, eol: Eol): string {
   for (const t of doc.decisions) lines.push(`- [ ] ${t}`)
   lines.push('', H_DEFERRED)
   for (const t of doc.deferred) lines.push(`- [ ] ${t}`)
-  if (doc.history.length > 0) {
-    lines.push('', H_HISTORY)
-    for (const h of doc.history) lines.push(`- [${h.at}] ${h.text}`)
-  }
   return lines.join(eol) + eol
 }
 
@@ -216,6 +212,9 @@ export function serialise(doc: Doc, eol: Eol): string {
 
 // ---------------------------------------------------------------- history
 
+// Doc.history carries the lines made during one mutation (and a legacy "## 지난 기록" section read
+// from an old list file) to the writer, which appends them to the history file. The list file has
+// no such section any more.
 const HISTORY_MAX = 200
 
 // 'YYYY-MM-DD HH:mm' in the given Date's local time.
@@ -224,11 +223,38 @@ export const stampOf = (d: Date): string => {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
-// Appends lines to the record, oldest dropped past the cap.
+// Appends lines to the pending record, oldest dropped past the cap.
 export function pushHistory(doc: Doc, texts: readonly string[], at: string): Doc {
   const add = texts.map(oneLine).filter(t => t !== '').map(text => ({ at, text }))
   return add.length === 0 ? doc : { ...doc, history: [...doc.history, ...add].slice(-HISTORY_MAX) }
 }
+
+// ---- the history file: OPEN_ITEMS/history/<same name as the session list>.md
+
+export const HISTORY_DIR = 'history'
+const H_HISTORY_FILE = '# 지난 기록'
+const HISTORY_FILE_MAX = 1000
+
+export function parseHistory(raw: string): HistoryEntry[] {
+  const out: HistoryEntry[] = []
+  for (const line of raw.split(/\r?\n/)) {
+    const h = /^\s*[-*+]\s+(?:\[([^\]]*)\]\s*)?(.*)$/.exec(line)
+    const text = oneLine(h?.[2] ?? '')
+    if (h && text !== '') out.push({ at: oneLine(h[1] ?? ''), text })
+  }
+  return out
+}
+
+// The history file's new text: the old lines, then `add`; past the cap the oldest lines go.
+// The file is read and rewritten whole ($.fs has no append); 1000 short lines stay small.
+export function mergeHistoryFile(raw: string | undefined, add: readonly HistoryEntry[], eol: Eol): string {
+  const all = [...parseHistory(raw ?? ''), ...add].slice(-HISTORY_FILE_MAX)
+  return [H_HISTORY_FILE, ...all.map(h => `- [${h.at}] ${h.text}`)].join(eol) + eol
+}
+
+// The line `show` and /open-items end with: how many records and where.
+export const historyLine = (count: number, relPath: string): string | null =>
+  count > 0 ? `지난 기록 ${count}건 → ${relPath}` : null
 
 // Plan nodes (any depth) of `old` whose text path is not in `kept`, as history lines.
 function lostNodes(old: readonly Node[], kept: ReadonlySet<string>, prefix: string[], out: string[]): void {
@@ -553,7 +579,6 @@ export function formatList(doc: Doc): string {
   doc.decisions.forEach((t, i) => out.push(`  ${i + 1}. ${t}`))
   out.push(`미룬 일 ${doc.deferred.length}건`)
   doc.deferred.forEach((t, i) => out.push(`  ${i + 1}. ${t}`))
-  if (doc.history.length > 0) out.push(`지난 기록 ${doc.history.length}건`)
   return out.join('\n')
 }
 
@@ -680,7 +705,6 @@ export type PaneLine = {
 export type OpenMap = Readonly<Record<string, boolean>>
 export const pathKey = keyOf
 export const FOLD_KEY = 'fold'
-export const HIST_KEY = '\u0002history'
 export const agentOpenKey = (agentId: string): string => `\u0003${agentId}`
 
 // After the person's check on `path`, the open map that keeps that row on screen: a branch that

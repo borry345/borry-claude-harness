@@ -23,7 +23,8 @@ import {
   GATE_DENY,
   hasOpenStep,
   hintLine,
-  HIST_KEY,
+  historyLine,
+  HISTORY_DIR,
   isAdopted,
   isFinalEnd,
   isSessionAgentFile,
@@ -32,6 +33,7 @@ import {
   isGated,
   isEmpty,
   isWrite,
+  mergeHistoryFile,
   mirrorAdd,
   mirrorDone,
   mirrorRemove,
@@ -40,6 +42,7 @@ import {
   oneLine,
   paneLines,
   parse,
+  parseHistory,
   pathKey,
   currentText,
   progress,
@@ -56,7 +59,7 @@ import {
   stemOf,
   summary,
 } from './store'
-import type { Change, Doc, Eol, Input, OtherList } from './store'
+import type { Change, Doc, Eol, HistoryEntry, Input, OtherList } from './store'
 
 const LEGACY = `${LEGACY_STEM}.md`
 const now = (): string => stampOf(new Date())
@@ -187,20 +190,41 @@ const sourcePath = (cur: Loaded, stem: string): string =>
 // Sessions whose first prompt already carried the hint.
 const hinted = new Set<string>()
 
+// The live part of a doc: what the pane and the list file hold (history goes to its own file).
+const live = (d: Doc): Doc => ({ ...d, history: [] })
+
+// OPEN_ITEMS/history/<same name as this session's list>.md (the name a new list would get, before it exists).
+async function historyPath($: Ctx, root: string, id: string): Promise<string> {
+  const name = findOwnFile(await listNames($, root), id) ?? sessionFileName(new Date(), id)
+  return `${root}/${DIR}/${HISTORY_DIR}/${name}`
+}
+
+async function appendHistory($: Ctx, root: string, id: string, add: readonly HistoryEntry[], eol: Eol): Promise<void> {
+  if (add.length === 0) return
+  const path = await historyPath($, root, id)
+  const raw = (await $.fs.exists(path)) ? String(await $.fs.read(path)) : undefined
+  await $.fs.write(path, mergeHistoryFile(raw, add, raw === undefined ? eol : detectEol(raw)))
+}
+
 // One write at a time, so the tool and the AskUserQuestion hook never interleave.
 let lock: Promise<unknown> = Promise.resolve()
 
 function mutate<T>($: Ctx, fn: (doc: Doc) => { doc: Doc; out: T }, agentId?: string): Promise<T> {
   const run = lock.then(async () => {
     const cur = await load($, agentId)
-    const { doc, out } = fn(cur.doc)
+    const { doc: made, out } = fn(cur.doc)
+    const doc = live(made)
+    // The lines made now, and a legacy "지난 기록" section of an old file, go to the history file first:
+    // if that fails nothing else is written. An agent's lines go to the main session's file, tagged.
+    const label = agentId === undefined ? '' : ((await read($, agents))[agentId]?.label ?? agentId.slice(0, 6))
+    await appendHistory($, cur.root, cur.id, made.history.map(h => (agentId === undefined ? h : { at: h.at, text: `[에이전트 ${label}] ${h.text}` })), cur.eol)
     const text = serialise(doc, cur.eol)
-    // Do not create the file before the first item exists.
-    if (cur.exists ? text !== serialise(cur.doc, cur.eol) : !isEmpty(doc)) {
+    // Do not create the file before the first item exists; rewrite an old file to drop its history section.
+    if (cur.exists ? text !== serialise(live(cur.doc), cur.eol) || cur.doc.history.length > 0 : !isEmpty(doc)) {
       await $.fs.write(cur.path, text)
     }
     if (agentId !== undefined) {
-      await update($, agents, a => ({ ...a, [agentId]: { label: a[agentId]?.label ?? agentId.slice(0, 6), doc } }))
+      await update($, agents, a => ({ ...a, [agentId]: { label, doc } }))
       return out
     }
     await update($, view, () => doc)
@@ -262,7 +286,7 @@ async function endAgents($: Ctx, sessionId: string): Promise<void> {
 
 async function refresh($: Ctx): Promise<Doc> {
   const { doc } = await load($)
-  await update($, view, () => doc)
+  await update($, view, () => live(doc))
   await syncPane($)
   await maybeAutoOpen($, doc)
   return doc
@@ -330,14 +354,34 @@ async function adopt($: Ctx, key: string): Promise<string | null> {
     const src = sourcePath(cur, stem)
     const raw = String(await $.fs.read(src))
     const doc = parse(raw)
-    await $.fs.write(cur.path, serialise(doc, cur.eol))
+    // Its history comes along: a legacy section in the list, and its history file (emptied like the list).
+    const srcHist = stem === LEGACY_STEM ? undefined : `${cur.root}/${DIR}/${HISTORY_DIR}/${stem}.md`
+    const fromFile = srcHist !== undefined && (await $.fs.exists(srcHist)) ? String(await $.fs.read(srcHist)) : ''
+    await appendHistory($, cur.root, cur.id, [...doc.history, ...parseHistory(fromFile)], cur.eol)
+    await $.fs.write(cur.path, serialise(live(doc), cur.eol))
+    if (srcHist !== undefined && fromFile !== '') await $.fs.write(srcHist, '')
     await $.fs.write(src, serialise(emptyDoc(), detectEol(raw)))
-    await update($, view, () => doc)
+    await update($, view, () => live(doc))
     await maybeAutoOpen($, doc)
     return null
   })
   lock = run.then(() => undefined, () => undefined)
   return run
+}
+
+// The list text, then one line with the record's count and its file (project-relative).
+async function withHistory($: Ctx, text: string, agentId?: string): Promise<string> {
+  if (agentId !== undefined) return text
+  const h = await readHistory($)
+  const line = historyLine(h.entries.length, h.rel)
+  return line === null ? text : `${text}\n${line}`
+}
+
+async function readHistory($: Ctx): Promise<{ entries: HistoryEntry[]; rel: string }> {
+  const root = await rootOf($)
+  const path = await historyPath($, root, await $.session.id())
+  const entries = (await $.fs.exists(path)) ? parseHistory(String(await $.fs.read(path))) : []
+  return { entries, rel: path.slice(root.length + 1) }
 }
 
 async function handle($: Ctx, raw: Input, agentId?: string): Promise<string> {
@@ -352,11 +396,11 @@ async function handle($: Ctx, raw: Input, agentId?: string): Promise<string> {
   delete input.adopt
   if (note !== '' && !isWrite(input)) {
     const doc = (await load($, agentId)).doc
-    return note + (input.show ? formatList(doc) : summary(doc))
+    return note + (input.show ? await withHistory($, formatList(doc)) : summary(doc))
   }
   if (!isWrite(input)) {
     const doc = (await load($, agentId)).doc
-    return input.show ? formatList(doc) : summary(doc)
+    return input.show ? await withHistory($, formatList(doc), agentId) : summary(doc)
   }
   const at = now()
   const out = await mutate(
@@ -367,7 +411,7 @@ async function handle($: Ctx, raw: Input, agentId?: string): Promise<string> {
     },
     agentId,
   )
-  return note + (input.show ? formatList(out.doc) : summary(out.doc, out.errors))
+  return note + (input.show ? await withHistory($, formatList(out.doc), agentId) : summary(out.doc, out.errors))
 }
 
 export const register: Register = on => {
@@ -390,11 +434,16 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('command.run', { command: 'open-items' }, async $ => {
+  on('command.run', { command: 'open-items' }, async ($, e) => {
     try {
+      if (e.args.trim() === 'history') {
+        const h = await readHistory($)
+        const last = h.entries.slice(-20).map(x => `${x.at} ${x.text}`)
+        return { text: last.length === 0 ? '지난 기록이 없습니다.' : `${last.join('\n')}\n${historyLine(h.entries.length, h.rel)}` }
+      }
       const doc = await refresh($)
       const hint = hintLine(await otherLists($, await load($)))
-      const text = formatList(doc) + (hint === null ? '' : `
+      const text = (await withHistory($, formatList(doc))) + (hint === null ? '' : `
 ${hint}`)
       // A second /open-items closes the pane; the person's own close sticks.
       if (await syncPane($)) {
@@ -598,7 +647,6 @@ ${await openPane($)}` }
     const open = (await read($, tree)).open
     const { Box, Text, Button } = $.ui.resolve(e)
     const ag = Object.entries(await read($, agents)).filter(([, a]) => a?.doc && !isBlank(a.doc))
-    const hist = doc.history ?? []
 
     if (isBlank(doc) && ag.length === 0) return <Text dimColor>열린 항목이 없습니다.</Text>
 
@@ -681,15 +729,6 @@ ${await openPane($)}` }
                 <Text>{` ${i + 1}. ${t}`}</Text>
               </Box>
             ))}
-          </Box>
-        )}
-        {hist.length > 0 && (
-          <Box flexDirection="column" marginTop={1}>
-            <Button plain key="history" onPress={() => setOpen(HIST_KEY, !(open[HIST_KEY] === true))}>
-              {`${open[HIST_KEY] === true ? '-' : '+'} 지난 기록 ${hist.length}건`}
-            </Button>
-            {open[HIST_KEY] === true && hist.slice(-10).reverse().map(r => <Text dimColor>{`${r.at} ${r.text}`}</Text>)}
-            {open[HIST_KEY] === true && hist.length > 10 && <Text dimColor>{`… 앞선 ${hist.length - 10}건은 파일에`}</Text>}
           </Box>
         )}
         {ag.length > 0 && (

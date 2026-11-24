@@ -59,8 +59,7 @@
 
 - 전부 미시험이다. 이 상태의 하네스로 프로젝트를 한 번도 운행하지 않았다.
 - 훅의 동작은 대부분 `claude -p`에서 쟀다. 대화형 세션에서의 동작은 일부만 확인했다. 실측 환경은 Claude Code 2.1.327~2.1.328, Windows다.
-- `guard`의 검색·셸 판정은 명령문에 파일 이름이 들어 있기만 하면 막는다. 하네스 문서를 조사하는 하위 에이전트가 막힌다(PM이 필요한 부분을 지시문에 담아 준다).
-  읽기 전용 `python -c`도 지시 문서 이름이 들면 막힌다.
+- `guard`의 셸 판정은 명령을 따옴표와 heredoc을 지켜 나눈 뒤, 명령마다 그 파일로 무엇을 하는지를 본다(2026-11-24). 내용을 내놓지 않는 명령과 하네스의 점검 도구는 통과시키고, 글만으로 판단할 수 없는 것(문서 이름이 든 `python -c`·heredoc, 임의의 스크립트 경로)은 그대로 막는다. 실제 호출 1,972개를 다시 넣은 결과 정당한 차단은 PM 49건 전부, 하위 에이전트 116건 중 115건이 유지됐고(빠진 1건은 문서 이름이 검색 패턴에만 있던 것), 잘못된 차단은 PM 60 → 40건, 하위 에이전트 131 → 57건으로 줄었다. 남은 것은 대부분 판단할 수 없어 막는 경우다. 참·거짓 분류는 하위 에이전트 하나가 명령문을 읽고 붙였다. 훅을 실제 Claude Code 세션에서 돌려 확인하지는 않았다(훅 입력을 직접 넣어 확인).
 - 스크립트 파일이 지시 문서 이름을 명령문에 드러내지 않고 쓰는 것은 막지 못한다. 운영체제 샌드박스가 필요한데 native Windows에서 동작하지 않아 보류했다(`DESIGN_NOTES.md` B8).
 - `doc-gate`는 시험 세션에서만 써 봤고 실제 작업 세션에 설치한 적이 없다. `open-items`와 함께 켰을 때 승인 질문이 `open-items`의 결정 목록에 남는지 확인하지 않았다.
 - 세션 시작 검사의 플러그인 설치 감지는 사용자 범위 설치로만 확인했다. 프로젝트 범위 설치는 미확인이다.
@@ -82,7 +81,7 @@
 |---|---|
 | 변경 전체 | `git diff v0.2.3..HEAD`, `git log --oneline v0.2.3..HEAD` |
 | 변경 요약 | `CHANGELOG.md` `[Unreleased]` |
-| 테스트 | `scripts/test-harness-hook.py` 203건, `scripts/test-incidents.py` 23건, `scripts/test-split-doc.py` 45건, `plugins/open-items` 57건, `plugins/doc-gate` 28건. 린트 통과(`python scripts/lint-harness.py`) |
+| 테스트 | `scripts/test-harness-hook.py` 416건, `scripts/test-incidents.py` 23건, `scripts/test-split-doc.py` 45건, `plugins/open-items` 61건, `plugins/doc-gate` 28건. 린트 통과(`python scripts/lint-harness.py`) |
 | 훅 연결 | `.claude/settings.json`의 `hooks` 블록, 구현은 `scripts/harness-hook.py` |
 | 플러그인 | `plugins/open-items/README.md`, `plugins/doc-gate/README.md`, `.claude-plugin/marketplace.json` |
 | 실측 기록 | `.claude/skills/claude-code-facts/SKILL.md` |

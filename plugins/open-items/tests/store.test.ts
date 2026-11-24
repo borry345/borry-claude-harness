@@ -6,7 +6,10 @@ import {
   agentIdOfFile,
   agentSummary,
   applyInput,
+  historyLine,
   isBlank,
+  mergeHistoryFile,
+  parseHistory,
   isFinalEnd,
   isSessionAgentFile,
   removeExact,
@@ -433,28 +436,34 @@ test('only a bullet followed by a checkbox is a marker in plan input', async () 
 
 // ---- history, agent files, add ids, focus
 
-test('the record round-trips in LF and CRLF; a file without the section still parses', async () => {
-  const d: Doc = {
-    ...base(),
-    decisions: ['A?'],
-    history: [
-      { at: '2026-11-24 09:05', text: '결정 답함: 푸시할까요? → 예, [뒤]에' },
-      { at: '2026-11-24 09:06', text: '빠진 단계: 요리하기 › 재료 사기' },
-    ],
-  }
+test('the list file has no record section; the history file round-trips; an old section still parses', async () => {
+  const d: Doc = { ...base(), decisions: ['A?'], history: [{ at: '2026-11-24 09:05', text: '결정 답함: 푸시할까요? → 예' }] }
   for (const eol of ['\n', '\r\n'] as const) {
-    const text = serialise(d, eol)
-    expect(text).toContain(`${eol}## 지난 기록${eol}- [2026-11-24 09:05] 결정 답함`)
-    expect(parse(text)).toEqual(d)
+    expect(serialise(d, eol)).not.toContain('지난 기록') // history goes to its own file
+    expect(parse(serialise(d, eol)).history).toEqual([])
   }
-  const old = '# 진행 상황\n\n## 지금 하던 일\n- 집안일\n\n## 계획\n- [ ] 요리하기\n\n## 사용자 결정 대기\n- [ ] A?\n\n## 미룬 일\n'
-  expect(parse(old).history).toEqual([])
-  expect(serialise(parse(old), '\n')).not.toContain('지난 기록') // an empty record writes no section
-  expect(parse('## 지난 기록\n- 손으로 쓴 줄\n- [2026-01-01 00:00] 쓴 줄\n').history).toEqual([
-    { at: '', text: '손으로 쓴 줄' },
-    { at: '2026-01-01 00:00', text: '쓴 줄' },
-  ])
-  expect(isBlank({ ...emptyDoc(), history: [{ at: '', text: 'x' }] })).toBe(false) // a record alone is not a blank list
+  // the history file: title, lines, appended in order, both line endings
+  const e1 = { at: '2026-11-24 09:05', text: '결정 답함: 푸시할까요? → 예, [뒤]에' }
+  const e2 = { at: '2026-11-24 09:06', text: '빠진 단계: 요리하기 › 재료 사기' }
+  for (const eol of ['\n', '\r\n'] as const) {
+    const first = mergeHistoryFile(undefined, [e1], eol)
+    expect(first).toBe(`# 지난 기록${eol}- [2026-11-24 09:05] ${e1.text}${eol}`)
+    const both = mergeHistoryFile(first, [e2], eol)
+    expect(parseHistory(both)).toEqual([e1, e2])
+  }
+  // past the cap the oldest lines go
+  const many = Array.from({ length: 1003 }, (_, i) => ({ at: 'T', text: `n${i}` }))
+  const capped = parseHistory(mergeHistoryFile(undefined, many, '\n'))
+  expect(capped.length).toBe(1000)
+  expect(capped[0]?.text).toBe('n3')
+  expect(historyLine(12, 'OPEN_ITEMS/history/2026-11-24-9f0b4edb.md')).toBe('지난 기록 12건 → OPEN_ITEMS/history/2026-11-24-9f0b4edb.md')
+  expect(historyLine(0, 'x')).toBeNull()
+  // an old list file with the section still parses (its lines are what the writer migrates)
+  const old = '# 진행 상황\n\n## 지금 하던 일\n- 집안일\n\n## 계획\n- [ ] 요리하기\n\n## 사용자 결정 대기\n- [ ] A?\n\n## 미룬 일\n\n## 지난 기록\n- [2026-01-01 00:00] 쓴 줄\n- 손으로 쓴 줄\n'
+  expect(parse(old).history).toEqual([{ at: '2026-01-01 00:00', text: '쓴 줄' }, { at: '', text: '손으로 쓴 줄' }])
+  expect(parse(old).plan.length).toBe(1)
+  expect(parse('# 진행 상황\n\n## 계획\n- [ ] 요리하기\n').history).toEqual([])
+  expect(isBlank({ ...emptyDoc(), history: [{ at: '', text: 'x' }] })).toBe(true) // a record alone is not a live item
 })
 
 test('answered takes numbers with or without an answer; drop and removeExact leave a record', async () => {
@@ -495,7 +504,7 @@ test('replacing the plan records the steps that are gone, with their paths', asy
   const big = setPlan(setPlan(emptyDoc(), Array.from({ length: 40 }, (_, i) => `a${i}`).join('\n')), 'x', 'T')
   expect(big.history.length).toBe(31)
   expect(big.history[30]?.text).toBe('… 빠진 단계 10개 더')
-  expect(formatList({ ...d, history: re.history })).toContain('지난 기록 4건')
+  expect(formatList({ ...d, history: re.history })).not.toContain('지난 기록')
   expect(formatList({ ...d, history: re.history })).not.toContain('빠진 단계')
   expect(reminder({ ...d, history: re.history })).toBe(reminder(d))
 })

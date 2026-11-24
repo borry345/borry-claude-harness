@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import { markDone, setPlan, emptyDoc, paneLines, parse, pathKey, serialise, GATE_DENY } from '../hooks/store'
+import { markDone, setPlan, emptyDoc, paneLines, parse, parseHistory, pathKey, serialise, GATE_DENY } from '../hooks/store'
 import type { Doc } from '../hooks/store'
 
 const PANE = {
@@ -94,6 +94,7 @@ test('the tree, progress and decisions are drawn', async ($, on) => {
 // An in-memory engine under the plugin: $.state, the session and one plan file.
 const FILE = '/proj/OPEN_ITEMS/2026-11-23-abcdef12.md'
 const NAME = '2026-11-23-abcdef12.md'
+const HIST_FILE = '/proj/OPEN_ITEMS/history/2026-11-23-abcdef12.md'
 
 function world(on: unknown, doc: Doc) {
   const o = on as (e: string, h: (...a: any[]) => unknown) => void
@@ -140,6 +141,8 @@ function world(on: unknown, doc: Doc) {
     text: (p: string) => files.get(p) ?? '<missing>',
     has: (p: string) => files.has(p),
     file: () => parse(files.get(FILE) ?? ''),
+    history: () => parseHistory(files.get(HIST_FILE) ?? ''),
+    put: (p: string, text: string) => files.set(p, text),
     set: (d: Doc) => files.set(FILE, serialise(d, '\n')),
     breakRead: () => {
       isBroken = true
@@ -466,38 +469,41 @@ test('a decision answered with text moves to the record with the answer', async 
   await call($, { ask: '푸시해도 될까요?\n린트는요?' })
   const r = await call($, { answered: '1: 예, 푸시 뒤\n2' })
   expect(textOf(r)).toBe('결정 0 | 미룸 0')
-  const h = w.file().history.map(x => x.text)
+  const h = w.history().map(x => x.text)
   expect(h).toEqual(['결정 답함: 푸시해도 될까요? → 예, 푸시 뒤', '결정 답함: 린트는요?'])
-  expect(w.file().history[0]?.at).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d$/)
+  expect(w.history()[0]?.at).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d$/)
   // AskUserQuestion answered through the dialog
   await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: 'B로 갈까요?', header: 'B', options: [], multiSelect: false }] } as never)
   expect(w.file().decisions).toEqual([])
-  expect(w.file().history.map(x => x.text)).toContain('결정 답함: B로 갈까요? → 예, 푸시 뒤')
+  expect(w.history().map(x => x.text)).toContain('결정 답함: B로 갈까요? → 예, 푸시 뒤')
   // a subagent's question does not enter the main list
   await $.tool.call({ tool: 'AskUserQuestion', agentId: 'ag1', questions: [{ question: '서브 질문?', header: 'S', options: [], multiSelect: false }] } as never)
-  expect(w.file().history.map(x => x.text).join()).not.toContain('서브 질문')
+  expect(w.history().map(x => x.text).join()).not.toContain('서브 질문')
 })
 
-test('dropped, person-removed and replaced-plan entries all reach the record; the pane row opens', async ($, on) => {
+test('dropped, person-removed and replaced-plan entries all reach the history file; the pane shows none', async ($, on) => {
   const w = agentsWorld(on, { ...markDone(setPlan(emptyDoc(), '가\n나\n다'), '1').doc, decisions: ['A?'], deferred: ['린트', '문서'] })
   tools(on)
   await call($, { drop: '1' })
   await pressAndRedraw($, 'deferred:문서')
   await pressAndRedraw($, 'decision:A?')
   await call($, { plan: '나\n새것' })
-  expect(w.file().history.map(x => x.text)).toEqual([
+  expect(w.history().map(x => x.text)).toEqual([
     '미룬 일 뺌: 린트',
     '사용자가 지움(미룬 일): 문서',
     '사용자가 지움(결정): A?',
     '완료 단계: 가',
     '빠진 단계: 다',
   ])
+  // the pane shows live work only: no row, no Button, no record text
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ key: 'history' }))?.text).toContain('지난 기록 5건')
-  expect(has(await texts(ui), '완료 단계: 가')).toBe(false)
+  expect(await ui.find({ key: 'history' })).toBeUndefined()
+  expect(has(await texts(ui), '지난 기록')).toBe(false)
+  expect(has(await texts(ui), '완료 단계')).toBe(false)
   await ui.unmount()
-  expect(has(await pressAndRedraw($, 'history'), '완료 단계: 가')).toBe(true)
-  expect(await call($, { show: true }).then(textOf)).toContain('지난 기록 5건')
+  // the list file carries no record section; `show` ends with the count and the file
+  expect(w.raw()).not.toContain('지난 기록')
+  expect(textOf(await call($, { show: true }))).toMatch(/\n지난 기록 5건 → OPEN_ITEMS\/history\/2026-11-23-abcdef12\.md$/)
   expect(textOf(await call($, { show: true }))).not.toContain('완료 단계')
   const rem = await ask($, '다음')
   expect((rem.context ?? []).join('\n')).not.toContain('지난')
@@ -511,10 +517,106 @@ test('session end: finished agents are folded into the record and cleared; resum
   await agentCall($, 'ag2', { plan: '아무것도 안 끝남' })
   await endSession($, 'resume')
   expect(w.text(AGENT_FILE('ag1'))).not.toBe('')
-  expect(w.file().history).toEqual([])
+  expect(w.history()).toEqual([])
   await endSession($, 'clear')
-  expect(w.file().history.map(x => x.text)).toEqual(['에이전트 자료 조사: 자료 찾기'])
+  expect(w.history().map(x => x.text)).toEqual(['에이전트 자료 조사: 자료 찾기'])
   expect(w.text(AGENT_FILE('ag1'))).toBe('')
   expect(w.text(AGENT_FILE('ag2'))).toBe('')
   expect(w.mem.agents).toEqual({})
+})
+
+// ---- history lives in its own file
+
+const LEGACY = [
+  '# 진행 상황',
+  '',
+  '## 지금 하던 일',
+  '',
+  '## 계획',
+  '- [ ] 요리하기',
+  '',
+  '## 사용자 결정 대기',
+  '',
+  '## 미룬 일',
+  '',
+  '## 지난 기록',
+  '- [2026-11-20 10:00] 결정 답함: 옛 질문 → 예',
+  '- [2026-11-21 11:30] 빠진 단계: 옛 단계',
+  '',
+].join('\n')
+
+test('an old list file with the section: a read creates nothing, the first write moves the lines out', async ($, on) => {
+  const w = agentsWorld(on, emptyDoc())
+  tools(on)
+  w.put(FILE, LEGACY)
+  // read paths: show and the pane
+  const shown = textOf(await call($, { show: true }))
+  expect(shown).toContain('요리하기')
+  expect(shown).not.toContain('지난 기록') // no count line while the history file does not exist
+  expect(w.has(HIST_FILE)).toBe(false)
+  expect(w.raw()).toBe(LEGACY)
+  await pressAndRedraw($, '')
+  expect(w.raw()).toBe(LEGACY)
+  // write path
+  await call($, { focus: '집안일' })
+  expect(w.raw()).not.toContain('지난 기록')
+  expect(w.file().focus).toBe('집안일')
+  expect(w.file().plan.map(n => n.text)).toEqual(['요리하기'])
+  expect(w.history()).toEqual([
+    { at: '2026-11-20 10:00', text: '결정 답함: 옛 질문 → 예' },
+    { at: '2026-11-21 11:30', text: '빠진 단계: 옛 단계' },
+  ])
+  // new lines follow the migrated ones
+  await call($, { ask: '새 질문?' })
+  await call($, { answered: '1: 응' })
+  expect(w.history().map(h => h.text)).toEqual(['결정 답함: 옛 질문 → 예', '빠진 단계: 옛 단계', '결정 답함: 새 질문? → 응'])
+  expect(textOf(await call($, { show: true }))).toMatch(/\n지난 기록 3건 → OPEN_ITEMS\/history\/2026-11-23-abcdef12\.md$/)
+})
+
+test('adopt carries the adopted list history along, from its file and from an old section', async ($, on) => {
+  const w = agentsWorld(on, emptyDoc())
+  tools(on)
+  const SRC = '/proj/OPEN_ITEMS/2026-11-18-ab12cd34.md'
+  const SRC_HIST = '/proj/OPEN_ITEMS/history/2026-11-18-ab12cd34.md'
+  w.put(SRC, LEGACY)
+  w.put(SRC_HIST, '# 지난 기록\n- [2026-11-22 09:00] 미룬 일 뺌: 린트\n')
+  await call($, { ask: '여기 질문?' })
+  await call($, { answered: '1' }) // this session already has a record line of its own
+  // the session list is blank again, so adopt is allowed
+  const r = await call($, { adopt: 'ab12cd34' })
+  expect(textOf(r)).toContain('이어받음')
+  expect(w.file().plan.map(n => n.text)).toEqual(['요리하기'])
+  expect(w.raw()).not.toContain('지난 기록')
+  expect(w.history().map(h => h.text)).toEqual(['결정 답함: 여기 질문?', '결정 답함: 옛 질문 → 예', '빠진 단계: 옛 단계', '미룬 일 뺌: 린트'])
+  expect(w.text(SRC_HIST)).toBe('') // the source record is emptied like its list
+})
+
+test('an agent answering its own item leaves a tagged line in the main history file', async ($, on) => {
+  const w = agentsWorld(on, emptyDoc())
+  tools(on)
+  await spawn($, '자료 조사')
+  await agentCall($, 'ag1', { ask: '범위는?' })
+  await agentCall($, 'ag1', { answered: '1: 전체' })
+  expect(w.history().map(h => h.text)).toEqual(['[에이전트 자료 조사] 결정 답함: 범위는? → 전체'])
+  expect(w.text(AGENT_FILE('ag1'))).not.toContain('지난 기록')
+  expect(textOf(await agentCall($, 'ag1', { show: true }))).not.toContain('지난 기록') // an agent's show has no main-history line
+})
+
+test('/open-items ends with the count and file, and "history" prints the last lines', async ($, on) => {
+  const w = agentsWorld(on, emptyDoc())
+  tools(on)
+  const o = on as (e: string, h: (...a: any[]) => unknown) => void
+  o('command.register', () => ({ value: { command: 'open-items' } }))
+  for (let i = 1; i <= 25; i++) {
+    await call($, { ask: `질문${i}?` })
+    await call($, { answered: '1' })
+  }
+  expect(w.history().length).toBe(25)
+  const run = (args: string) => $.command.run({ command: 'open-items', args, origin: { kind: 'composer' }, presentation: { layout: 'main', columns: 100 } } as never)
+  const hist = String((await run('history')).text)
+  const lines = hist.split('\n')
+  expect(lines.length).toBe(21)
+  expect(lines[0]).toContain('질문6?')
+  expect(lines[19]).toContain('질문25?')
+  expect(lines[20]).toBe('지난 기록 25건 → OPEN_ITEMS/history/2026-11-23-abcdef12.md')
 })

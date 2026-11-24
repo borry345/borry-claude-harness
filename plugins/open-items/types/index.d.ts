@@ -7,7 +7,7 @@ export type OpenItemsView = {
   plan: OpenItemsNode[]
   decisions: string[]
   deferred: string[]
-  history: OpenItemsHistory[]
+  history: OpenItemsHistory[] // always empty here: the record lives in OPEN_ITEMS/history/
 }
 
 // Subagents of this session by agent id: the label for the pane and the list each keeps.
