@@ -1,9 +1,14 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { OpenItemsChange, OpenItemsMirror, OpenItemsPane, OpenItemsTree, OpenItemsView } from '../types/index'
+import type { OpenItemsAgents, OpenItemsChange, OpenItemsMirror, OpenItemsPane, OpenItemsTree, OpenItemsView } from '../types/index'
 import {
   addDecision,
+  agentFileName,
+  agentIdOfFile,
+  agentOpenKey,
+  agentSummary,
+  AGENT_DIR,
   applyInput,
   bandParts,
   bar,
@@ -18,7 +23,10 @@ import {
   GATE_DENY,
   hasOpenStep,
   hintLine,
+  HIST_KEY,
   isAdopted,
+  isFinalEnd,
+  isSessionAgentFile,
   isBlank,
   keepVisible,
   isGated,
@@ -33,8 +41,10 @@ import {
   paneLines,
   parse,
   pathKey,
+  currentText,
   progress,
   pushChange,
+  pushHistory,
   reminder,
   removeExact,
   resolveAdopt,
@@ -42,12 +52,14 @@ import {
   serialise,
   sessionFileName,
   setDoneAt,
+  stampOf,
   stemOf,
   summary,
 } from './store'
 import type { Change, Doc, Eol, Input, OtherList } from './store'
 
 const LEGACY = `${LEGACY_STEM}.md`
+const now = (): string => stampOf(new Date())
 const TOOL = 'mcp__open-items__open_items'
 
 // What the band draws from; a $.state write redraws the readers by itself.
@@ -79,11 +91,14 @@ async function gateDeny($: Ctx, agentId: string | undefined, path: string | unde
   }
 }
 
+// Subagents of this session: label (from agent.spawn) and the list they keep, for the pane.
+const agents = atom({ plugin: 'open-items', key: 'agents' } as const, {} as OpenItemsAgents)
+
 // Built-in task id -> the plan step mirrored from it.
 const mirror = atom({ plugin: 'open-items', key: 'mirror' } as const, { tasks: {} } as OpenItemsMirror)
 
 const DESCRIPTION = [
-  '필드 여러 개를 한 호출에. adopt=이전 목록 id. plan=2칸 들여쓴 개요(글머리표 없이: 앞의 -·+·*는 글자), done/answered/drop=번호(공백 구분), add="1: 항목"(1번 아래), defer=미룬 일, show=전체.',
+  '필드 여러 개를 한 호출에. adopt=이전 목록 id. plan=2칸 들여쓴 개요(글머리표 없이: 앞의 -·+·*는 글자), done/answered("1: 답")/drop=번호(공백 구분), add="1: 항목"(1번 아래), defer=미룬 일, show=전체.',
   '열린 단계가 없으면 Edit·Write·NotebookEdit·Agent는 거부됨. 여러 단계 일은 plan, 끝날 때마다 같은 턴에 done. 글로 사용자에게 물으면 ask, 답 받으면 answered(무응답≠동의). 딴 이야기 전 focus에 하던 일 기록, 끝나면 복귀.',
 ].join('\n')
 
@@ -107,6 +122,8 @@ type Ctx = EngineInterface
 
 type Loaded = { doc: Doc; eol: Eol; path: string; exists: boolean; root: string; id: string; ownName?: string }
 
+// Given an agent id, the list is that subagent's own file; the main list is never touched.
+
 const rootOf = async ($: Ctx): Promise<string> => (await $.session.root()).replace(/[\/]+$/, '')
 
 // Names of the .md files in OPEN_ITEMS/ (adopted ones included).
@@ -117,9 +134,17 @@ async function listNames($: Ctx, root: string): Promise<string[]> {
 }
 
 // Re-reads the file every time; never caches between calls.
-async function load($: Ctx): Promise<Loaded> {
+async function load($: Ctx, agentId?: string): Promise<Loaded> {
   const root = await rootOf($)
   const id = await $.session.id()
+  if (agentId !== undefined) {
+    const path = `${root}/${DIR}/${AGENT_DIR}/${agentFileName(id, agentId)}`
+    if (await $.fs.exists(path)) {
+      const raw = String(await $.fs.read(path))
+      return { doc: parse(raw), eol: detectEol(raw), path, exists: true, root, id }
+    }
+    return { doc: emptyDoc(), eol: '\n', path, exists: false, root, id }
+  }
   const ownName = findOwnFile(await listNames($, root), id)
   if (ownName !== undefined) {
     const path = `${root}/${DIR}/${ownName}`
@@ -165,14 +190,18 @@ const hinted = new Set<string>()
 // One write at a time, so the tool and the AskUserQuestion hook never interleave.
 let lock: Promise<unknown> = Promise.resolve()
 
-function mutate<T>($: Ctx, fn: (doc: Doc) => { doc: Doc; out: T }): Promise<T> {
+function mutate<T>($: Ctx, fn: (doc: Doc) => { doc: Doc; out: T }, agentId?: string): Promise<T> {
   const run = lock.then(async () => {
-    const cur = await load($)
+    const cur = await load($, agentId)
     const { doc, out } = fn(cur.doc)
     const text = serialise(doc, cur.eol)
     // Do not create the file before the first item exists.
     if (cur.exists ? text !== serialise(cur.doc, cur.eol) : !isEmpty(doc)) {
       await $.fs.write(cur.path, text)
+    }
+    if (agentId !== undefined) {
+      await update($, agents, a => ({ ...a, [agentId]: { label: a[agentId]?.label ?? agentId.slice(0, 6), doc } }))
+      return out
     }
     await update($, view, () => doc)
     await maybeAutoOpen($, doc)
@@ -205,6 +234,30 @@ async function checkRow($: Ctx, path: string[], isDone: boolean): Promise<void> 
     $.ui.log(`open-items: keep-visible failed: ${String(err)}`, { to: 'debug' })
   }
   await press($, d => setDoneAt(d, path, isDone))
+}
+
+async function endAgents($: Ctx, sessionId: string): Promise<void> {
+  const dir = `${await rootOf($)}/${DIR}/${AGENT_DIR}`
+  if (!(await $.fs.exists(dir))) return
+  const names = (await $.fs.list(dir)).filter(f => f.kind === 'file' && isSessionAgentFile(f.name, sessionId)).map(f => f.name)
+  const labels = await read($, agents)
+  const found: { path: string; line: string | null }[] = []
+  for (const name of names) {
+    const path = `${dir}/${name}`
+    const raw = String(await $.fs.read(path))
+    if (raw === '') continue
+    const fileAgent = agentIdOfFile(name, sessionId)
+    const label = Object.entries(labels).find(([id]) => id.replace(/[^A-Za-z0-9_-]/g, '_') === fileAgent)?.[1]?.label ?? fileAgent.slice(0, 6)
+    found.push({ path, line: agentSummary(label, parse(raw)) })
+  }
+  // The record first: a cut-off after this loses only the clean-up, never the lines.
+  const lines = found.flatMap(f => (f.line === null ? [] : [f.line]))
+  if (lines.length > 0) {
+    const at = now()
+    await mutate($, d => ({ doc: pushHistory(d, lines, at), out: null }))
+  }
+  for (const f of found) await $.fs.write(f.path, '')
+  await update($, agents, () => ({}))
 }
 
 async function refresh($: Ctx): Promise<Doc> {
@@ -287,9 +340,10 @@ async function adopt($: Ctx, key: string): Promise<string | null> {
   return run
 }
 
-async function handle($: Ctx, raw: Input): Promise<string> {
+async function handle($: Ctx, raw: Input, agentId?: string): Promise<string> {
   let note = ''
   const input: Input = { ...raw }
+  if (agentId !== undefined && typeof input.adopt === 'string') return '실패: 하위 에이전트는 adopt할 수 없습니다.'
   if (typeof input.adopt === 'string') {
     const err = await adopt($, input.adopt)
     if (err !== null) return err
@@ -297,17 +351,22 @@ async function handle($: Ctx, raw: Input): Promise<string> {
   }
   delete input.adopt
   if (note !== '' && !isWrite(input)) {
-    const doc = (await load($)).doc
+    const doc = (await load($, agentId)).doc
     return note + (input.show ? formatList(doc) : summary(doc))
   }
   if (!isWrite(input)) {
-    const doc = (await load($)).doc
+    const doc = (await load($, agentId)).doc
     return input.show ? formatList(doc) : summary(doc)
   }
-  const out = await mutate($, d => {
-    const r = applyInput(d, input)
-    return { doc: r.doc, out: r }
-  })
+  const at = now()
+  const out = await mutate(
+    $,
+    d => {
+      const r = applyInput(d, input, at)
+      return { doc: r.doc, out: r }
+    },
+    agentId,
+  )
   return note + (input.show ? formatList(out.doc) : summary(out.doc, out.errors))
 }
 
@@ -357,7 +416,7 @@ ${await openPane($)}` }
   // The model's tool.
   on('tool.call', { tool: TOOL }, async ($, e) => {
     try {
-      return { result: await handle($, coerce(e as Record<string, unknown>)) }
+      return { result: await handle($, coerce(e as Record<string, unknown>), e.agentId) }
     } catch (err) {
       return { result: `실패: ${String(err)}` }
     }
@@ -365,6 +424,7 @@ ${await openPane($)}` }
 
   // Automatic capture of AskUserQuestion: pending before, removed once answered.
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
+    if (e.agentId !== undefined) return next(e)
     const questions = (e.questions ?? []).map(q => q.question).filter(Boolean)
     try {
       await mutate($, d => {
@@ -383,11 +443,14 @@ ${await openPane($)}` }
       // A dismissed dialog (deny / error / no answers) leaves it pending.
       if (ran.deny === undefined && ran.isError !== true) {
         const answers = (ran.result as { answers?: Record<string, unknown> } | undefined)?.answers
+        const given: Record<string, string> = {}
         const answered = questions.filter(q => {
           const a = answers?.[q]
-          return typeof a === 'string' && a.trim() !== ''
+          if (typeof a === 'string' && a.trim() !== '') given[q] = a
+          return q in given
         })
-        if (answered.length > 0) await mutate($, d => ({ doc: removeExact(d, answered), out: null }))
+        const at = now()
+        if (answered.length > 0) await mutate($, d => ({ doc: removeExact(d, answered, at, given), out: null }))
       }
     } catch (err) {
       $.ui.log(`open-items: clearing answers failed: ${String(err)}`, { to: 'debug' })
@@ -490,6 +553,30 @@ ${await openPane($)}` }
     return ran
   })
 
+  // A subagent's label for the pane: its description (else its type), known once it started.
+  on('agent.spawn', async ($, e, next) => {
+    const ran = await next(e)
+    const id = ran.agentId
+    if (ran.deny === undefined && id !== undefined) {
+      const label = oneLine(e.description || e.subagentType || '').slice(0, 40)
+      await update($, agents, a => ({ ...a, [id]: { label: label === '' ? id.slice(0, 6) : label, doc: a[id]?.doc ?? EMPTY } })).catch(() => undefined)
+    }
+    return ran
+  })
+
+  // The session is over (not a resume): fold what the agents finished into the main record, then
+  // clear their files. $.fs cannot delete, so each is emptied (a 0-byte file nothing lists).
+  on('session.end', async ($, e, next) => {
+    if (isFinalEnd(e.reason)) {
+      try {
+        await endAgents($, e.sessionId)
+      } catch (err) {
+        $.ui.log(`open-items: agent cleanup failed: ${String(err)}`, { to: 'debug' })
+      }
+    }
+    return next(e)
+  })
+
   // Pick up hand edits to the file between prompts.
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) await refresh($).catch(() => undefined)
@@ -510,8 +597,10 @@ ${await openPane($)}` }
     const doc = await read($, view)
     const open = (await read($, tree)).open
     const { Box, Text, Button } = $.ui.resolve(e)
+    const ag = Object.entries(await read($, agents)).filter(([, a]) => a?.doc && !isBlank(a.doc))
+    const hist = doc.history ?? []
 
-    if (isBlank(doc)) return <Text dimColor>열린 항목이 없습니다.</Text>
+    if (isBlank(doc) && ag.length === 0) return <Text dimColor>열린 항목이 없습니다.</Text>
 
     const p = progress(doc)
     const lines = paneLines(doc, 3, open)
@@ -574,7 +663,7 @@ ${await openPane($)}` }
           {n === 0 && <Text dimColor>없음</Text>}
           {doc.decisions.map((t, i) => (
             <Box>
-              <Button plain key={`decision:${t}`} onPress={() => press($, d => resolveRow(d, 'decisions', t))}>
+              <Button plain key={`decision:${t}`} onPress={() => press($, d => resolveRow(d, 'decisions', t, now()))}>
                 ☐
               </Button>
               <Text>{` ${i + 1}. ${t}`}</Text>
@@ -586,12 +675,40 @@ ${await openPane($)}` }
             <Text bold>{`미룬 일 ${doc.deferred.length}건`}</Text>
             {doc.deferred.map((t, i) => (
               <Box>
-                <Button plain key={`deferred:${t}`} onPress={() => press($, d => resolveRow(d, 'deferred', t))}>
+                <Button plain key={`deferred:${t}`} onPress={() => press($, d => resolveRow(d, 'deferred', t, now()))}>
                   ☐
                 </Button>
                 <Text>{` ${i + 1}. ${t}`}</Text>
               </Box>
             ))}
+          </Box>
+        )}
+        {hist.length > 0 && (
+          <Box flexDirection="column" marginTop={1}>
+            <Button plain key="history" onPress={() => setOpen(HIST_KEY, !(open[HIST_KEY] === true))}>
+              {`${open[HIST_KEY] === true ? '-' : '+'} 지난 기록 ${hist.length}건`}
+            </Button>
+            {open[HIST_KEY] === true && hist.slice(-10).reverse().map(r => <Text dimColor>{`${r.at} ${r.text}`}</Text>)}
+            {open[HIST_KEY] === true && hist.length > 10 && <Text dimColor>{`… 앞선 ${hist.length - 10}건은 파일에`}</Text>}
+          </Box>
+        )}
+        {ag.length > 0 && (
+          <Box flexDirection="column" marginTop={1}>
+            <Text bold>{`하위 에이전트 ${ag.length}명`}</Text>
+            {ag.map(([id, a]) => {
+              const k = agentOpenKey(id)
+              const isOpen = open[k] === true
+              const p2 = progress(a.doc as Doc)
+              const cur = currentText(a.doc as Doc)
+              return (
+                <Box flexDirection="column">
+                  <Button plain key={`agent:${id}`} onPress={() => setOpen(k, !isOpen)}>
+                    {`${isOpen ? '-' : '+'} ${a.label}  ${p2.done}/${p2.total}${cur === undefined ? '' : ` ▸ ${cur}`}`}
+                  </Button>
+                  {isOpen && paneLines(a.doc as Doc, 3, {}).map(l => <Text dimColor>{`${'  '.repeat(l.depth + 1)}${l.text}`}</Text>)}
+                </Box>
+              )
+            })}
           </Box>
         )}
       </Box>

@@ -112,8 +112,18 @@ function world(on: unknown, doc: Doc) {
   o('ui.panes', () => ({ value: [] }))
   // The runner may spell a path with a drive letter and backslashes: compare slash-normalised.
   const at = (p: string) => p.split('\\').join('/').replace(/^[A-Za-z]:/, '')
-  o('fs.exists', (_: unknown, e: { path: string }) => ({ value: at(e.path) === '/proj/OPEN_ITEMS' || files.has(at(e.path)) }))
-  o('fs.list', () => ({ value: [{ name: NAME, kind: 'file' }] }))
+  const isDir = (p: string) => [...files.keys()].some(k => k.startsWith(`${p}/`))
+  o('fs.exists', (_: unknown, e: { path: string }) => ({ value: at(e.path) === '/proj/OPEN_ITEMS' || files.has(at(e.path)) || isDir(at(e.path)) }))
+  o('fs.list', (_: unknown, e: { path: string }) => {
+    const dir = at(e.path)
+    const out = new Map<string, string>()
+    for (const k of files.keys()) {
+      if (!k.startsWith(`${dir}/`)) continue
+      const rest = k.slice(dir.length + 1)
+      out.set(rest.split('/')[0] as string, rest.includes('/') ? 'dir' : 'file')
+    }
+    return { value: [...out].map(([name, kind]) => ({ name, kind })) }
+  })
   let isBroken = false
   o('fs.read', (_: unknown, e: { path: string }) => {
     if (isBroken) throw new Error('unreadable')
@@ -126,6 +136,9 @@ function world(on: unknown, doc: Doc) {
   o('prompt.submit', (_: unknown, e: { text: string; context?: string[] }) => ({ text: e.text, context: e.context }))
   return {
     mem,
+    raw: () => files.get(FILE),
+    text: (p: string) => files.get(p) ?? '<missing>',
+    has: (p: string) => files.has(p),
     file: () => parse(files.get(FILE) ?? ''),
     set: (d: Doc) => files.set(FILE, serialise(d, '\n')),
     breakRead: () => {
@@ -221,7 +234,9 @@ function tools(on: unknown) {
           ? { success: true, taskId: e.taskId, updatedFields: ['status'] }
           : e.tool === 'TodoWrite'
             ? { oldTodos: [], newTodos: e.todos }
-            : {},
+            : e.tool === 'AskUserQuestion'
+              ? { answers: Object.fromEntries((e.questions ?? []).map((q: { question: string }) => [q.question, '예, 푸시 뒤'])) }
+              : {},
   }))
 }
 
@@ -370,4 +385,136 @@ test('a done parent can be pressed back to open, and then a leaf under it', asyn
   expect(w.file().plan[0]?.children.every(c => c.isDone)).toBe(true)
   const t = await pressAndRedraw($, row('요리하기'))
   expect(has(t, '요리하기')).toBe(true)
+})
+
+// ---- subagent lists, history, session end
+
+const texts = async (ui: { findAll: (q: { type: 'Text' }) => Promise<{ text?: string }[]> }) =>
+  (await ui.findAll({ type: 'Text' })).map(t => t.text ?? '')
+
+const AGENT_FILE = (id: string) => `/proj/OPEN_ITEMS/agents/abcdef12-${id}.md`
+const OPEN_ITEMS = 'mcp__open-items__open_items'
+const call = ($: Engine, input: Record<string, unknown>) => $.tool.call({ tool: OPEN_ITEMS, ...input } as never)
+const agentCall = ($: Engine, agentId: string, input: Record<string, unknown>) => call($, { agentId, ...input })
+const textOf = (r: { result?: unknown }): string => String(r.result)
+
+function agentsWorld(on: unknown, doc: Doc) {
+  const w = world(on, doc)
+  const o = on as (e: string, h: (...a: any[]) => unknown) => void
+  o('agent.spawn', (_: unknown, e: { description: string }) => ({ model: 'm', agentId: e.description === '두번째' ? 'ag2' : 'ag1' }))
+  o('session.end', (_: unknown, e: { sessionId: string }) => ({ sessionId: e.sessionId }))
+  return w
+}
+
+const spawn = ($: Engine, description: string) =>
+  $.agent.spawn({ tool_use_id: 't', prompt: 'p', description, subagentType: 'general-purpose', provider: { plugin: 'engine', tier: 'core' }, parentModel: 'm', background: false, fork: false } as never)
+
+const endSession = ($: Engine, reason: string) => $.session.end({ reason, sessionId: 'abcdef12-0000', resume: { id: 'abcdef12-0000' } } as never)
+
+test('a subagent call never touches the main list; it gets its own file, lazily', async ($, on) => {
+  const w = agentsWorld(on, setPlan(emptyDoc(), OUTLINE))
+  tools(on)
+  const before = w.raw()
+  const peek = await agentCall($, 'ag1', { show: true })
+  expect(textOf(peek)).toContain('계획 없음')
+  expect(w.has(AGENT_FILE('ag1'))).toBe(false) // a read creates nothing
+  const r = await agentCall($, 'ag1', { plan: '자료 찾기\n요약 쓰기', done: '1' })
+  expect(textOf(r)).toBe('진행 1/2 ▸ 2 요약 쓰기 | 결정 0 | 미룸 0')
+  expect(w.raw()).toBe(before) // byte-identical
+  const agent = parse(w.text(AGENT_FILE('ag1')))
+  expect(agent.plan.map(n => [n.text, n.isDone])).toEqual([['자료 찾기', true], ['요약 쓰기', false]])
+  // the PM's own call still works on the main list
+  await call($, { done: '1.1' })
+  expect(w.file().plan[0]?.children[0]?.isDone).toBe(true)
+  expect(w.has(AGENT_FILE('ag1'))).toBe(true)
+})
+
+test('two agents keep two lists; adopt is refused for an agent', async ($, on) => {
+  const w = agentsWorld(on, emptyDoc())
+  tools(on)
+  await agentCall($, 'ag1', { plan: '가' })
+  await agentCall($, 'ag2', { plan: '나\n다' })
+  expect(parse(w.text(AGENT_FILE('ag1'))).plan.map(n => n.text)).toEqual(['가'])
+  expect(parse(w.text(AGENT_FILE('ag2'))).plan.map(n => n.text)).toEqual(['나', '다'])
+  const r = await agentCall($, 'ag1', { adopt: '2026-11-18-ab12cd34' })
+  expect(textOf(r)).toBe('실패: 하위 에이전트는 adopt할 수 없습니다.')
+  expect(w.file().plan).toEqual([]) // nothing leaked into the main list
+  // the hint for other sessions' lists does not mistake agent files for lists
+  const prompt = await ask($, '안녕')
+  expect((prompt.context ?? []).some(c => c.includes('이전 목록'))).toBe(false)
+})
+
+test('the pane shows subagents below the PM sections and expands one', async ($, on) => {
+  agentsWorld(on, setPlan(emptyDoc(), OUTLINE))
+  tools(on)
+  await spawn($, '자료 조사')
+  await agentCall($, 'ag1', { plan: '자료 찾기\n요약 쓰기', done: '1' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(has(await texts(ui), '하위 에이전트 1명')).toBe(true)
+  const row = (await ui.find({ key: 'agent:ag1' }))?.text ?? ''
+  expect(row).toContain('자료 조사')
+  expect(row).toContain('1/2')
+  expect(row).toContain('요약 쓰기')
+  expect(has(await texts(ui), '자료 찾기')).toBe(false)
+  await ui.unmount()
+  expect(has(await pressAndRedraw($, 'agent:ag1'), '자료 찾기')).toBe(true)
+})
+
+test('a decision answered with text moves to the record with the answer', async ($, on) => {
+  const w = agentsWorld(on, emptyDoc())
+  tools(on)
+  await call($, { ask: '푸시해도 될까요?\n린트는요?' })
+  const r = await call($, { answered: '1: 예, 푸시 뒤\n2' })
+  expect(textOf(r)).toBe('결정 0 | 미룸 0')
+  const h = w.file().history.map(x => x.text)
+  expect(h).toEqual(['결정 답함: 푸시해도 될까요? → 예, 푸시 뒤', '결정 답함: 린트는요?'])
+  expect(w.file().history[0]?.at).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d$/)
+  // AskUserQuestion answered through the dialog
+  await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: 'B로 갈까요?', header: 'B', options: [], multiSelect: false }] } as never)
+  expect(w.file().decisions).toEqual([])
+  expect(w.file().history.map(x => x.text)).toContain('결정 답함: B로 갈까요? → 예, 푸시 뒤')
+  // a subagent's question does not enter the main list
+  await $.tool.call({ tool: 'AskUserQuestion', agentId: 'ag1', questions: [{ question: '서브 질문?', header: 'S', options: [], multiSelect: false }] } as never)
+  expect(w.file().history.map(x => x.text).join()).not.toContain('서브 질문')
+})
+
+test('dropped, person-removed and replaced-plan entries all reach the record; the pane row opens', async ($, on) => {
+  const w = agentsWorld(on, { ...markDone(setPlan(emptyDoc(), '가\n나\n다'), '1').doc, decisions: ['A?'], deferred: ['린트', '문서'] })
+  tools(on)
+  await call($, { drop: '1' })
+  await pressAndRedraw($, 'deferred:문서')
+  await pressAndRedraw($, 'decision:A?')
+  await call($, { plan: '나\n새것' })
+  expect(w.file().history.map(x => x.text)).toEqual([
+    '미룬 일 뺌: 린트',
+    '사용자가 지움(미룬 일): 문서',
+    '사용자가 지움(결정): A?',
+    '완료 단계: 가',
+    '빠진 단계: 다',
+  ])
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ key: 'history' }))?.text).toContain('지난 기록 5건')
+  expect(has(await texts(ui), '완료 단계: 가')).toBe(false)
+  await ui.unmount()
+  expect(has(await pressAndRedraw($, 'history'), '완료 단계: 가')).toBe(true)
+  expect(await call($, { show: true }).then(textOf)).toContain('지난 기록 5건')
+  expect(textOf(await call($, { show: true }))).not.toContain('완료 단계')
+  const rem = await ask($, '다음')
+  expect((rem.context ?? []).join('\n')).not.toContain('지난')
+})
+
+test('session end: finished agents are folded into the record and cleared; resume keeps them', async ($, on) => {
+  const w = agentsWorld(on, emptyDoc())
+  tools(on)
+  await spawn($, '자료 조사')
+  await agentCall($, 'ag1', { plan: '자료 찾기\n요약 쓰기', done: '1' })
+  await agentCall($, 'ag2', { plan: '아무것도 안 끝남' })
+  await endSession($, 'resume')
+  expect(w.text(AGENT_FILE('ag1'))).not.toBe('')
+  expect(w.file().history).toEqual([])
+  await endSession($, 'clear')
+  expect(w.file().history.map(x => x.text)).toEqual(['에이전트 자료 조사: 자료 찾기'])
+  expect(w.text(AGENT_FILE('ag1'))).toBe('')
+  expect(w.text(AGENT_FILE('ag2'))).toBe('')
+  expect(w.mem.agents).toEqual({})
 })

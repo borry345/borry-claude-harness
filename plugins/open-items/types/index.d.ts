@@ -1,11 +1,17 @@
 export type OpenItemsNode = { text: string; isDone: boolean; children: OpenItemsNode[] }
 
+export type OpenItemsHistory = { at: string; text: string }
+
 export type OpenItemsView = {
   focus: string
   plan: OpenItemsNode[]
   decisions: string[]
   deferred: string[]
+  history: OpenItemsHistory[]
 }
+
+// Subagents of this session by agent id: the label for the pane and the list each keeps.
+export type OpenItemsAgents = Record<string, { label: string; doc: OpenItemsView }>
 
 export type OpenItemsPane = {
   isPlaced: boolean
@@ -31,6 +37,6 @@ export type OpenItemsMirror = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'open-items': { view: OpenItemsView; pane: OpenItemsPane; tree: OpenItemsTree; changes: OpenItemsChange[]; mirror: OpenItemsMirror }
+    'open-items': { view: OpenItemsView; pane: OpenItemsPane; tree: OpenItemsTree; changes: OpenItemsChange[]; mirror: OpenItemsMirror; agents: OpenItemsAgents }
   }
 }

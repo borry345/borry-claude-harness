@@ -38,7 +38,7 @@
 
 기준은 태그 `v0.2.3`이고, 범위는 `849a5e8`부터 `HEAD`까지다. 푸시하지 않았다.
 `git diff v0.2.3..HEAD`로 본다(파일 약 50개). 변경 요약은 `CHANGELOG.md`의 `[Unreleased]` 전체다.
-구성은 `.claude/settings.json`(훅 이벤트 여섯 가지), `scripts/`(훅·린트·`incidents.py`·설치 스크립트), `plugins/open-items`,
+구성은 `.claude/settings.json`(훅 이벤트 일곱 가지), `scripts/`(훅·린트·`incidents.py`·설치 스크립트), `plugins/open-items`,
 `plugins/doc-gate`, `.claude-plugin/marketplace.json`, `.claude/skills/`(12개), `.claude/agents/`(6개), 지시 문서, `README.md`다.
 `permissions.deny`의 `Edit(...)` 일곱 줄(`CLAUDE.md`, `HANDOFF.md`, `ORCHESTRATION.md`, `CODING_GUIDE.md`, `.claude/settings.json`,
 `.claude/agents/**`, `.claude/skills/**`)은 이 요청서와 같은 커밋에 들어 있다. 이 규칙이 켜진 폴더에서는 `doc-gate` 플러그인이 없으면 에이전트가 지시 문서를 고칠 길이 없다.
@@ -69,6 +69,8 @@
 - 스킬에 사고 경위, 실측 수치, 프로젝트 이름이 쌓여 있다(공식 도구 `/doctor prompt-audit`이 지적). "하네스는 특정 프로젝트의 내용을 담지 않는다"는 자체 원칙과 글자 그대로는 어긋난다. 호출마다 읽히는 에이전트 정의(`tester.md`, `team-lead.md`)에서는 걷어냈고, 필요할 때만 읽히는 스킬에는 근거로 남겼다(사용자 결정: 국소적이고 자주 틀리지 않는 내용은 스킬에 둔다). 같은 도구를 현재 상태에 다시 돌려 찾은 낡은 사실 여섯 건(쓰는 프런트매터 필드, 없앤 개행 검사, 읽기가 막힌 `RUN_LOG.md`를 가리키던 출처, 에이전트 견본, 새 PM이 읽는 순서)은 고쳤다.
 - 절을 가리키는 참조 36곳을 마크다운 링크로 바꿨고 린트가 깨진 링크를 오류로 잡는다. 다만 목록의 번호("3번")와 굵은 글씨 소제목은 링크의 목적지가 될 수 없어 글로 남았다(9곳). 린트는 뜻의 모순을 잡지 못한다 — 고치기 전의 자료에서 사람이 찾은 17건 가운데 린트 3건, 공식 도구 7건이었고 서로 거의 겹치지 않았다.
 - `open-items`의 패널 누르기(열고 닫기, 직접 완료 체크, 누른 직후 다시 그려짐, 누른 것이 모델에게 전해짐)는 사용자가 실제 터미널에서 확인했다(2026-11-24). 그때 나온 결함 둘(체크한 줄이 접혀 사라져 다시 누를 수 없음, 계획 글 맨 앞의 `+`·`-`·`*`가 잘림)을 고쳤고, 고친 뒤에도 사용자가 화면에서 다시 확인했다. 계획 관문은 `Edit`·`Write`·`NotebookEdit`·`Agent`만 막고 셸 명령은 막지 않는다. PM이 글로 물은 결정을 스스로 올리게 하는 강제는 없다(관문으로 목록이 차 있으면 알림이 매번 나가므로 먼저 지켜보기로 했다).
+- `open-items`의 에이전트별 목록과 지난 기록은 실제 세션에서 파일로만 확인했다(하위 에이전트의 목록이 따로 생기고 PM의 계획이 그대로인 것, 답한 결정이 답과 함께 남는 것). 패널의 에이전트 줄과 지난 기록 줄, 세션이 끝날 때의 정리(`/clear`, 종료)는 실제 화면에서 확인하지 않았다. `$.fs`에 삭제가 없어 정리는 파일을 비우는 것이고 빈 파일이 남는다. `open-items`는 사용자 범위로 설치되어 저장소 폴더를 직접 읽으므로, 이 컴퓨터의 모든 세션에 작업 중인 버전이 적용된다.
+- `stop-check`(Stop 훅)은 `claude -p`에서만 쟀다. 대화형 세션에서 Stop이 같은 입력으로 발화하는지, 돌려보낸 문구가 모델에 닿는지는 미확인이다. 판정은 작은 모델이라 틀릴 수 있다(결정 요청이 아닌 답 54개 중 1개를 잘못 잡았고, 표본이 작아 95% 구간은 0.3~10%). `open-items` 플러그인이 세션에 있는지는 세션 기록의 항목으로 판단하므로, 기록 형식이 바뀌면 조용히 통과한다. 판정이 도는 턴은 약 2초, 돌려보내는 턴은 약 5초가 더 걸린다.
 - `claude-code-facts` 스킬은 경위를 빼고 주제별로 다시 썼다(본문 149줄 → 67줄, 사실은 빼지 않음). 공식 문서에 그대로 있는 내용의 인용은 남아 있다. 문서에 없거나 문서와 달랐던 것만 남기는 정리는 하지 않았다.
 - 줄바꿈 훅을 없앴으므로 작업 폴더에는 CRLF 파일과 LF 파일이 섞인다. 저장소 안은 `.gitattributes`가 LF로 통일한다(임시 프로젝트의 실제 세션에서 확인).
 - 옛 `RUN_LOG.md`를 에이전트가 읽지 못하므로, 다른 문서에 남은 "`RUN_LOG.md` <날짜> 항목" 같은 출처 표기는 사람만 따라가 볼 수 있다. 이름 셋(`INCIDENTS.md`, `incidents`, `claude-code-facts`)은 요청서를 쓴 뒤에 바꿨다.
@@ -80,7 +82,7 @@
 |---|---|
 | 변경 전체 | `git diff v0.2.3..HEAD`, `git log --oneline v0.2.3..HEAD` |
 | 변경 요약 | `CHANGELOG.md` `[Unreleased]` |
-| 테스트 | `scripts/test-harness-hook.py` 158건, `scripts/test-incidents.py` 23건, `scripts/test-split-doc.py` 45건, `plugins/open-items` 45건, `plugins/doc-gate` 28건. 린트 통과(`python scripts/lint-harness.py`) |
+| 테스트 | `scripts/test-harness-hook.py` 203건, `scripts/test-incidents.py` 23건, `scripts/test-split-doc.py` 45건, `plugins/open-items` 57건, `plugins/doc-gate` 28건. 린트 통과(`python scripts/lint-harness.py`) |
 | 훅 연결 | `.claude/settings.json`의 `hooks` 블록, 구현은 `scripts/harness-hook.py` |
 | 플러그인 | `plugins/open-items/README.md`, `plugins/doc-gate/README.md`, `.claude-plugin/marketplace.json` |
 | 실측 기록 | `.claude/skills/claude-code-facts/SKILL.md` |

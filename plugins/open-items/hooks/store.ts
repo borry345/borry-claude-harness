@@ -2,17 +2,19 @@
 // application, formatting. No `$` access here, so everything is testable alone.
 
 export type Node = { text: string; isDone: boolean; children: Node[] }
-export type Doc = { focus: string; plan: Node[]; decisions: string[]; deferred: string[] }
+export type HistoryEntry = { at: string; text: string }
+export type Doc = { focus: string; plan: Node[]; decisions: string[]; deferred: string[]; history: HistoryEntry[] }
 export type Eol = '\r\n' | '\n'
 
-export const EMPTY: Doc = { focus: '', plan: [], decisions: [], deferred: [] }
-export const emptyDoc = (): Doc => ({ focus: '', plan: [], decisions: [], deferred: [] })
+export const EMPTY: Doc = { focus: '', plan: [], decisions: [], deferred: [], history: [] }
+export const emptyDoc = (): Doc => ({ focus: '', plan: [], decisions: [], deferred: [], history: [] })
 
 export const H_TITLE = '# 진행 상황'
 export const H_FOCUS = '## 지금 하던 일'
 export const H_PLAN = '## 계획'
 export const H_DECISIONS = '## 사용자 결정 대기'
 export const H_DEFERRED = '## 미룬 일'
+export const H_HISTORY = '## 지난 기록'
 
 const PLACEHOLDERS = new Set(['', '-', '없음', '(없음)', '<없음>'])
 const SEP = ' › '
@@ -95,7 +97,7 @@ export const isEmpty = (d: Doc): boolean =>
 
 // Only a wholly blank doc gets the pane's hint.
 export const isBlank = (d: Doc): boolean =>
-  d.focus === '' && d.plan.length === 0 && d.decisions.length === 0 && d.deferred.length === 0
+  d.focus === '' && d.plan.length === 0 && d.decisions.length === 0 && d.deferred.length === 0 && d.history.length === 0
 
 function nodeAt(plan: readonly Node[], id: string): { list: Node[]; index: number } | undefined {
   const parts = id.split('.').map(Number)
@@ -141,7 +143,7 @@ export function parse(raw: string): Doc {
   const text = raw.startsWith('﻿') ? raw.slice(1) : raw
   const doc = emptyDoc()
   const planEntries: Entry[] = []
-  let section: 'focus' | 'plan' | 'decisions' | 'deferred' | null = null
+  let section: 'focus' | 'plan' | 'decisions' | 'deferred' | 'history' | null = null
 
   for (const line of text.split(/\r?\n/)) {
     const head = /^\s*#{1,6}\s+(.*)$/.exec(line)
@@ -155,10 +157,18 @@ export function parse(raw: string): Doc {
             ? 'decisions'
             : title.includes('미룬')
               ? 'deferred'
-              : null
+              : title.includes('지난')
+                ? 'history'
+                : null
       continue
     }
     if (section === null) continue
+    if (section === 'history') {
+      const h = /^\s*[-*+]\s+(?:\[([^\]]*)\]\s*)?(.*)$/.exec(line)
+      const text = oneLine(h?.[2] ?? '')
+      if (h && text !== '') doc.history.push({ at: oneLine(h[1] ?? ''), text })
+      continue
+    }
 
     const bullet = /^(\s*)[-*+]\s+(?:\[([ xX]?)\]\s*)?(.*)$/.exec(line)
     const isChecked = bullet !== null && (bullet[2] === 'x' || bullet[2] === 'X')
@@ -188,17 +198,68 @@ function planLines(nodes: readonly Node[], depth: number, out: string[]): void {
 
 export function serialise(doc: Doc, eol: Eol): string {
   const lines: string[] = [H_TITLE, '', H_FOCUS]
-  if (doc.focus !== '') lines.push(`- ${doc.focus}`)
+  if (doc.focus !== '') lines.push(doc.focus.startsWith('[') ? `- [ ] ${doc.focus}` : `- ${doc.focus}`)
   lines.push('', H_PLAN)
   planLines(doc.plan, 0, lines)
   lines.push('', H_DECISIONS)
   for (const t of doc.decisions) lines.push(`- [ ] ${t}`)
   lines.push('', H_DEFERRED)
   for (const t of doc.deferred) lines.push(`- [ ] ${t}`)
+  if (doc.history.length > 0) {
+    lines.push('', H_HISTORY)
+    for (const h of doc.history) lines.push(`- [${h.at}] ${h.text}`)
+  }
   return lines.join(eol) + eol
 }
 
 // ------------------------------------------------------------------ mutations
+
+// ---------------------------------------------------------------- history
+
+const HISTORY_MAX = 200
+
+// 'YYYY-MM-DD HH:mm' in the given Date's local time.
+export const stampOf = (d: Date): string => {
+  const p = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+// Appends lines to the record, oldest dropped past the cap.
+export function pushHistory(doc: Doc, texts: readonly string[], at: string): Doc {
+  const add = texts.map(oneLine).filter(t => t !== '').map(text => ({ at, text }))
+  return add.length === 0 ? doc : { ...doc, history: [...doc.history, ...add].slice(-HISTORY_MAX) }
+}
+
+// Plan nodes (any depth) of `old` whose text path is not in `kept`, as history lines.
+function lostNodes(old: readonly Node[], kept: ReadonlySet<string>, prefix: string[], out: string[]): void {
+  for (const n of old) {
+    const p = [...prefix, n.text]
+    if (!kept.has(keyOf(p))) out.push(`${n.isDone ? '완료 단계' : '빠진 단계'}: ${p.join(SEP)}`)
+    lostNodes(n.children, kept, p, out)
+  }
+}
+
+function pathKeys(nodes: readonly Node[], prefix: string[], out: Set<string>): Set<string> {
+  for (const n of nodes) {
+    const p = [...prefix, n.text]
+    out.add(keyOf(p))
+    pathKeys(n.children, p, out)
+  }
+  return out
+}
+
+// A finished agent's done steps as one compact record line; null when it finished none.
+export function agentSummary(label: string, doc: Doc): string | null {
+  const done: string[] = []
+  const walk = (list: readonly Node[]): void => {
+    for (const n of list) {
+      if (n.children.length > 0) walk(n.children)
+      else if (n.isDone) done.push(n.text)
+    }
+  }
+  walk(doc.plan)
+  return done.length === 0 ? null : cut(`에이전트 ${oneLine(label)}: ${done.join(', ')}`, 200)
+}
 
 export const setFocus = (doc: Doc, text: string): Doc => ({ ...doc, focus: oneLine(text) })
 
@@ -239,21 +300,26 @@ function restoreDone(nodes: Node[], prefix: string[], keys: ReadonlySet<string>)
 }
 
 // Replaces the whole plan; a node whose full path text is unchanged keeps its done state.
-export function setPlan(doc: Doc, outline: string): Doc {
+export function setPlan(doc: Doc, outline: string, at = ''): Doc {
   const keep = doneKeys(doc.plan, [], new Set())
   const tree = parseOutline(outline)
   restoreDone(tree, [], keep)
-  return { ...doc, plan: norm(tree) }
+  // Old steps absent from the new plan go to the record (done as done, the rest as dropped).
+  const lost: string[] = []
+  lostNodes(doc.plan, pathKeys(tree, [], new Set()), [], lost)
+  const more = lost.length > 30 ? [`… 빠진 단계 ${lost.length - 30}개 더`] : []
+  return pushHistory({ ...doc, plan: norm(tree) }, [...lost.slice(0, 30), ...more], at)
 }
 
-// Lines of "<id>: text" (appended under that node) or "text" (top level).
+// Lines of "<id>: text" (appended under that node; the colon is followed by a space, so "10:30 x"
+// is plain text) or "text" (top level).
 export function addNodes(doc: Doc, spec: string): { doc: Doc; errors: string[] } {
   const errors: string[] = []
   const plan = cloneTree(doc.plan)
   for (const raw of spec.split(/\r?\n/)) {
     const line = oneLine(raw)
     if (line === '') continue
-    const m = /^(\d+(?:\.\d+)*)\s*:\s*(.+)$/.exec(line)
+    const m = /^(\d+(?:\.\d+)*)\s*:\s+(.+)$/.exec(line)
     const text = m ? (m[2] as string) : line
     let siblings = plan
     if (m) {
@@ -287,15 +353,26 @@ export function markDone(doc: Doc, ids: string): { doc: Doc; errors: string[] } 
 }
 
 // Removes the 1-based entries named in `ids` from a list (indices as the model last saw them).
-function removeIndexes(list: readonly string[], ids: string, label: string): { list: string[]; errors: string[] } {
+// A line may carry a note after a colon ("1: 예, 푸시 뒤"); several lines or numbers are fine.
+function removeIndexes(
+  list: readonly string[],
+  ids: string,
+  label: string,
+): { list: string[]; errors: string[]; taken: { text: string; note: string }[] } {
   const errors: string[] = []
-  const drop = new Set<number>()
-  for (const t of tokens(ids)) {
+  const drop = new Map<number, string>()
+  const take = (t: string, note: string): void => {
     const n = Number(t)
     if (!Number.isInteger(n) || n < 1 || n > list.length) errors.push(`${label} ${t}번 없음`)
-    else drop.add(n - 1)
+    else drop.set(n - 1, note)
   }
-  return { list: list.filter((_, i) => !drop.has(i)), errors }
+  for (const line of ids.split(/\r?\n/)) {
+    const m = /^\s*(\d+)\s*[:：]\s*(.*)$/.exec(line)
+    if (m) take(m[1] as string, oneLine(m[2] ?? ''))
+    else for (const t of tokens(line)) take(t, '')
+  }
+  const taken = [...drop.keys()].sort((a, b) => a - b).map(i => ({ text: list[i] as string, note: drop.get(i) as string }))
+  return { list: list.filter((_, i) => !drop.has(i)), errors, taken }
 }
 
 export function addDecision(doc: Doc, text: string): { doc: Doc; isAdded: boolean } {
@@ -304,10 +381,14 @@ export function addDecision(doc: Doc, text: string): { doc: Doc; isAdded: boolea
   return { doc: { ...doc, decisions: [...doc.decisions, t] }, isAdded: true }
 }
 
-export function removeExact(doc: Doc, texts: readonly string[]): Doc {
+export function removeExact(doc: Doc, texts: readonly string[], at = '', answers: Readonly<Record<string, string>> = {}): Doc {
   const drop = new Set(texts.map(oneLine))
-  return { ...doc, decisions: doc.decisions.filter(t => !drop.has(t)) }
+  const gone = doc.decisions.filter(t => drop.has(t))
+  const next = { ...doc, decisions: doc.decisions.filter(t => !drop.has(t)) }
+  return pushHistory(next, gone.map(t => decided(t, oneLine(answers[t] ?? ''))), at)
 }
+
+const decided = (q: string, answer: string): string => `결정 답함: ${q}${answer === '' ? '' : ` → ${answer}`}`
 
 // ------------------------------------------------- changes made by the person
 
@@ -341,10 +422,10 @@ export function setDoneAt(doc: Doc, path: readonly string[], isDone: boolean): {
 }
 
 // The person's press on a decision or a deferred row: removes it (same as answered / drop).
-export function resolveRow(doc: Doc, list: 'decisions' | 'deferred', text: string): { doc: Doc; change?: Change } {
+export function resolveRow(doc: Doc, list: 'decisions' | 'deferred', text: string, at = ''): { doc: Doc; change?: Change } {
   if (!doc[list].includes(text)) return { doc }
   return {
-    doc: { ...doc, [list]: doc[list].filter(t => t !== text) },
+    doc: pushHistory({ ...doc, [list]: doc[list].filter(t => t !== text) }, [`사용자가 지움(${list === 'decisions' ? '결정' : '미룬 일'}): ${text}`], at),
     change: { kind: list === 'decisions' ? 'answered' : 'dropped', text },
   }
 }
@@ -405,11 +486,11 @@ export const isWrite = (i: Input): boolean =>
 
 // One combined call. Order: focus, plan, add, done, answered, drop, ask, defer.
 // answered/drop numbers are the indices the model saw before this call.
-export function applyInput(start: Doc, input: Input): { doc: Doc; errors: string[] } {
+export function applyInput(start: Doc, input: Input, at = ''): { doc: Doc; errors: string[] } {
   let doc = start
   const errors: string[] = []
   if (typeof input.focus === 'string') doc = setFocus(doc, input.focus)
-  if (typeof input.plan === 'string') doc = setPlan(doc, input.plan)
+  if (typeof input.plan === 'string') doc = setPlan(doc, input.plan, at)
   if (typeof input.add === 'string') {
     const r = addNodes(doc, input.add)
     doc = r.doc
@@ -422,12 +503,12 @@ export function applyInput(start: Doc, input: Input): { doc: Doc; errors: string
   }
   if (typeof input.answered === 'string') {
     const r = removeIndexes(doc.decisions, input.answered, 'answered')
-    doc = { ...doc, decisions: r.list }
+    doc = pushHistory({ ...doc, decisions: r.list }, r.taken.map(t => decided(t.text, t.note)), at)
     errors.push(...r.errors)
   }
   if (typeof input.drop === 'string') {
     const r = removeIndexes(doc.deferred, input.drop, 'drop')
-    doc = { ...doc, deferred: r.list }
+    doc = pushHistory({ ...doc, deferred: r.list }, r.taken.map(t => `미룬 일 뺌: ${t.text}${t.note === '' ? '' : ` → ${t.note}`}`), at)
     errors.push(...r.errors)
   }
   if (typeof input.ask === 'string') for (const q of lines(input.ask)) doc = addDecision(doc, q).doc
@@ -472,6 +553,7 @@ export function formatList(doc: Doc): string {
   doc.decisions.forEach((t, i) => out.push(`  ${i + 1}. ${t}`))
   out.push(`미룬 일 ${doc.deferred.length}건`)
   doc.deferred.forEach((t, i) => out.push(`  ${i + 1}. ${t}`))
+  if (doc.history.length > 0) out.push(`지난 기록 ${doc.history.length}건`)
   return out.join('\n')
 }
 
@@ -598,6 +680,8 @@ export type PaneLine = {
 export type OpenMap = Readonly<Record<string, boolean>>
 export const pathKey = keyOf
 export const FOLD_KEY = 'fold'
+export const HIST_KEY = '\u0002history'
+export const agentOpenKey = (agentId: string): string => `\u0003${agentId}`
 
 // After the person's check on `path`, the open map that keeps that row on screen: a branch that
 // closes by itself on completion, or a done step that would fold away, stays shown for them.
@@ -766,6 +850,19 @@ export const DIR = 'OPEN_ITEMS'
 export const LEGACY_STEM = 'OPEN_ITEMS'
 
 export const idPrefix = (id: string): string => id.slice(0, 8)
+
+// A subagent's own list: OPEN_ITEMS/agents/<session id8>-<agent id>.md. It sits in a sub-folder, so
+// the listing of other sessions' lists (and adopt) never sees it.
+export const AGENT_DIR = 'agents'
+export const safeId = (id: string): string => id.replace(/[^A-Za-z0-9_-]/g, '_')
+export const agentFileName = (sessionId: string, agentId: string): string => `${idPrefix(sessionId)}-${safeId(agentId)}.md`
+export const isSessionAgentFile = (name: string, sessionId: string): boolean =>
+  name.startsWith(`${idPrefix(sessionId)}-`) && name.endsWith('.md')
+export const agentIdOfFile = (name: string, sessionId: string): string => name.slice(idPrefix(sessionId).length + 1, -3)
+
+// Session end reasons after which this session's agent lists are cleared; resume and `other`
+// (a -p run, a signal: the session may be picked up again) keep them.
+export const isFinalEnd = (reason: string): boolean => reason === 'clear' || reason === 'logout' || reason === 'prompt_input_exit'
 
 const pad2 = (n: number): string => String(n).padStart(2, '0')
 

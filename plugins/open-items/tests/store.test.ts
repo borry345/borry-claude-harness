@@ -2,7 +2,14 @@ import { expect, test } from 'claude-code/testing'
 
 import {
   addNodes,
+  agentFileName,
+  agentIdOfFile,
+  agentSummary,
   applyInput,
+  isBlank,
+  isFinalEnd,
+  isSessionAgentFile,
+  removeExact,
   changesLine,
   GATE_DENY,
   hasOpenStep,
@@ -422,4 +429,117 @@ test('only a bullet followed by a checkbox is a marker in plan input', async () 
     ['대문자', true],
     ['- [x]붙음', false], // no space after the box: it is text
   ])
+})
+
+// ---- history, agent files, add ids, focus
+
+test('the record round-trips in LF and CRLF; a file without the section still parses', async () => {
+  const d: Doc = {
+    ...base(),
+    decisions: ['A?'],
+    history: [
+      { at: '2026-11-24 09:05', text: '결정 답함: 푸시할까요? → 예, [뒤]에' },
+      { at: '2026-11-24 09:06', text: '빠진 단계: 요리하기 › 재료 사기' },
+    ],
+  }
+  for (const eol of ['\n', '\r\n'] as const) {
+    const text = serialise(d, eol)
+    expect(text).toContain(`${eol}## 지난 기록${eol}- [2026-11-24 09:05] 결정 답함`)
+    expect(parse(text)).toEqual(d)
+  }
+  const old = '# 진행 상황\n\n## 지금 하던 일\n- 집안일\n\n## 계획\n- [ ] 요리하기\n\n## 사용자 결정 대기\n- [ ] A?\n\n## 미룬 일\n'
+  expect(parse(old).history).toEqual([])
+  expect(serialise(parse(old), '\n')).not.toContain('지난 기록') // an empty record writes no section
+  expect(parse('## 지난 기록\n- 손으로 쓴 줄\n- [2026-01-01 00:00] 쓴 줄\n').history).toEqual([
+    { at: '', text: '손으로 쓴 줄' },
+    { at: '2026-01-01 00:00', text: '쓴 줄' },
+  ])
+  expect(isBlank({ ...emptyDoc(), history: [{ at: '', text: 'x' }] })).toBe(false) // a record alone is not a blank list
+})
+
+test('answered takes numbers with or without an answer; drop and removeExact leave a record', async () => {
+  const start = { ...base(), decisions: ['첫 질문', '둘째 질문', '셋째 질문'], deferred: ['나중', '더 나중'] }
+  const a = applyInput(start, { answered: '1: 예, 푸시 뒤\n3' }, 'T')
+  expect(a.doc.decisions).toEqual(['둘째 질문'])
+  expect(a.doc.history).toEqual([
+    { at: 'T', text: '결정 답함: 첫 질문 → 예, 푸시 뒤' },
+    { at: 'T', text: '결정 답함: 셋째 질문' },
+  ])
+  const b = applyInput(start, { answered: '1 2' }, 'T') // the old form
+  expect(b.doc.decisions).toEqual(['셋째 질문'])
+  expect(b.doc.history.map(h => h.text)).toEqual(['결정 답함: 첫 질문', '결정 답함: 둘째 질문'])
+  expect(applyInput(start, { answered: '9: 없음' }, 'T').errors).toEqual(['answered 9번 없음'])
+  expect(applyInput(start, { answered: '9: 없음' }, 'T').doc.history).toEqual([])
+  const c = applyInput(start, { drop: '2: 필요 없어짐' }, 'T')
+  expect(c.doc.deferred).toEqual(['나중'])
+  expect(c.doc.history).toEqual([{ at: 'T', text: '미룬 일 뺌: 더 나중 → 필요 없어짐' }])
+  const e = removeExact(start, ['둘째 질문'], 'T', { '둘째 질문': '네' })
+  expect(e.history).toEqual([{ at: 'T', text: '결정 답함: 둘째 질문 → 네' }])
+  expect(resolveRow(start, 'deferred', '나중', 'T').doc.history).toEqual([{ at: 'T', text: '사용자가 지움(미룬 일): 나중' }])
+  expect(resolveRow(start, 'decisions', '첫 질문', 'T').doc.history).toEqual([{ at: 'T', text: '사용자가 지움(결정): 첫 질문' }])
+})
+
+test('replacing the plan records the steps that are gone, with their paths', async () => {
+  const d = markDone(base(), '1.1 2').doc // 재료 사기 and 컴퓨터로 놀기 done
+  const re = setPlan(d, ['요리하기', '  재료 사기', '  새 단계', '마무리 숙제하기', '  수학'].join('\n'), 'T')
+  expect(re.history.map(h => h.text)).toEqual([
+    '빠진 단계: 요리하기 › 도구 준비하기',
+    '빠진 단계: 요리하기 › 레시피 확인하기',
+    '완료 단계: 컴퓨터로 놀기',
+    '빠진 단계: 마무리 숙제하기 › 영어',
+  ])
+  // survivors keep their state and are not listed; the same plan twice adds nothing
+  expect(re.plan[0]?.children[0]?.isDone).toBe(true)
+  expect(setPlan(re, ['요리하기', '  재료 사기', '  새 단계', '마무리 숙제하기', '  수학'].join('\n'), 'U').history.length).toBe(4)
+  // a very different plan is capped
+  const big = setPlan(setPlan(emptyDoc(), Array.from({ length: 40 }, (_, i) => `a${i}`).join('\n')), 'x', 'T')
+  expect(big.history.length).toBe(31)
+  expect(big.history[30]?.text).toBe('… 빠진 단계 10개 더')
+  expect(formatList({ ...d, history: re.history })).toContain('지난 기록 4건')
+  expect(formatList({ ...d, history: re.history })).not.toContain('빠진 단계')
+  expect(reminder({ ...d, history: re.history })).toBe(reminder(d))
+})
+
+test('agent summaries and agent file names', async () => {
+  const a = markDone(setPlan(emptyDoc(), '조사\n  가\n  나\n정리'), '1.1 2').doc
+  expect(agentSummary('자료 조사', a)).toBe('에이전트 자료 조사: 가, 정리')
+  expect(agentSummary('x', base())).toBeNull()
+  const id = 'abcdef12-3456-7890'
+  expect(agentFileName(id, 'a1b2')).toBe('abcdef12-a1b2.md')
+  expect(agentFileName(id, 'a/b..c')).toBe('abcdef12-a_b__c.md')
+  expect(isSessionAgentFile('abcdef12-a1b2.md', id)).toBe(true)
+  expect(isSessionAgentFile('99999999-a1b2.md', id)).toBe(false)
+  expect(agentIdOfFile('abcdef12-a1b2.md', id)).toBe('a1b2')
+  // an agent file name never reads as this session's own list or as another list
+  expect(findOwnFile([agentFileName(id, 'a1b2')], id)).toBeUndefined() // and it lives in a sub-folder the listing never opens
+  for (const [reason, want] of [['clear', true], ['logout', true], ['prompt_input_exit', true], ['resume', false], ['other', false]] as const) {
+    expect(isFinalEnd(reason)).toBe(want)
+  }
+})
+
+test('add reads "<id>: text" as a parent only with a space after the colon', async () => {
+  const d = markDone(base(), '1.1').doc
+  const names = (r: ReturnType<typeof addNodes>) => r.doc.plan.map(n => n.text)
+  const a = addNodes(d, '10:30 회의')
+  expect(a.errors).toEqual([])
+  expect(names(a)).toContain('10:30 회의')
+  const b = addNodes(d, '1: 하위')
+  expect(b.doc.plan[0]?.children.map(n => n.text)).toContain('하위')
+  const c = addNodes(d, '1.2: 하위')
+  expect(c.doc.plan[0]?.children[1]?.children.map(n => n.text)).toEqual(['하위'])
+  const e = addNodes(d, '9: 없는 번호')
+  expect(e.errors).toEqual(['add 9번 없음'])
+  expect(names(e)).not.toContain('없는 번호')
+  const f = addNodes(d, '1:30 회의록')
+  expect(names(f)).toContain('1:30 회의록') // looks like an id, but no space: text
+  expect(f.doc.plan[0]?.children.length).toBe(3)
+})
+
+test('a focus that starts with a box round-trips', async () => {
+  for (const focus of ['[x] 표시 확인', '[ ] 빈 칸', '[링크] 정리', '- 대시', '[x]', '평범한 일']) {
+    const d = { ...emptyDoc(), focus, plan: base().plan }
+    for (const eol of ['\n', '\r\n'] as const) expect(parse(serialise(d, eol)).focus).toBe(focus)
+  }
+  // a hand-written resolved focus is still dropped
+  expect(parse('## 지금 하던 일\n- [x] 끝난 일\n').focus).toBe('')
 })
