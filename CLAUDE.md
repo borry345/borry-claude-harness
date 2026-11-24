@@ -14,7 +14,7 @@
 | 카테고리 | 원본 위치 | 비고 |
 |---|---|---|
 | 기억과 연속성 | `HANDOFF.md`(부트스트랩 전용) + `DECISIONS.md`(결정의 현재 상태·이유, 주제별·갱신형) + `INCIDENTS.md`(사고 기록: 사고 → 원인 → 해결) + `logs/`(훅이 쓰는 호출·실패 기록) + `open-items` 플러그인(진행 상태) | 세션 시작 시 HANDOFF.md로 진입, 결정은 DECISIONS.md 색인에서, 진행 상태는 `open-items`가 보여 준다. `INCIDENTS.md`는 시작할 때 읽지 않는다 |
-| 변경 통제 | `.claude/settings.json`(permissions.ask) + [dispatch-implementer 스킬](.claude/skills/dispatch-implementer/SKILL.md#구현-에이전트-디스패치-원칙-파일-소유권) "체크포인트/의미있는 커밋 이원화" | `git commit/tag/push/reset`, `npm install` 등은 프롬프트가 아니라 실제 승인 게이트로 강제됨 |
+| 변경 통제 | `.claude/settings.json`(permissions.ask) + [dispatch-implementer 스킬 "체크포인트와 의미 있는 커밋"](.claude/skills/dispatch-implementer/SKILL.md#체크포인트와-의미-있는-커밋) | `git commit/tag/push/reset`, `npm install` 등은 프롬프트가 아니라 실제 승인 게이트로 강제됨 |
 | 고위험 행동 차단 | `.claude/settings.json`(permissions.ask/allow) | 도구 권한 레벨의 기술적 강제 — 소프트 제약이 아님 |
 | 문서 생성 통제 | `.claude/settings.json`(hooks) + `scripts/harness-hook.py` | 등록되지 않은 위치에 새 md를 만들면 훅이 멈추고 수정·생성·생략 중 하나를 고르게 한다. 프로젝트 고유 문서는 `.claude/md-allowlist.txt`에 "경로  # 역할 한 줄"로 등록한다 |
 | 줄바꿈 | `.gitattributes` | 저장소 안에서 LF로 통일한다. 훅이나 수작업으로 맞추지 않는다 |
