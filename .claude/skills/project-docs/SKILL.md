@@ -27,7 +27,7 @@ description: 프로젝트 문서의 이름·위치·소유자, INCIDENTS와 DECI
 | `SPEC.md` 또는 `spec/` 폴더 | spec-writer 전용 소유 (기능 명세서 — 기능별 요구사항·수용기준). 큰 프로젝트는 아래 ["기획 문서 분할"](#문서-네이밍배치작업트리-규칙)에 따라 폴더 | 그 프로젝트 루트(하네스 폴더 바깥) |
 | `TECH_SPEC.md` 또는 `tech/` 폴더 | tech-spec-writer 전용 소유 (기술 설계 — `SPEC.md`가 있으면 그 내용을 참조·인용하되 파일은 분리). 큰 프로젝트는 폴더 | 그 프로젝트 루트(하네스 폴더 바깥), `SPEC.md`와 같은 위치 |
 | `INCIDENTS.md` | 사고 줄은 PM, 원인과 해결은 운행 뒤 분석 결과를 PM이 옮겨 적음 | 하네스 루트(하네스 자체 변경용) **와** 각 프로젝트 루트(그 프로젝트 작업용) — 각각 별개 파일, 용도는 아래 참고 |
-| `logs/dispatch.tsv`, `logs/tool-failures.tsv` | 훅 (사람과 에이전트는 쓰지 않는다) | 프로젝트 루트의 `logs/` — 에이전트 호출·완료와 반복 실패의 기록 |
+| `logs/dispatch.tsv`, `logs/tool-failures.tsv`, `logs/guard-blocks.tsv` | 훅 (사람과 에이전트는 쓰지 않는다) | 프로젝트 루트의 `logs/` — 에이전트 호출·완료, 반복 실패, 훅이 막은 호출의 기록 |
 | `DECISIONS.md` | PM 전용 — 기존 `RUN_LOG.md`에서의 **최초 이관**은 doc-writer에 맡길 수 있다(뱀서라이크 선례, 이관 뒤 PM이 모순 항목을 확인) (결정 기록 — 주제별. 항목마다 상태(확정/기본값/열림/대체됨)·결정·이유·버린 대안·반영 위치·출처(날짜·사고 번호)·변경 이력. 2026-10-27 신설) | 그 프로젝트 루트(하네스 폴더 바깥). 하네스 자체에는 아직 두지 않음(`DESIGN_NOTES.md` 1번) |
 | `ORCHESTRATION.md`, `CODING_GUIDE.md`, `HANDOFF.md`, `CHANGELOG.md` | PM | 하네스 루트에만, 딱 1개씩만 존재 |
 

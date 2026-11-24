@@ -11,9 +11,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
-HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness-hook.py")
+HOOK = os.environ.get("HARNESS_HOOK_UNDER_TEST") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness-hook.py")
 PASSED = FAILED = 0
 
 
@@ -22,6 +23,10 @@ def run(mode, event, project, raw=None, extra_env=None):
     data = raw if raw is not None else json.dumps(event, ensure_ascii=False).encode("utf-8")
     p = subprocess.run([sys.executable, HOOK, mode], input=data, capture_output=True, env=env, cwd=project)
     return p.returncode, p.stdout.decode("utf-8"), p.stderr.decode("utf-8")
+
+
+def time_stamp(seconds_ago):
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - seconds_ago))
 
 
 def check(name, cond, detail=""):
@@ -213,6 +218,226 @@ def main():
         for c in good:
             code, _, _ = run("guard", ev("Bash", {"command": c}), project)
             check("passes: %s" % c[:40].replace("\n", " "), code == 0)
+
+        # --- guard: commands are split respecting quotes and heredocs, and judged by what they do with the file ---
+        def verdict(cmd, who="main", tool="Bash"):
+            inp = cmd if isinstance(cmd, dict) else {"command": cmd}
+            code, _, err = run("guard", ev(tool, inp, **(sub if who == "sub" else {})), project)
+            return code, err
+
+        def blocked(label, cmd, who="main", tool="Bash"):
+            code, err = verdict(cmd, who, tool)
+            check("%s blocked (%s): %s" % (who, tool, label), code == 2, err)
+
+        def allowed(label, cmd, who="main", tool="Bash"):
+            code, err = verdict(cmd, who, tool)
+            check("%s allowed (%s): %s" % (who, tool, label), code == 0, err)
+
+        # separators inside quotes do not split (the old splitter cut `grep -n "A\|B" RUN_LOG.md` inside the pattern)
+        for c in ['grep -n "A\\|B\\|C" RUN_LOG.md | head', "grep -n 'a;b' RUN_LOG.md", 'grep -n "x & y" RUN_LOG.md | tail -3',
+                  "sed -n '1,3p;5p' RUN_LOG.md", "grep -n -e 'a|b' -e c RUN_LOG.md", 'echo "a | b" && cat RUN_LOG.md',
+                  'git status; grep -n "^## \\|^### " RUN_LOG.md | tail -20']:
+            blocked("quoted separator: " + c[:40], c)
+            blocked("quoted separator: " + c[:40], c, "sub")
+        allowed("quoted text only", 'echo "x; cat RUN_LOG.md"')
+        allowed("quoted pipe text only", "echo 'a | cat RUN_LOG.md | b'")
+        # heredoc bodies are data for the command they feed
+        allowed("heredoc data to cat", "cat <<'EOF'\ncat RUN_LOG.md\nEOF")
+        allowed("heredoc written to a script file", "cat > .scratch/x.py <<'EOF'\nopen(\"RUN_LOG.md\").read()\nEOF\npython -I .scratch/x.py")
+        allowed("commit message heredoc", "git commit -m \"$(cat <<'EOF'\nupdate RUN_LOG.md; cat RUN_LOG.md | head\nEOF\n)\"")
+        allowed("append into the log through a redirect", "cat >> RUN_LOG.md <<'EOF'\nnew entry\nEOF")
+        blocked("sh heredoc is a script of commands", "bash <<'EOF'\ncat RUN_LOG.md\nEOF")
+        blocked("unquoted heredoc runs its substitution", "cat <<EOF\n$(cat RUN_LOG.md)\nEOF")
+        blocked("substitution inside double quotes", 'echo "$(cat RUN_LOG.md)"')
+        blocked("backticks inside double quotes", 'echo "`head -3 RUN_LOG.md`"')
+        blocked("sh -c string", "bash -c 'cat RUN_LOG.md'")
+        allowed("sh -c string that only counts", "bash -c 'wc -l RUN_LOG.md'")
+        blocked("env wrapper", "env -u X cat RUN_LOG.md")
+        blocked("after a heredoc", "cat <<'EOF' > /dev/null\nx\nEOF\ncat RUN_LOG.md")
+        # commands that do not reveal content pass
+        for c in ["wc -l RUN_LOG.md", "ls -la RUN_LOG.md", "test -f RUN_LOG.md && echo yes", "[ -s RUN_LOG.md ] && echo yes",
+                  "stat RUN_LOG.md", "cmp RUN_LOG.md .scratch/RUN_LOG.bak", "diff -q RUN_LOG.md .scratch/b.md", "cp RUN_LOG.md .scratch/RUN_LOG.bak",
+                  "mv RUN_LOG.md .scratch/old.md", "git add RUN_LOG.md", "git commit -m 'RUN_LOG.md update'", "git status --short RUN_LOG.md",
+                  "git mv RUN_LOG.md OLD.md", "git rm --cached RUN_LOG.md", "git ls-files RUN_LOG.md", "git check-ignore RUN_LOG.md",
+                  "git log --oneline -- RUN_LOG.md", "git log --stat -3 -- RUN_LOG.md", "git log --name-only -- RUN_LOG.md",
+                  "git diff --name-status HEAD -- RUN_LOG.md", "git -C . diff --stat RUN_LOG.md", "grep -c x RUN_LOG.md", "grep -l x RUN_LOG.md",
+                  "grep -rn 'RUN_LOG.md' README.md CHANGELOG.md", "grep -e 'RUN_LOG.md' CHANGELOG.md", "rg 'RUN_LOG.md' scripts",
+                  "sed -n '/RUN_LOG.md/p' README.md", "awk '/RUN_LOG.md/' README.md", "sed -i 's/RUN_LOG.md/x/' README.md",
+                  "sed -i.bak 's/a/b/' RUN_LOG.md", "echo 'see RUN_LOG.md' > .scratch/n.txt", "printf '%s\\n' RUN_LOG.md",
+                  "claude -p 'read RUN_LOG.md and summarise'", "env -u CLAUDECODE claude -p \"open RUN_LOG.md\" | tail -3",
+                  "cat RUN_LOG.md > .scratch/copy.md", "git show HEAD:RUN_LOG.md > .scratch/old.md", "cat RUN_LOG.md 2>&1 > /dev/null",
+                  "find . -name RUN_LOG.md", "git commit -q -F .scratch/msg.txt && git log --oneline -1 -- RUN_LOG.md"]:
+            allowed("no content: " + c[:44], c)
+        # content printers with the file as operand stay blocked
+        for c in ["cat RUN_LOG.md", "head -5 RUN_LOG.md", "tail -n 3 RUN_LOG.md", "sed -n 1,5p RUN_LOG.md", "sed -n -e 1p RUN_LOG.md",
+                  "awk 'NR<3' RUN_LOG.md", "grep -n x RUN_LOG.md", "grep -e x RUN_LOG.md", "grep -rn x --include=RUN_LOG.md .", "rg x RUN_LOG.md",
+                  "rg -g RUN_LOG.md x", "type RUN_LOG.md", "more RUN_LOG.md", "less RUN_LOG.md", "cat < RUN_LOG.md", "cat ./RUN_LOG.md ../x.md",
+                  "git diff RUN_LOG.md", "git diff HEAD~1 -- RUN_LOG.md", "git show HEAD:RUN_LOG.md", "git log -p -- RUN_LOG.md",
+                  "git blame RUN_LOG.md", "git -C . show HEAD~2:RUN_LOG.md", "cp RUN_LOG.md /dev/stdout", "cat RUN_LOG.md 2>/dev/null | head",
+                  "cd x && cat RUN_LOG.md", "F=RUN_LOG.md; cat $F", "for f in a.md RUN_LOG.md; do cat \"$f\"; done", "xargs -I{} cat {} RUN_LOG.md",
+                  "python -c \"print(open('RUN_LOG.md').read())\"", "python x.py RUN_LOG.md", "python -I .scratch/pm/eol_check.py A.md RUN_LOG.md",
+                  "node -e \"require('fs').readFileSync('RUN_LOG.md')\""]:
+            blocked("printer: " + c[:44], c)
+        blocked("stdout-bound output redirect to stderr still shows", "cat RUN_LOG.md >&2")
+        # the harness's own tools may take a document as an argument; other scripts may not
+        for c in ["python scripts/lint-harness.py --slugs ORCHESTRATION.md", "python -I scripts/lint-harness.py RUN_LOG.md",
+                  "python3 ./scripts/incidents.py add HANDOFF.md", "python scripts/split-doc.py ORCHESTRATION.md --dry-run",
+                  "python scripts/harness-hook.py selfcheck HANDOFF.md", "python scripts/test-harness-hook.py ORCHESTRATION.md",
+                  "python scripts/test-split-doc.py RUN_LOG.md", "cd /x/borry-claude-harness && python /x/borry-claude-harness/scripts/lint-harness.py ORCHESTRATION.md RUN_LOG.md",
+                  "python scripts/incidents.py add <<'EOF'\nHANDOFF.md mentioned in a body\nEOF", "bash scripts/checkpoint-commit.sh 'msg about RUN_LOG.md'"]:
+            allowed("harness tool: " + c[:50].replace("\n", " "), c)
+            allowed("harness tool: " + c[:50].replace("\n", " "), c, "sub")
+        for c in ["python .scratch/lint-harness.py ORCHESTRATION.md", "python tools/incidents.py HANDOFF.md", "python scripts/other.py ORCHESTRATION.md",
+                  "python scripts/lint-harness.py && python .scratch/x.py ORCHESTRATION.md"]:
+            blocked("not a harness tool: " + c[:50], c, "sub")
+        blocked("harness tool name elsewhere is no pass", "python -c \"print(open('HANDOFF.md').read())\" scripts/lint-harness.py", "sub")
+        # subagents and the PM-only documents: the same per-command judgement
+        for c in ["wc -l HANDOFF.md ORCHESTRATION.md", "ls HANDOFF.md", "git add ORCHESTRATION.md", "git commit -m 'HANDOFF.md fix'",
+                  "grep -n 'ORCHESTRATION.md' README.md", "cp HANDOFF.md .scratch/h.md", "sed -i 's/ORCHESTRATION.md/x/' README.md",
+                  "echo 'see INCIDENTS.md'", "cmp HANDOFF.md .scratch/h.md", "git log --oneline -- INCIDENTS.md", "test -f INCIDENTS.md",
+                  "claude -p 'read ORCHESTRATION.md'", "mkdir -p x && cp CHANGELOG.md x/"]:
+            allowed("sub no content: " + c[:44], c, "sub")
+        for c in ["cat HANDOFF.md", "head -20 ORCHESTRATION.md", "grep -n x ORCHESTRATION.md", "sed -n 1,9p INCIDENTS.md", "./show.sh HANDOFF.md",
+                  "F=\"CLAUDE.md HANDOFF.md ORCHESTRATION.md\"; grep -n x $F", "git show HEAD:ORCHESTRATION.md", "cat a.md | head; tail INCIDENTS.md",
+                  "od -c ORCHESTRATION.md"]:
+            blocked("sub printer: " + c[:44].replace("\n", " "), c, "sub")
+            allowed("PM may: " + c[:44].replace("\n", " "), c)
+        for c in ["python -c \"open('HANDOFF.md')\"", "python - <<'EOF'\nprint(open('ORCHESTRATION.md').read())\nEOF"]:
+            blocked("sub script mentioning a PM document: " + c[:30].replace("\n", " "), c, "sub")
+        # the PM may still run a heredoc script that touches the old log (appending); it was never judged inside heredocs
+        allowed("PM heredoc script for the old log", "python -I - <<'EOF'\nopen('RUN_LOG.md','a').write('x')\nEOF")
+        # Grep and Glob tools: the target counts, the search pattern does not
+        allowed("grep pattern names the log", {"pattern": "RUN_LOG.md|x", "path": "CHANGELOG.md"}, "main", "Grep")
+        allowed("grep pattern names the log, directory path", {"pattern": "RUN_LOG\\.md", "path": "."}, "main", "Grep")
+        blocked("grep path is the log", {"pattern": "x", "path": "C:\\p\\RUN_LOG.md"}, "main", "Grep")
+        blocked("grep glob is the log", {"pattern": "x", "glob": "RUN_LOG.md"}, "main", "Grep")
+        allowed("sub grep pattern names a PM document", {"pattern": "ORCHESTRATION.md", "path": "CHANGELOG.md"}, "sub", "Grep")
+        allowed("sub grep pattern names INCIDENTS", {"pattern": "INCIDENTS\\.md|HANDOFF.md", "glob": "*.md"}, "sub", "Grep")
+        blocked("sub grep path is a PM document", {"pattern": "x", "path": "HANDOFF.md"}, "sub", "Grep")
+        blocked("sub grep glob brace list holds one", {"pattern": "x", "glob": "{CLAUDE.md,ORCHESTRATION.md}"}, "sub", "Grep")
+        blocked("sub glob tool names INCIDENTS", {"pattern": "**/INCIDENTS.md"}, "sub", "Glob")
+
+        # --- protected write: the same reasoning, and fixtures in temp folders are not the real documents ---
+        for c in ["git commit -m 'fix CLAUDE.md' && python -c \"print(1)\"", "git add .claude/settings.json && python -c \"print(1)\"",
+                  "python scripts/lint-harness.py ORCHESTRATION.md && python -c \"print(1)\"", "echo 'edit HANDOFF.md' | python -c \"import sys; print(sys.stdin.read())\"",
+                  "cat CLAUDE.md | python -c \"import sys; print(len(sys.stdin.read()))\"", "grep -n x ORCHESTRATION.md | sh -c 'wc -l'",
+                  "P=$(mktemp -d); cd \"$P\" && printf 'x' > CLAUDE.md && python -c \"print(open('CLAUDE.md').read())\"",
+                  "T=\"$TEMP/probe\"; mkdir -p \"$T\"; cd \"$T\" && printf 'x' > HANDOFF.md && python - <<'EOF'\nopen('HANDOFF.md','a').write('y')\nEOF",
+                  "python - <<'EOF'\nopen('/tmp/fixture/CLAUDE.md','w').write('x')\nEOF",
+                  "python -c \"open('C:/Users/u/AppData/Local/Temp/f/ORCHESTRATION.md','w')\"", "python -c \"open('.scratch/f/HANDOFF.md','w')\"",
+                  "D=/c/Users/u/AppData/Local/Temp/z; python -c \"open('$D/.claude/settings.json','w')\""]:
+            allowed("protected-write pass: " + c[:50].replace("\n", " "), c)
+        for c in ["python -c \"open('ORCHESTRATION.md','w')\"", "python - <<'EOF'\nopen('CLAUDE.md','a')\nEOF", "git add x && python -c \"open('HANDOFF.md','w')\"",
+                  "python -c \"open('/tmp/x','w')\"; python -c \"open('/home/u/proj/CLAUDE.md','w')\"", "T=/tmp/x; python -c \"open('$HOME/CLAUDE.md','w')\"",
+                  "cd /tmp/x && cd /proj && python -c \"open('CLAUDE.md','w')\"", "sed -i 's/a/b/' HANDOFF.md && python -c \"print(1)\"",
+                  "python -c \"print(1)\" > CLAUDE.md", "bash -c 'echo hi > ./docs/x/.claude/settings.json'"]:
+            blocked("protected-write still blocks: " + c[:50].replace("\n", " "), c)
+
+        # --- guard-blocks.tsv: one row per block ---
+        lp = tempfile.mkdtemp(prefix="hooklog-")
+        try:
+            lsid = "L-" + uuid.uuid4().hex[:12]
+
+            def lev(tool, inp, **extra):
+                d = {"session_id": lsid, "cwd": lp, "tool_name": tool, "tool_input": inp, "tool_use_id": "L" + uuid.uuid4().hex[:6]}
+                d.update(extra)
+                return d
+
+            def lrun(tool, inp, **extra):
+                return run("guard", lev(tool, inp, **extra), lp)
+
+            code, _, _ = lrun("Bash", {"command": "wc -l RUN_LOG.md"})
+            check("an allowed call writes no block row", code == 0 and rows(lp, "guard-blocks.tsv") == [])
+            code, _, err = lrun("Bash", {"command": "cat\tRUN_LOG.md\n" + "x" * 300})
+            r = rows(lp, "guard-blocks.tsv")
+            check("first block writes a header row and one row", code == 2 and len(r) == 2 and r[0] == ["time", "session", "role", "agent_type", "tool", "rule", "detail"], str(r))
+            row = r[1]
+            check("row fields", len(row) == 7 and row[1] == lsid[:8] and row[2] == "pm" and row[3] == "" and row[4] == "Bash" and row[5] == "old-log"
+                  and len(row[0]) == 19 and row[0][4] == "-" and row[0][10] == "T", str(row))
+            check("row detail is flattened, starts with the command and is cut at 160", row[6].startswith("cat RUN_LOG.md x") and len(row[6]) == 160, repr(row[6][:30]) + str(len(row[6])))
+            code, _, _ = lrun("Bash", {"command": "cat HANDOFF.md"}, agent_id="ag9", agent_type="Explore")
+            code2, _, _ = lrun("Bash", {"command": "tail INCIDENTS.md"}, agent_id="ag9", agent_type="Explore")
+            code3, _, _ = lrun("Bash", {"command": "python -c \"open('CLAUDE.md','w')\""})
+            code4, _, _ = lrun("Read", {"file_path": "C:\\p\\RUN_LOG.md"}, agent_id="ag9", agent_type="Explore")
+            code5, _, _ = lrun("Grep", {"pattern": "x", "path": "HANDOFF.md", "glob": "*.md"}, agent_id="ag8")
+            r = rows(lp, "guard-blocks.tsv")
+            check("all four checks block", (code, code2, code3, code4, code5) == (2, 2, 2, 2, 2))
+            check("rule ids, roles and agent types", [(x[2], x[3], x[4], x[5]) for x in r[2:]] == [
+                ("sub", "Explore", "Bash", "pm-doc"), ("sub", "Explore", "Bash", "incidents"), ("pm", "", "Bash", "protected-write"),
+                ("sub", "Explore", "Read", "old-log"), ("sub", "", "Grep", "pm-doc")], str(r[2:]))
+            check("file tools log the path, not content", r[5][6] == "C:\\p\\RUN_LOG.md" and r[6][6] == "HANDOFF.md *.md x", str(r[5:]))
+            check("header is written once", [x[0] for x in r].count("time") == 1)
+            # a repeat block logs too (needs two recorded failures of the same call)
+            rep = {"command": "false-cmd"}
+            for _ in range(2):
+                lrun("Bash", rep)
+                run("tool-failure", lev("Bash", rep, hook_event_name="PostToolUseFailure", error="Exit code 1\nboom", is_interrupt=False), lp)
+            code, _, err = lrun("Bash", rep)
+            r = rows(lp, "guard-blocks.tsv")
+            check("repeat block logs rule repeat", code == 2 and r[-1][5] == "repeat" and r[-1][6] == "false-cmd", str(r[-1:]))
+            try:
+                os.remove(os.path.join(tempfile.gettempdir(), "harness-hook-%s.json" % lsid))
+            except OSError:
+                pass
+        finally:
+            shutil.rmtree(lp, ignore_errors=True)
+        # logging must never break the hook: logs is a file, so it cannot be created
+        lp2 = tempfile.mkdtemp(prefix="hooklog-")
+        try:
+            with open(os.path.join(lp2, "logs"), "w") as f:
+                f.write("not a folder")
+            code, _, err = run("guard", {"session_id": "L2", "tool_name": "Bash", "tool_input": {"command": "cat RUN_LOG.md"}, "tool_use_id": "z1"}, lp2)
+            check("unwritable logs folder: still blocks with the message and no traceback", code == 2 and MSG_OLDLOG in err.replace("\r\n", "\n") and "Traceback" not in err, err)
+            code, _, err = run("guard", {"session_id": "L2", "tool_name": "Bash", "tool_input": {"command": "ls"}, "tool_use_id": "z2"}, lp2)
+            check("unwritable logs folder: allowed call is silent", code == 0 and err == "", err)
+        finally:
+            shutil.rmtree(lp2, ignore_errors=True)
+
+        # --- block-report ---
+        rp = tempfile.mkdtemp(prefix="hookrep-")
+        try:
+            def report(*args):
+                p = subprocess.run([sys.executable, HOOK, "block-report"] + list(args), capture_output=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=rp), cwd=rp)
+                return p.returncode, p.stdout.decode("utf-8"), p.stderr.decode("utf-8")
+
+            code, out, err = report()
+            check("report without logs: one line, exit 0", code == 0 and out.startswith("기록 없음") and len(out.strip().splitlines()) == 1 and err == "", out + err)
+            os.makedirs(os.path.join(rp, "logs"))
+            with open(os.path.join(rp, "logs", "guard-blocks.tsv"), "w", encoding="utf-8", newline="\n") as f:
+                f.write("time\tsession\trole\tagent_type\ttool\trule\tdetail\n")
+                recent = time_stamp(0)
+                old = time_stamp(40 * 86400)
+                for cmd, role, at, rule in [('grep -n "x" RUN_LOG.md | head', "pm", "", "old-log"), ('grep -n "yy" RUN_LOG.md | head', "pm", "", "old-log"),
+                                            ("sed -n 12,40p RUN_LOG.md", "pm", "", "old-log"), ("sed -n 7,9p RUN_LOG.md", "sub", "Explore", "old-log"),
+                                            ("cat /c/Users/u/proj/HANDOFF.md", "sub", "Explore", "pm-doc"), ("python -c open('CLAUDE.md')", "pm", "", "protected-write")]:
+                    f.write("\t".join([recent, "s1", role, at, "Bash", rule, cmd]) + "\n")
+                f.write("\t".join([old, "s0", "pm", "", "Bash", "repeat", "ancient command"]) + "\n")
+            with open(os.path.join(rp, "logs", "tool-failures.tsv"), "w", encoding="utf-8", newline="\n") as f:
+                for k in range(3):
+                    f.write("\t".join([recent, "main", "", "Bash", json.dumps({"command": "python scripts/x.py --n %d" % k}), "Exit code 1"]) + "\n")
+                f.write("\t".join([recent, "ag1", "Explore", "Read", json.dumps({"file_path": "/nope/a.md"}), "File does not exist"]) + "\n")
+            code, out, err = report()
+            check("report: exit 0, fits one screen", code == 0 and err == "" and len(out.splitlines()) <= 45, out)
+            check("report: totals", "차단 7건" in out and "반복 실패 4건" in out, out)
+            check("report: counts per rule", "old-log" in out and "   4  old-log" in out and "   1  pm-doc" in out and "   1  protected-write" in out, out)
+            check("report: per role and agent type", "   2  sub:Explore" in out and "   5  pm" in out, out)
+            check("report: top command heads group digits and quotes", 'grep -n "..." RUN_LOG.md | head' in out and "   2  old-log" in out and "sed -n N,Np RUN_LOG.md" in out, out)
+            check("report: failures by tool", "[반복 실패 - 도구별]" in out and "   3  Bash" in out.split("[반복 실패 - 도구별]")[1], out)
+            check("report: failure command heads group", "   3  python .../x.py --n N" in out, out)
+            code, out, err = report("--days", "7")
+            check("report --days drops older rows", code == 0 and "차단 6건" in out and "최근 7일" in out and "ancient" not in out, out)
+            check("report --days drops the old repeat rule", "repeat" not in out.split("[규칙별]")[1].split("[역할")[0], out)
+            code, out, err = report("--days", "x")
+            check("report: bad --days prints usage, exit 0", code == 0 and "사용법" in out, out)
+            os.remove(os.path.join(rp, "logs", "tool-failures.tsv"))
+            code, out, err = report()
+            check("report: one log missing is fine", code == 0 and "반복 실패 0건" in out and "[반복 실패" not in out, out)
+            with open(os.path.join(rp, "logs", "guard-blocks.tsv"), "w", encoding="utf-8") as f:
+                f.write("time\tsession\trole\tagent_type\ttool\trule\tdetail\n")
+            code, out, err = report()
+            check("report: header-only log reads as no records", code == 0 and out.startswith("기록 없음"), out)
+        finally:
+            shutil.rmtree(rp, ignore_errors=True)
 
         # --- F1 repeated failure ---
         def fail(inp, tool="Bash", **extra):

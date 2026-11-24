@@ -121,7 +121,7 @@ claude plugin install doc-gate@borry-claude-harness --scope local      # 선택
 
 - `.claude/md-allowlist.txt` — 프로젝트 고유 문서를 등록하는 파일(한 줄에 `경로  # 역할 한 줄`). md 가드가
   멈춘 뒤 "생성"을 고를 때 쓰고, 이 파일의 수정은 승인 프롬프트를 거친다.
-- `logs/` — 훅이 쓰는 에이전트 호출 기록(`dispatch.tsv`)과 반복 실패 기록(`tool-failures.tsv`). 사람도 에이전트도 쓰지 않는다.
+- `logs/` — 훅이 쓰는 에이전트 호출 기록(`dispatch.tsv`), 반복 실패 기록(`tool-failures.tsv`), 훅이 막은 호출의 기록(`guard-blocks.tsv`). `python scripts/harness-hook.py block-report`가 뒤의 둘을 한 화면으로 요약한다. 사람도 에이전트도 쓰지 않는다.
 - `OPEN_ITEMS/` — `open-items` 플러그인이 만드는 세션별 진행 목록.
 - `.gitignore`에는 최소 `.env`·`.env.*`·`.scratch/`·`OPEN_ITEMS/`·`logs/`를 넣는다. `OPEN_ITEMS/`와 `logs/`는 git에 올라가지 않으므로, 컴퓨터를 옮길 때 기록을 이어 가려면 폴더째 따로 복사한다.
 
