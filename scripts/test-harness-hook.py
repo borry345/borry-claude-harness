@@ -535,7 +535,7 @@ def main():
         code, _, _ = run("md-guard", ev("Write", {"file_path": os.path.join(project, "SPEC.md")}, tool_use_id="blk2"), project)
         check("md-guard still allows a root doc", code == 0)
 
-        # --- selfcheck: harness plugins installed or not (fake config dir) ---
+        # --- selfcheck: are the harness plugins enabled for THIS project (fake config dir, fake project) ---
         config = tempfile.mkdtemp(prefix="hookconfig-")
         proj2 = tempfile.mkdtemp(prefix="hookproj-")
         try:
@@ -545,59 +545,104 @@ def main():
             os.makedirs(os.path.join(config, "plugins"))
             records = os.path.join(config, "plugins", "installed_plugins.json")
             user_settings = os.path.join(config, "settings.json")
-            MSG_OPEN = "하네스 경고: open-items 플러그인이 설치되지 않았습니다 — 진행 상태를 넘길 곳이 없습니다(claude plugin install open-items@borry-claude-harness)"
-            MSG_GATE = "하네스 경고: doc-gate 플러그인이 설치되지 않았습니다 — 지시 문서 수정 승인 창이 없습니다(claude plugin install doc-gate@borry-claude-harness)"
+            proj_settings = os.path.join(proj2, ".claude", "settings.json")
+            local_settings = os.path.join(proj2, ".claude", "settings.local.json")
+            MSG_OPEN = ("하네스 경고: open-items 플러그인이 이 프로젝트 설정에서 켜져 있지 않습니다 — 진행 상태를 넘길 곳이 없습니다. "
+                        "프로젝트 루트에서: claude plugin install open-items@borry-claude-harness --scope local (--plugin-dir로 시작했다면 설정에 흔적이 없으니 무시하세요)")
+            MSG_GATE = ("하네스 안내: doc-gate 플러그인(선택)은 이 프로젝트 설정에서 켜져 있지 않습니다 — 지시 문서 수정 승인 창이 없습니다"
+                        "(--plugin-dir로 시작했다면 설정에 흔적이 없으니 무시하세요)")
 
             def write_json(path, data):
                 with open(path, "w", encoding="utf-8") as f:
                     json.dump(data, f)
 
+            def clear():
+                for path in (user_settings, local_settings, records):
+                    if os.path.exists(path):
+                        os.remove(path)
+                shutil.copyfile(real_settings, proj_settings)
+
             def self_check():
                 code, out, err = run("selfcheck", {}, proj2, extra_env={"CLAUDE_CONFIG_DIR": config})
                 return code, out.splitlines(), err
 
-            def entry(name):
-                return {"%s@borry-claude-harness" % name: [{"scope": "user", "version": "0.1.0"}]}
+            def on(*names, market="borry-claude-harness", value=True):
+                return {"enabledPlugins": {"%s@%s" % (n, market): value for n in names}}
 
-            both = dict(entry("open-items"), **entry("doc-gate"))
-            write_json(records, {"version": 2, "plugins": both})
+            clear()
             code, lines, _ = self_check()
-            check("selfcheck silent with both plugins", code == 0 and lines == [], str(lines))
-            write_json(records, {"version": 2, "plugins": entry("open-items")})
+            check("selfcheck: nothing enabled warns for both, open-items first", code == 0 and lines == [MSG_OPEN, MSG_GATE], str(lines))
+            write_json(user_settings, on("open-items", "doc-gate"))
             code, lines, _ = self_check()
-            check("selfcheck warns for the missing doc-gate only", code == 0 and lines == [MSG_GATE], str(lines))
-            write_json(records, {"version": 2, "plugins": entry("doc-gate")})
+            check("selfcheck: enabled at user level is silent", code == 0 and lines == [], str(lines))
+            clear()
+            write_json(local_settings, on("open-items"))
             code, lines, _ = self_check()
-            check("selfcheck warns for the missing open-items only", code == 0 and lines == [MSG_OPEN], str(lines))
-            write_json(records, {"version": 2, "plugins": {"other@elsewhere": [{"scope": "user"}]}})
+            check("selfcheck: open-items only in settings.local.json: only the optional doc-gate note", code == 0 and lines == [MSG_GATE], str(lines))
+            write_json(local_settings, on("open-items", "doc-gate"))
             code, lines, _ = self_check()
-            check("selfcheck warns for both, one line each", code == 0 and lines == [MSG_OPEN, MSG_GATE], str(lines))
-            write_json(records, {"version": 2, "plugins": both})
-            write_json(user_settings, {"enabledPlugins": {"open-items@borry-claude-harness": True, "doc-gate@borry-claude-harness": False}})
+            check("selfcheck: both in settings.local.json is silent", code == 0 and lines == [], str(lines))
+            clear()
+            with open(proj_settings, encoding="utf-8") as f:
+                proj = json.load(f)
+            proj.update(on("open-items"))
+            write_json(proj_settings, proj)
             code, lines, _ = self_check()
-            check("selfcheck warns for an installed but disabled plugin", code == 0 and lines == [MSG_GATE], str(lines))
-            write_json(user_settings, {"enabledPlugins": {"open-items@borry-claude-harness": True}})
+            check("selfcheck: open-items only in project settings.json counts", code == 0 and lines == [MSG_GATE], str(lines))
+            # the bug: an install record for some other project must not count as enabled here
+            clear()
+            write_json(records, {"version": 2, "plugins": {"open-items@borry-claude-harness": [{"scope": "local", "projectPath": "C:\\other\\project"}],
+                                                          "doc-gate@borry-claude-harness": [{"scope": "user"}]}})
             code, lines, _ = self_check()
-            check("selfcheck: installed and not listed in enabledPlugins is fine", code == 0 and lines == [], str(lines))
+            check("selfcheck: installed elsewhere but off here warns", code == 0 and lines == [MSG_OPEN, MSG_GATE], str(lines))
+            # explicit false: off, and the first file with an entry decides (local before project before user)
+            clear()
+            write_json(user_settings, on("open-items", "doc-gate"))
+            write_json(local_settings, on("open-items", value=False))
+            code, lines, _ = self_check()
+            check("selfcheck: false in settings.local.json beats true at user level", code == 0 and lines == [MSG_OPEN], str(lines))
+            clear()
+            write_json(user_settings, on("open-items", "doc-gate", value=False))
+            code, lines, _ = self_check()
+            check("selfcheck: false at user level is off", code == 0 and lines == [MSG_OPEN, MSG_GATE], str(lines))
+            write_json(local_settings, on("open-items", "doc-gate"))
+            code, lines, _ = self_check()
+            check("selfcheck: true in settings.local.json beats false at user level", code == 0 and lines == [], str(lines))
+            # the marketplace suffix does not matter
+            clear()
+            write_json(local_settings, on("open-items", "doc-gate", market="some-fork"))
+            code, lines, _ = self_check()
+            check("selfcheck: another marketplace name still counts", code == 0 and lines == [], str(lines))
+            write_json(local_settings, {"enabledPlugins": {"open-items-extra@borry-claude-harness": True, "xopen-items": True}})
+            code, lines, _ = self_check()
+            check("selfcheck: a different plugin name does not count", code == 0 and lines == [MSG_OPEN, MSG_GATE], str(lines))
+            # broken or odd files fail open: no warning caused by them
+            for label, path in (("user settings", user_settings), ("settings.local.json", local_settings), ("project settings.json", proj_settings)):
+                clear()
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write("{broken")
+                code, lines, err = self_check()
+                plugin_lines = [l for l in lines if "플러그인" in l]
+                check("selfcheck: invalid JSON in %s gives no plugin warning" % label, code == 0 and plugin_lines == [] and "Traceback" not in err, str(lines) + err)
+            clear()
+            write_json(local_settings, ["not", "an", "object"])
+            code, lines, _ = self_check()
+            check("selfcheck: a non-object settings.local.json fails open", code == 0 and lines == [], str(lines))
+            clear()
+            write_json(user_settings, {"enabledPlugins": ["not", "a", "dict"]})
+            code, lines, _ = self_check()
+            check("selfcheck: odd enabledPlugins shape means not enabled", code == 0 and lines == [MSG_OPEN, MSG_GATE], str(lines))
+            clear()
             with open(user_settings, "w", encoding="utf-8") as f:
                 f.write("{broken")
+            write_json(local_settings, on("open-items", "doc-gate"))
             code, lines, _ = self_check()
-            check("selfcheck tolerates a broken user settings file", code == 0 and lines == [], str(lines))
-            write_json(records, {"version": 2, "plugins": ["not", "a", "dict"]})
+            check("selfcheck: a broken user file does not hide an enabling local file", code == 0 and lines == [], str(lines))
+            # the hook warning comes first, and plugin lines still appear when settings.json is gone
+            clear()
+            os.remove(proj_settings)
             code, lines, _ = self_check()
-            check("selfcheck silent when the records have an unknown shape", code == 0 and lines == [], str(lines))
-            with open(records, "w", encoding="utf-8") as f:
-                f.write("{broken")
-            code, lines, _ = self_check()
-            check("selfcheck silent when the records are unreadable", code == 0 and lines == [], str(lines))
-            os.remove(records)
-            code, lines, _ = self_check()
-            check("selfcheck silent when the records are missing", code == 0 and lines == [], str(lines))
-            # the plugin lines come after a hook warning and also appear when settings.json is unreadable
-            write_json(records, {"version": 2, "plugins": entry("open-items")})
-            os.remove(os.path.join(proj2, ".claude", "settings.json"))
-            code, lines, _ = self_check()
-            check("selfcheck: hook warning first, plugin warning after", code == 0 and len(lines) == 2 and lines[0].startswith("하네스 훅 경고") and lines[1] == MSG_GATE, str(lines))
+            check("selfcheck: hook warning first, plugin warnings after", code == 0 and len(lines) == 3 and lines[0].startswith("하네스 훅 경고") and lines[1:] == [MSG_OPEN, MSG_GATE], str(lines))
         finally:
             shutil.rmtree(config, ignore_errors=True)
             shutil.rmtree(proj2, ignore_errors=True)

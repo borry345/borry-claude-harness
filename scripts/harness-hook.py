@@ -1086,13 +1086,13 @@ def agent_notify(raw):
     return 0
 
 
-# Plugins the harness ships (plugins/), installed apart from the project files with
-# "claude plugin install <name>@borry-claude-harness". (name, what is missing without it)
+# Plugins the harness ships (plugins/). (name, what is missing without it, how the installer turns it on, required)
+# open-items is enabled per project by the installer; doc-gate is optional and never switched on automatically.
 PLUGINS = (
-    ("open-items", "진행 상태를 넘길 곳이 없습니다"),
-    ("doc-gate", "지시 문서 수정 승인 창이 없습니다"),
+    ("open-items", "진행 상태를 넘길 곳이 없습니다", "claude plugin install open-items@borry-claude-harness --scope local", True),
+    ("doc-gate", "지시 문서 수정 승인 창이 없습니다", "claude plugin install doc-gate@borry-claude-harness --scope local", False),
 )
-PLUGIN_MARKETPLACE = "borry-claude-harness"
+NOT_ON = "--plugin-dir로 시작했다면 설정에 흔적이 없으니 무시하세요"
 
 
 def read_json_object(path):
@@ -1104,26 +1104,45 @@ def read_json_object(path):
     return data if isinstance(data, dict) else None
 
 
-def plugin_warnings():
-    """One line per harness plugin that is not installed or is switched off for the user.
-
-    Installation is recorded in <config dir>/plugins/installed_plugins.json ("plugins": {"name@marketplace": [records]})
-    and switched off by "name@marketplace": false in <config dir>/settings.json "enabledPlugins". The config dir is
-    CLAUDE_CONFIG_DIR, else ~/.claude. Nothing is printed when the install records cannot be read: an unknown
-    state is not a warning. Any record counts as installed whatever its scope, so a project-scope install is not
-    reported as missing."""
-    config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
-    installed = (read_json_object(os.path.join(config, "plugins", "installed_plugins.json")) or {}).get("plugins")
-    if not isinstance(installed, dict):
-        return []
-    enabled = (read_json_object(os.path.join(config, "settings.json")) or {}).get("enabledPlugins")
-    enabled = enabled if isinstance(enabled, dict) else {}
-    lines = []
-    for name, missing in PLUGINS:
-        key = "%s@%s" % (name, PLUGIN_MARKETPLACE)
-        if installed.get(key) and enabled.get(key) is not False:
+def plugin_state(name, files):
+    """True / False / None (unknown) for "is plugin `name` enabled here". `files` are settings files in priority order
+    (project local, project, user); the first one with an enabledPlugins entry for the name (before the "@", any
+    marketplace) decides, an explicit false meaning off. A file that exists but cannot be read as a JSON object makes
+    the answer unknown unless an earlier file already decided: a broken file is not a reason to warn."""
+    unknown = False
+    for path in files:
+        if not os.path.exists(path):
             continue
-        lines.append("하네스 경고: %s 플러그인이 설치되지 않았습니다 — %s(claude plugin install %s)" % (name, missing, key))
+        data = read_json_object(path)
+        if data is None:
+            unknown = True
+            continue
+        entries = data.get("enabledPlugins")
+        values = [v for k, v in entries.items() if isinstance(v, bool) and str(k).split("@")[0] == name] if isinstance(entries, dict) else []
+        if values:
+            return any(values)
+    return None if unknown else False
+
+
+def plugin_warnings():
+    """One line per harness plugin that settings do not enable for this project. Enabled means: true in the project's
+    .claude/settings.local.json (what the installer writes with --scope local), in its .claude/settings.json, or in the
+    user settings (CLAUDE_CONFIG_DIR, else ~/.claude/settings.json). The global installed_plugins.json is not read: it
+    records installs for every project, so it cannot say whether the plugin is on here. A --plugin-dir session leaves no
+    trace in settings, hence the note in each line."""
+    config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    root = project_root()
+    files = [os.path.join(root, ".claude", "settings.local.json"), os.path.join(root, ".claude", "settings.json"),
+             os.path.join(config, "settings.json")]
+    lines = []
+    for name, missing, command, required in PLUGINS:
+        if plugin_state(name, files) is not False:
+            continue
+        if required:
+            lines.append("하네스 경고: %s 플러그인이 이 프로젝트 설정에서 켜져 있지 않습니다 — %s. 프로젝트 루트에서: %s (%s)"
+                         % (name, missing, command, NOT_ON))
+        else:
+            lines.append("하네스 안내: %s 플러그인(선택)은 이 프로젝트 설정에서 켜져 있지 않습니다 — %s(%s)" % (name, missing, NOT_ON))
     return lines
 
 

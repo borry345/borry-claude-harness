@@ -101,7 +101,7 @@ claude plugin install doc-gate@borry-claude-harness --scope local      # 선택
 
 - 패널과 질문 창은 **화면이 있어야** 그려진다. 화면이 없는 실행(`-p`, 백그라운드)에서도 도구는 호출된다 —
   `doc-gate`는 이때 아무것도 적용하지 않고 이유 한 줄만 돌려준다. `doc-gate`는 `Bash`로 하는 편집은 막지 못한다.
-- 설치돼 있지 않거나 꺼져 있으면 세션을 열 때 `selfcheck`가 플러그인마다 경고 한 줄을 낸다(2-6).
+- 그 프로젝트의 설정에서 켜져 있지 않으면 세션을 열 때 `selfcheck`가 플러그인마다 한 줄을 낸다(2-6). `open-items`는 경고와 켜는 명령, `doc-gate`는 안내다. `--plugin-dir`로 연 세션은 설정에 흔적이 없어 같은 줄이 나오니 무시한다.
 - 하네스를 설치하지 않은 프로젝트에서 `open-items`를 쓰려면: 한 세션만이면 `claude --plugin-dir <하네스 폴더>\plugins\open-items`로 연다. 그 프로젝트에서 계속 쓰려면 위 `install` 명령을 그 프로젝트 루트에서 실행한다.
 - `--scope user`로는 일부러 설치하지 않는다. 그러면 하네스와 무관한 모든 세션에도 `open-items`의 계획 관문(열린 단계가 없으면 `Edit`·`Write` 거부)이 걸린다.
 - 자세한 동작은 각 폴더의 `README.md`(`plugins/open-items/`, `plugins/doc-gate/`)에 있다.
@@ -257,7 +257,7 @@ claude plugin install doc-gate@borry-claude-harness --scope local      # 선택
 
 | 언제 | 훅 | 하는 일 |
 |---|---|---|
-| 세션 시작 | `selfcheck` | `settings.json`에 훅 연결이 빠졌거나, python·훅 스크립트를 실행하지 못하거나, 하네스 플러그인(`open-items`, `doc-gate`)이 설치돼 있지 않거나 꺼져 있으면 문제마다 한 줄 경고. 정상이면 아무것도 출력하지 않는다 |
+| 세션 시작 | `selfcheck` | `settings.json`에 훅 연결이 빠졌거나, python·훅 스크립트를 실행하지 못하거나, 하네스 플러그인(`open-items`, `doc-gate`)이 이 프로젝트의 설정에서 켜져 있지 않으면 문제마다 한 줄로 알린다. 정상이면 아무것도 출력하지 않는다 |
 | 파일 쓰기 전(`Edit`·`Write`) | `md-guard` | 등록되지 않은 위치에 **새** md를 만들려 하면 멈추고 수정·생성·생략 중 고르게 한다. 이미 있는 파일의 수정은 막지 않는다 |
 | 에이전트 호출 전(`Agent`) | `dispatch-check` | 첫 줄이 `[구현 디스패치]`인 지시서에 `dispatch-implementer` 스킬의 여덟 블록 제목이 빠졌으면 멈춘다. 통과한 호출은 `logs/dispatch.tsv`에 적고, 같은 대상 4회차면 사용자 판단을 요청하라고 알린다(차단하지는 않는다) |
 | 읽기·검색·셸 호출 전(`Read`·`Grep`·`Glob`·`Bash`) | `guard` | 하위 에이전트의 `INCIDENTS.md` 접근, 옛 `RUN_LOG.md` 읽기(PM 포함), 지시 문서를 쓰는 인라인 스크립트(`python -c` 등), 같은 호출이 2회 연속 실패한 뒤의 세 번째 시도를 차단한다 |
