@@ -15,3 +15,6 @@ todo-cli/tasks.json
 
 # 의존성 (외부 패키지를 쓰게 될 경우 대비)
 node_modules/
+
+# 개인별 Claude Code 설정(claude plugin install --scope local이 쓴다)
+.claude/settings.local.json

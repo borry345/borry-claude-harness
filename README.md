@@ -29,6 +29,7 @@ git clone https://github.com/borry345/borry-claude-harness.git
 ```sh
 sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 # 이미 있는 파일을 덮어쓰려면: ... <프로젝트 루트> --force
+# 플러그인(open-items)을 켜지 않으려면: ... <프로젝트 루트> --no-plugins
 ```
 
 스크립트는 다음을 프로젝트 루트에 **복사**한다(이미 있는 파일은 `--force` 없이는 건너뛴다):
@@ -48,11 +49,11 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 | `scripts/split-doc.py` | 큰 기획 문서를 제목 단위로 폴더에 나누는 도구. 기본 실행은 자를 곳만 보여 주고 쓰지 않는다. 쓴 뒤 다시 이어 붙여 원본과 바이트 단위로 같은지 확인한다. `python scripts/split-doc.py SPEC.md --out spec` |
 
 복사되지 **않는** 것: 하네스 자체의 이력(`INCIDENTS.md`, `RUN_LOG.md`, `CHANGELOG.md`, `reviews/`, `.git`)과
-플러그인(`plugins/` — 프로젝트 파일이 아니라 사용자 설정에 따로 설치한다, 1-4).
+플러그인(`plugins/` — 프로젝트 파일이 아니라 claude 설정에 따로 설치한다, 1-4).
 `.claude/settings.json`은 기존 파일이 있으면 `--force`로도 덮어쓰기 전에 직접 병합 여부를 판단한다
 (스크립트가 차이를 경고한다).
 
-스크립트는 끝에 플러그인 설치 명령을 출력하고, 대상의 `.gitignore`에 `.scratch/`·`OPEN_ITEMS/`·`logs/` 줄이
+스크립트는 끝에서 `open-items`를 그 프로젝트에 켜고(1-4), 대상의 `.gitignore`에 `.scratch/`·`OPEN_ITEMS/`·`logs/` 줄이
 없으면 알려 준다(`.gitignore`는 고치지 않는다).
 
 ### 1-3. 설치를 확인한다
@@ -78,15 +79,19 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 `.claude/settings.json`에 `harness-hook.py`가 들어 있어야 훅이 켜진다. 세션을 열었을 때 맨 앞에
 "하네스 훅 경고"가 보이면 훅이 꺼져 있다는 뜻이니 그것부터 해결한다(2-6의 `selfcheck`).
 
-### 1-4. 플러그인을 설치한다 (선택, 사용자 설정에 한 번)
+### 1-4. 플러그인을 켠다 (open-items는 설치기가 켠다)
 
 하네스 저장소는 플러그인 설치 목록(`.claude-plugin/marketplace.json`, 이름 `borry-claude-harness`)을
-겸한다. 플러그인은 프로젝트 파일이 아니라 사용자 설정에 설치되므로 프로젝트마다 다시 할 필요가 없다.
+겸한다. 설치기는 마지막에 `open-items`를 **그 프로젝트에만** 켠다(`--scope local` — 프로젝트의
+`.claude/settings.local.json`에 기록되며 커밋되지 않는다). `claude`가 없거나 마켓플레이스가 이 컴퓨터에
+등록돼 있지 않아 실패하면 설치기는 멈추지 않고 직접 할 명령을 출력하며, 이때 `open-items`는 아직 켜지지 않은 것이다.
+켜지 않으려면 `--no-plugins`(또는 환경변수 `HARNESS_NO_PLUGINS=1`)를 준다. `doc-gate`는 자동으로 켜지 않는다.
 
 ```sh
-claude plugin marketplace add <하네스 폴더>
-claude plugin install open-items@borry-claude-harness --scope user
-claude plugin install doc-gate@borry-claude-harness --scope user
+claude plugin marketplace add <하네스 폴더>      # 컴퓨터에 한 번
+# 아래는 프로젝트 루트에서
+claude plugin install open-items@borry-claude-harness --scope local
+claude plugin install doc-gate@borry-claude-harness --scope local      # 선택
 ```
 
 | 플러그인 | 하는 일 |
@@ -97,6 +102,8 @@ claude plugin install doc-gate@borry-claude-harness --scope user
 - 패널과 질문 창은 **화면이 있어야** 그려진다. 화면이 없는 실행(`-p`, 백그라운드)에서도 도구는 호출된다 —
   `doc-gate`는 이때 아무것도 적용하지 않고 이유 한 줄만 돌려준다. `doc-gate`는 `Bash`로 하는 편집은 막지 못한다.
 - 설치돼 있지 않거나 꺼져 있으면 세션을 열 때 `selfcheck`가 플러그인마다 경고 한 줄을 낸다(2-6).
+- 하네스를 설치하지 않은 프로젝트에서 `open-items`를 쓰려면: 한 세션만이면 `claude --plugin-dir <하네스 폴더>\plugins\open-items`로 연다. 그 프로젝트에서 계속 쓰려면 위 `install` 명령을 그 프로젝트 루트에서 실행한다.
+- `--scope user`로는 일부러 설치하지 않는다. 그러면 하네스와 무관한 모든 세션에도 `open-items`의 계획 관문(열린 단계가 없으면 `Edit`·`Write` 거부)이 걸린다.
 - 자세한 동작은 각 폴더의 `README.md`(`plugins/open-items/`, `plugins/doc-gate/`)에 있다.
 
 ### 1-5. 프로젝트 루트에서 Claude Code를 열고 workspace trust를 수락한다

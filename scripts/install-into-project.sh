@@ -6,28 +6,34 @@
 # 하네스 폴더를 옆에 두고 다른 폴더에서 작업하면 이 셋이 전부 꺼진다(PJT4에서 실제로 발생).
 #
 # 사용법:
-#   sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트> [--force]
+#   sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트> [--force] [--no-plugins]
 #
 # - 이미 있는 파일은 덮어쓰지 않고 건너뛴다(--force를 주면 덮어씀).
 # - 프로젝트 전용 파일(INCIDENTS.md, SPEC.md 등)과 하네스 자체 이력(INCIDENTS.md, RUN_LOG.md, CHANGELOG.md, .git)은 복사하지 않는다.
 # - .claude/settings.json은 사용자가 이미 자기 설정을 갖고 있을 수 있으므로 --force 없이는 절대 덮어쓰지 않는다.
-# - plugins/(open-items, doc-gate)는 복사하지 않는다 — 끝에 출력되는 claude plugin 명령으로 사용자 설정에 따로 설치한다.
+# - plugins/(open-items, doc-gate)는 복사하지 않는다. open-items는 끝에서 `claude plugin install ... --scope local`로
+#   이 프로젝트에만 켠다(대상의 .claude/settings.local.json에 기록 — 커밋되지 않고 settings.json은 건드리지 않는다).
+#   claude가 없거나 마켓플레이스가 등록돼 있지 않거나 명령이 실패하면 설치기는 실패하지 않고 직접 할 명령을 출력한다.
+#   doc-gate는 자동으로 켜지 않는다(명령만 안내). --no-plugins 또는 환경변수 HARNESS_NO_PLUGINS=1이면 이 단계를 건너뛴다.
 # - 대상의 .gitignore는 고치지 않는다. .scratch/, OPEN_ITEMS/, logs/ 줄이 없으면 알리기만 한다.
 
 set -e
 
 FORCE=0
+NO_PLUGINS=0
+[ -n "$HARNESS_NO_PLUGINS" ] && NO_PLUGINS=1
 TARGET=""
 for arg in "$@"; do
   case "$arg" in
     --force) FORCE=1 ;;
+    --no-plugins) NO_PLUGINS=1 ;;
     -*) echo "알 수 없는 옵션: $arg" >&2; exit 2 ;;
     *) TARGET="$arg" ;;
   esac
 done
 
 if [ -z "$TARGET" ]; then
-  echo "사용법: install-into-project.sh <프로젝트 루트> [--force]" >&2
+  echo "사용법: install-into-project.sh <프로젝트 루트> [--force] [--no-plugins]" >&2
   exit 2
 fi
 
@@ -142,14 +148,38 @@ if [ -e "$TARGET/.claude/settings.json" ] && [ "$SKIPPED" -gt 0 ]; then
 fi
 echo
 echo "주의: 이 폴더의 workspace trust를 수락해야 permissions.allow(체크포인트 커밋 자동 실행), env 값, 서브에이전트 프런트매터 훅이 적용됩니다. 수락 전에는 체크포인트도 승인 프롬프트가 뜨고 훅은 조용히 건너뛰어집니다 (deny/ask는 즉시 적용)."
-# 플러그인은 프로젝트 파일이 아니라 사용자 설정에 설치되므로 복사되지 않는다. 설치 명령을 알린다.
-# (Windows에서는 claude가 읽을 수 있게 하네스 경로를 C:\ 형태로 바꿔 보여 준다.)
+# 플러그인은 프로젝트 파일이 아니라 claude 설정에 기록된다. open-items는 이 프로젝트에만 켠다(local 범위:
+# 대상의 .claude/settings.local.json — 커밋되지 않는다. project 범위는 claude가 settings.json을 통째로 다시 써서
+# 하네스 것과 달라지고 위의 비교 경고가 켜지므로 쓰지 않는다). doc-gate는 켜지 않고 명령만 알린다.
+# 실패해도 설치기는 실패하지 않는다. (Windows에서는 claude가 읽을 수 있게 경로를 드라이브 형태로 바꿔 보여 준다.)
 HARNESS_SHOWN=$(cygpath -w "$HARNESS" 2>/dev/null || echo "$HARNESS")
+TARGET_SHOWN=$(cygpath -w "$TARGET" 2>/dev/null || echo "$TARGET")
 echo
-echo "플러그인(선택, 사용자 설정에 설치 — Claude Code 2.1.287 이상): open-items(진행 상태 패널), doc-gate(지시 문서 수정 승인 창). 아래 명령을 한 번 실행하세요."
-echo "  claude plugin marketplace add \"$HARNESS_SHOWN\""
-echo "  claude plugin install open-items@borry-claude-harness --scope user"
-echo "  claude plugin install doc-gate@borry-claude-harness --scope user"
+echo "플러그인(Claude Code 2.1.287 이상)"
+if [ "$NO_PLUGINS" -eq 1 ]; then
+  echo "  --no-plugins: open-items를 켜지 않았습니다. 이 프로젝트에서 쓰려면 프로젝트 루트에서 직접 실행하세요."
+  PLUGIN_STATE=skipped
+elif ! command -v claude >/dev/null 2>&1; then
+  echo "  claude 명령을 찾지 못했습니다. open-items는 아직 켜지지 않았습니다."
+  PLUGIN_STATE=failed
+else
+  if PLUGIN_OUT=$(cd "$TARGET" && claude plugin install open-items@borry-claude-harness --scope local 2>&1); then
+    echo "  open-items: 이 프로젝트에 켰습니다(local 범위, .claude/settings.local.json)."
+    PLUGIN_STATE=ok
+  else
+    echo "  open-items: 켜지 못했습니다. open-items는 아직 켜지지 않았습니다. claude의 출력:"
+    printf '%s\n' "$PLUGIN_OUT" | sed 's/^/    /'
+    PLUGIN_STATE=failed
+  fi
+fi
+if [ "$PLUGIN_STATE" != "ok" ]; then
+  echo "  직접 하려면(마켓플레이스 등록은 컴퓨터에 한 번, 설치는 프로젝트마다):"
+  echo "    claude plugin marketplace add \"$HARNESS_SHOWN\"      # 또는 GitHub 저장소: borry345/borry-claude-harness"
+  echo "    cd \"$TARGET_SHOWN\""
+  echo "    claude plugin install open-items@borry-claude-harness --scope local"
+fi
+echo "  doc-gate(지시 문서 수정 승인 창)는 자동으로 켜지 않습니다. 필요하면 프로젝트 루트에서:"
+echo "    claude plugin install doc-gate@borry-claude-harness --scope local"
 
 # .gitignore에 있어야 할 줄. 스크립트는 대상의 .gitignore를 고치지 않고 빠진 줄만 알린다.
 MISSING_IGNORE=""
