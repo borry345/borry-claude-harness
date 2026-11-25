@@ -18,6 +18,9 @@ description: Claude Code 동작에 대한 실측·공식 문서 확인 기록. �
 - **하위 에이전트가 띄운 하위 에이전트를 기다릴 수 있다고 믿을 수 없다.** team-lead 안에서 tester를 `run_in_background: false`로 불러도 비동기로 바뀌었다(관측 2026-10-08). 그 뒤 판정까지 마친 적도, 판정이 빈 채로 돌아온 적도 있다. 원인이 중첩 자체인지 fork mode인지는 확정하지 못했다. 공식 안내는 "중첩 위임이 필요하면 메인 대화에서 연달아 호출하라"이다. 그래서 이 하네스는 에이전트가 다른 에이전트를 부르는 구조를 전제하지 않고, 모든 호출이 PM에서 나간다. PM이 tester를 포그라운드로 부르면 같은 턴에 보고가 돌아온다(확인 2026-10-08, fork mode가 꺼진 세션 한정).
 - **백그라운드 실행은 도구 목록을 한 번 더 거른다**(공식, 2026-10-15). 백그라운드 서브에이전트는 MCP 도구는 전부 유지하되 빌트인은 `Read`, `Grep`, `Glob`, `LSP`, `Bash`, `PowerShell`, `Edit`, `Write`, `NotebookEdit`, `WebFetch`, `WebSearch`, `TodoWrite`, `Skill`, `ToolSearch`, `EnterWorktree`, `ExitWorktree`, `Monitor`, `TaskStop`, `SendMessage`, `Artifact`(+보고용 `SubagentHandback`)만 남는다. 나머지는 `tools:`에 적어도 제거된다. `AskUserQuestion`·`Agent`·`ListAgents`가 빠지므로 백그라운드 서브에이전트는 사용자에게 직접 묻지 못한다.
 - **쓰는 프런트매터 필드**: `omitClaudeMd`(에이전트 6개 전부. 네이티브 경로에서 `CLAUDE.md`가 컨텍스트에 들어오지 않는 것을 실제 세션에서 확인, 2026-11-21. 우회 경로에서는 적용되지 않는다), `skills`(tester의 `baseline-handoff`만). **아직 쓰지 않는 필드**: `disallowedTools`(허용목록을 다시 쓰지 않고 특정 도구만 제거. 둘 다 설정하면 `disallowedTools`가 먼저 적용된 뒤 `tools`가 해석된다), `permissionMode`, `maxTurns`, `isolation: worktree`, `memory`, `hooks`, `background`(그 에이전트를 백그라운드에 고정), `effort`, `autoCompactWindow`, `mcpServers`, `model: inherit`. `skills:`는 이름을 적은 스킬의 전문이 주입되므로(공식) 전부 프리로드하면 스킬을 둔 목적과 어긋난다. 선택적으로만 쓴다.
+- **자동 모드에서 하위 에이전트의 보고는 `SubagentHandback` 도구로 전달된다**(공식, v2.1.271 이상. 실측 2026-11-25, 대화형). 이때 `SubagentStop`의 `last_assistant_message`와 `PostToolUse(Agent)`의 내용은 보고가 아니다. 플러그인 모듈의 `agent.report`는 `e.text`로 보고를 받는다 — 이 경로로 온 보고의 "확인하지 못한 것" 절을 플러그인이 읽었다.
+- **Agent 결과의 `totalTokens`는 마지막 요청 한 번의 값이다**(공식, 2026-11-25). 실행 전체의 합이 아니므로 비용으로 읽지 않는다.
+- **압축 뒤에도 기록 파일의 ID로 하위 에이전트를 재개할 수 있다**(실측 2026-11-25). 압축하면 PM의 목록에서 하위 에이전트가 사라지지만, `~/.claude/projects/<프로젝트>/<세션>/subagents/agent-<ID>.meta.json`의 ID로 `SendMessage`를 보내면 옛 맥락을 가진 채 재개된다. 짧게 답하라는 질문에 옛 최종 보고 전문이 다시 온 적이 있다(1회 관측).
 
 ## fork mode
 
@@ -41,6 +44,9 @@ description: Claude Code 동작에 대한 실측·공식 문서 확인 기록. �
 - **훅 입력의 `tool_response.originalFile`은 줄바꿈이 LF로 바뀌어 들어온다**(2026-11-20, 2.1.328, Windows). CRLF 파일을 덮어써도 `originalFile`에는 LF만 있다. 원본의 줄바꿈을 알려면 실행 전에 파일을 직접 읽어야 한다. 근거: `INCIDENTS.md` #2.
 - **에이전트별 경로 제한은 프런트매터 `hooks:`로 가능하다**(공식, 2026-10-15). `PreToolUse` 훅이 `tool_input.file_path`를 검사해 exit 2로 막으면 그 에이전트에만 적용된다. 도입은 보류이고 근거는 `DESIGN_NOTES.md` B1에 있다. 폴더 신뢰를 수락하기 전에는 에이전트는 돌지만 이 훅만 조용히 건너뛰어진다.
 - **도구 목록만으로는 "이 파일은 건드리지 마라"를 강제하지 못한다.** `Write`·`Edit`는 특정 파일로 제한되지 않는다. 파일 소유권은 프롬프트의 문구, team-lead의 사후 감지, PM의 `git diff --numstat`에 의존하는 소프트 제약이다.
+- **턴 종료(`Stop`) 훅은 모델을 돌려보낼 수 있다**(공식과 실측, 2026-11-25, `claude -p`와 대화형). 입력에 `last_assistant_message`, `transcript_path`, `stop_hook_active`가 온다. exit 2와 stderr, 또는 `{"decision":"block","reason"}`으로 돌려보낸다. 8번 연속으로 돌려보내면 무시된다. 사용자가 중단했거나 API 오류로 끝난 턴에는 불리지 않고, 알림으로 시작된 턴에는 불린다. 세션 기록 파일은 늦게 쓰일 수 있으므로 "이번 턴에 무엇을 했는가"를 기록 파일로 판정하지 않는다.
+- **`PreToolUse` 훅의 차단은 권한 규칙보다 먼저 평가된다**(공식과 실측, 2026-11-25). 훅이 막으면 모델은 훅의 문구를 받는다. 훅의 허용은 `deny` 규칙을 넘지 못한다.
+- **플러그인 모듈은 설정 훅 이벤트를 `classic.` 접두어로 받는다**(공식 plugins/mods/events와 실측, 2026-11-25). `classic.Stop`에서 `{ block }`을 돌려주면 모델이 돌려보내진다. 순서는 관리 훅, 모듈, 다른 설정 훅이고, 모듈이 `next` 없이 답하면 그 아래 훅은 돌지 않는다. 훅 자체의 시간 한도는 10초이고 실패와 초과는 건너뛴다. 조직이 Claude Code를 관리하는 환경에서는 사용자가 설치한 플러그인의 `classic.*` 훅이 돌지 않는다. 문서는 이 API를 초기 공개라고 적는다.
 
 ## 권한 규칙
 
@@ -69,4 +75,4 @@ description: Claude Code 동작에 대한 실측·공식 문서 확인 기록. �
 - sandbox(써 본 적 없음).
 - 무효 설정의 시작 경고(`Write(경로)` 규칙 등). 문서 근거만 있다.
 - 대화형 세션에서 신뢰 수락 전 훅의 실행 여부, 프런트매터 `hooks:`.
-- 압축 뒤 에이전트 재개. 압축하면 PM의 목록에서 하위 에이전트의 ID와 이름이 사라진다(2회 관측). 공식 문서는 기록 파일에 남은 ID로 `SendMessage`를 보내면 재개된다고 적는다. 대처는 `pm-session` 스킬에 있다.
+- 조직이 관리하는 환경에서의 플러그인 훅. 문서 근거만 있다.
