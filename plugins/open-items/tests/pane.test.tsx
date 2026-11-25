@@ -620,3 +620,381 @@ test('/open-items ends with the count and file, and "history" prints the last li
   expect(lines[19]).toContain('질문25?')
   expect(lines[20]).toBe('지난 기록 25건 → OPEN_ITEMS/history/2026-11-23-abcdef12.md')
 })
+
+// ---- Turn-end check ----
+
+type Judge = { calls: number; last?: Record<string, any>; below: Record<string, unknown> }
+
+// Stands in for the engine's model call; `reply` is what the model answers (text), or a function giving the whole result.
+function judge(on: unknown, reply: string | (() => unknown)): Judge {
+  const o = on as (e: string, h: (...a: any[]) => unknown) => void
+  const j: Judge = { calls: 0, below: {} }
+  // The bottom of the Stop chain: what the settings hooks beneath would answer.
+  o('classic.Stop', () => j.below)
+  o('model.complete', (_: unknown, e: Record<string, any>) => {
+    j.calls++
+    j.last = e
+    const r = typeof reply === 'function' ? reply() : { isAnswered: true, text: reply, usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }
+    return { value: r }
+  })
+  return j
+}
+
+const YES = '{"needs_decision": true, "question": "A로 갈까요?"}'
+const NO = '{"needs_decision": false, "question": ""}'
+const stop = ($: Engine, extra: Record<string, unknown> = {}) =>
+  $.classic.Stop({ stop_hook_active: false, last_assistant_message: '분석을 마쳤습니다. A로 갈까요?', ...extra } as never) as Promise<{ block?: string; additionalContext?: string[] }>
+const recorded = (w: { mem: Record<string, unknown> }): boolean | undefined => (w.mem.check as { isRecorded?: boolean } | undefined)?.isRecorded
+
+test('check: a reply that asks, with nothing recorded, is judged and sent back once', async ($, on) => {
+  world(on, emptyDoc())
+  const j = judge(on, YES)
+  const r = await stop($)
+  expect(j.calls).toBe(1)
+  expect(r.block).toBe('방금 답에 사용자 결정 요청이 있는데 결정 대기에 올리지 않았습니다: "A로 갈까요?". open_items의 ask로 올린 뒤 끝내세요. 결정 요청이 아니면 그대로 끝내세요.')
+  expect(j.last?.model).toBe('haiku')
+  expect(typeof j.last?.timeoutMs).toBe('number')
+  expect(String(j.last?.prompt)).toBe('<assistant_message>\n분석을 마쳤습니다. A로 갈까요?\n</assistant_message>')
+  expect(String(j.last?.system)).toContain('needs_decision')
+})
+
+test('check: only the last 1500 characters reach the judge', async ($, on) => {
+  world(on, emptyDoc())
+  const j = judge(on, NO)
+  await stop($, { last_assistant_message: `${'가'.repeat(2000)}끝` })
+  expect(String(j.last?.prompt)).toBe(`<assistant_message>\n${'가'.repeat(1499)}끝\n</assistant_message>`)
+})
+
+test('check: a verdict of no passes, returning what the hooks beneath returned', async ($, on) => {
+  world(on, emptyDoc())
+  judge(on, NO).below = { additionalContext: ['아래 훅'] }
+  const r = await stop($)
+  expect(r.block).toBeUndefined()
+  expect(r.additionalContext).toEqual(['아래 훅'])
+})
+
+test('check: a block from a hook beneath is left as it is, and no model call is made', async ($, on) => {
+  world(on, emptyDoc())
+  const j = judge(on, YES)
+  j.below = { block: '다른 훅의 이유' }
+  const r = await stop($)
+  expect(r.block).toBe('다른 훅의 이유')
+  expect(j.calls).toBe(0)
+})
+
+test('check: our block keeps what the hooks beneath returned', async ($, on) => {
+  world(on, emptyDoc())
+  judge(on, YES).below = { additionalContext: ['아래 훅'] }
+  const r = await stop($)
+  expect(r.block).toContain('A로 갈까요?')
+  expect(r.additionalContext).toEqual(['아래 훅'])
+})
+
+test('check: ask recorded by the tool this turn means no model call', async ($, on) => {
+  world(on, emptyDoc())
+  const j = judge(on, YES)
+  await call($, { ask: 'A로 갈까요?' })
+  const r = await stop($)
+  expect(r.block).toBeUndefined()
+  expect(j.calls).toBe(0)
+})
+
+test('check: AskUserQuestion this turn means no model call', async ($, on) => {
+  world(on, emptyDoc())
+  const j = judge(on, YES)
+  tools(on)
+  await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: 'B로 갈까요?', header: 'B', options: [], multiSelect: false }] } as never)
+  const r = await stop($)
+  expect(r.block).toBeUndefined()
+  expect(j.calls).toBe(0)
+})
+
+test('check: a tool call without ask, or with an empty ask, is judged', async ($, on) => {
+  world(on, emptyDoc())
+  const j = judge(on, YES)
+  await call($, { focus: '집안일' })
+  await call($, { ask: '  ' })
+  const r = await stop($)
+  expect(j.calls).toBe(1)
+  expect(r.block).toContain('A로 갈까요?')
+})
+
+test('check: a subagent recording its own ask does not count for the main turn', async ($, on) => {
+  world(on, emptyDoc())
+  const j = judge(on, YES)
+  await agentCall($, 'ag1', { ask: '서브 질문?' })
+  const r = await stop($)
+  expect(j.calls).toBe(1)
+  expect(r.block).toBeDefined()
+})
+
+test('check: a subagent stop, a continued stop and an empty reply never call the model', async ($, on) => {
+  world(on, emptyDoc())
+  const j = judge(on, YES)
+  expect((await stop($, { agent_id: 'ag1' })).block).toBeUndefined()
+  expect((await stop($, { stop_hook_active: true })).block).toBeUndefined()
+  expect((await stop($, { last_assistant_message: '  \n' })).block).toBeUndefined()
+  expect((await stop($, { last_assistant_message: undefined })).block).toBeUndefined()
+  expect(j.calls).toBe(0)
+})
+
+test('check: a failed, cut-off, garbled or non-boolean judge lets the turn end', async ($, on) => {
+  world(on, emptyDoc())
+  let reply: unknown = {}
+  const j = judge(on, () => reply)
+  const cases = [
+    { isAnswered: false, reason: 'api-error', usage: {} },
+    { isAnswered: false, reason: 'aborted', usage: {} },
+    { isAnswered: true, text: '모르겠습니다', usage: {} },
+    { isAnswered: true, text: '{"needs_decision": "yes", "question": "x"}', usage: {} },
+    { isAnswered: true, text: '{"needs_decision": 1}', usage: {} },
+    { isAnswered: true, text: '{"question": "x"}', usage: {} },
+    { isAnswered: true, text: '{not json}', usage: {} },
+    { isAnswered: true, text: '[true]', usage: {} },
+  ]
+  for (const r of cases) {
+    reply = r
+    expect((await stop($)).block).toBeUndefined()
+  }
+  expect(j.calls).toBe(cases.length)
+})
+
+test('check: a model call that throws lets the turn end', async ($, on) => {
+  world(on, emptyDoc())
+  judge(on, () => {
+    throw new Error('boom')
+  })
+  expect((await stop($)).block).toBeUndefined()
+})
+
+test('check: a JSON verdict inside a code fence is read, its question on one line', async ($, on) => {
+  world(on, emptyDoc())
+  judge(on, '```json\n{"needs_decision": true, "question": "  A로\\n 갈까요?  "}\n```')
+  expect((await stop($)).block).toContain('"A로 갈까요?"')
+})
+
+test('check: the flag resets at the next prompt that starts a turn, not at one delivered into a running turn', async ($, on) => {
+  const w = world(on, emptyDoc())
+  const j = judge(on, YES)
+  await call($, { ask: 'A로 갈까요?' })
+  await $.prompt.submit({ text: '실행 중에 보냄', wait: false, origin: { kind: 'composer' }, turnId: 't1' } as never)
+  expect(recorded(w)).toBe(true)
+  expect((await stop($)).block).toBeUndefined()
+  expect(j.calls).toBe(0)
+  await ask($, '다음 질문')
+  expect(recorded(w)).toBe(false)
+  expect((await stop($)).block).toBeDefined()
+  expect(j.calls).toBe(1)
+})
+
+test('check: after a block, a turn that records says nothing at the next prompt', async ($, on) => {
+  world(on, emptyDoc())
+  judge(on, YES)
+  expect((await stop($)).block).toBeDefined()
+  // the continued turn: same turn, no prompt.submit; the model records and stops again
+  await call($, { ask: 'A로 갈까요?' })
+  expect((await stop($, { stop_hook_active: true })).block).toBeUndefined()
+  expect(((await ask($, '네')).context ?? []).join(' ')).not.toContain('[결정 대기 누락]')
+})
+
+test('check: after a block, a turn that still recorded nothing gets one line at the next prompt, once', async ($, on) => {
+  world(on, emptyDoc())
+  judge(on, YES)
+  expect((await stop($)).block).toBeDefined()
+  expect((await stop($, { stop_hook_active: true })).block).toBeUndefined()
+  const r = await ask($, '네')
+  expect(r.context).toEqual(['[결정 대기 누락] 지난 답의 결정 요청이 결정 대기에 올라가지 않았습니다: "A로 갈까요?". open_items의 ask로 올리세요.'])
+  expect((await ask($, '또')).context ?? []).toEqual([])
+})
+
+test('check: a verdict of no leaves no note for the next prompt', async ($, on) => {
+  world(on, emptyDoc())
+  judge(on, NO)
+  await stop($)
+  expect((await ask($, '네')).context ?? []).toEqual([])
+})
+
+// ---- Pending decisions are shown to the judge ----
+
+const PENDING_NOTE = 'The user message may also hold <pending_decisions>'
+const withPending = (...t: string[]): Doc => ({ ...emptyDoc(), decisions: t })
+
+test('check: pending decisions reach the judge prompt, and a system paragraph says what to do with them', async ($, on) => {
+  world(on, withPending('A로 갈까요?', 'B를 지워도 될까요?'))
+  const j = judge(on, NO)
+  await stop($, { last_assistant_message: '기다리는 결정 2건이 있습니다.' })
+  expect(String(j.last?.prompt)).toBe('<pending_decisions>\n- A로 갈까요?\n- B를 지워도 될까요?\n</pending_decisions>\n<assistant_message>\n기다리는 결정 2건이 있습니다.\n</assistant_message>')
+  expect(String(j.last?.system)).toContain(PENDING_NOTE)
+  expect(String(j.last?.system)).toContain('needs_decision = true only for such a request')
+})
+
+test('check: with no pending decision the prompt and system are exactly as measured', async ($, on) => {
+  world(on, emptyDoc())
+  const j = judge(on, NO)
+  await stop($)
+  expect(String(j.last?.prompt)).toBe('<assistant_message>\n분석을 마쳤습니다. A로 갈까요?\n</assistant_message>')
+  expect(String(j.last?.system)).not.toContain('pending_decisions')
+})
+
+test('check: a reply that only restates pending decisions is not sent back; a new question beside them is', async ($, on) => {
+  world(on, withPending('A로 갈까요?'))
+  let verdict = NO
+  const j = judge(on, () => ({ isAnswered: true, text: verdict, usage: {} }))
+  expect((await stop($, { last_assistant_message: '기다리는 결정 1건(A로 갈까요?)에 답해 주세요.' })).block).toBeUndefined()
+  verdict = '{"needs_decision": true, "question": "C를 배포할까요?"}'
+  const r = await stop($, { last_assistant_message: 'A는 대기 중입니다. 그리고 C를 배포할까요?' })
+  expect(r.block).toContain('"C를 배포할까요?"')
+  expect(String(j.last?.prompt)).toContain('- A로 갈까요?')
+  expect(String(j.last?.prompt)).toContain('C를 배포할까요?')
+})
+
+test('check: the pending list is capped in count and length', async ($, on) => {
+  world(on, withPending(...Array.from({ length: 12 }, (_, i) => `결정${i + 1} ${'가'.repeat(200)}`)))
+  const j = judge(on, NO)
+  await stop($)
+  const lines = String(j.last?.prompt).split('\n').filter(l => l.startsWith('- '))
+  expect(lines.length).toBe(11)
+  expect(lines[0]?.length).toBe(2 + 120)
+  expect(lines[10]).toBe('- (+2 more)')
+})
+
+test('check: an unreadable list is judged without the pending part', async ($, on) => {
+  const w = world(on, withPending('A로 갈까요?'))
+  const j = judge(on, NO)
+  w.breakRead()
+  await stop($)
+  expect(j.calls).toBe(1)
+  expect(String(j.last?.prompt)).toBe('<assistant_message>\n분석을 마쳤습니다. A로 갈까요?\n</assistant_message>')
+})
+
+// ---- Unverified items of a subagent's report ----
+
+const report = ($: Engine, text: string, extra: Record<string, unknown> = {}) =>
+  $.agent.report({ agentId: 'ag1xyz999', subagentType: 'general-purpose', provider: { plugin: 'engine', tier: 'core' }, status: 'completed', text, ...extra } as never) as Promise<{ text?: string }>
+const REPORT = '끝냈습니다.\n\n## Unverified\n- 설치된 범위 로딩\n- 관리형 환경\n'
+const NOTE_BLOCK = '하위 에이전트 ag1xyz의 보고에 확인하지 못한 항목이 2건 있습니다(설치된 범위 로딩 / 관리형 환경…). 항목마다 직접 확인하거나, 사용자에게 넘기거나, 감수한다고 적어 open_items에 올린 뒤 끝내세요.'
+// The bottom of the report chain: the engine delivers the text as it came.
+const reports = (on: unknown) => (on as (e: string, h: (...a: any[]) => unknown) => void)('agent.report', (_: unknown, e: { text: string }) => ({ text: e.text }))
+
+test('report: a report with unverified items passes through unchanged and leaves a note; the next stop blocks once, naming them', async ($, on) => {
+  world(on, emptyDoc())
+  const j = judge(on, NO)
+  reports(on)
+  const out = await report($, REPORT)
+  expect(out.text).toBe(REPORT)
+  const r = await stop($)
+  expect(r.block).toBe(NOTE_BLOCK)
+  expect(j.calls).toBe(1) // the decision judge still runs; the note itself needs no model
+  expect((await stop($, { stop_hook_active: true })).block).toBeUndefined()
+  // the same note does not block again, in a later turn either
+  await ask($, '네')
+  expect((await stop($)).block).toBeUndefined()
+})
+
+test('report: a note blocks without any model call when the reply recorded a decision', async ($, on) => {
+  world(on, emptyDoc())
+  const j = judge(on, YES)
+  reports(on)
+  await call($, { ask: 'A로 갈까요?' }) // recorded this turn, then the report arrives
+  await report($, REPORT)
+  const r = await stop($)
+  expect(r.block).toBe(NOTE_BLOCK)
+  expect(j.calls).toBe(0)
+})
+
+test('report: a note and a decision request give one block carrying both messages', async ($, on) => {
+  world(on, emptyDoc())
+  judge(on, YES)
+  reports(on)
+  await report($, REPORT)
+  const r = await stop($)
+  expect(r.block).toBe(`${NOTE_BLOCK}\n방금 답에 사용자 결정 요청이 있는데 결정 대기에 올리지 않았습니다: "A로 갈까요?". open_items의 ask로 올린 뒤 끝내세요. 결정 요청이 아니면 그대로 끝내세요.`)
+})
+
+test('report: plan, add, ask or defer by the main thread clears the note; done, answered, show and an agent do not', async ($, on) => {
+  world(on, setPlan(emptyDoc(), OUTLINE))
+  judge(on, NO)
+  reports(on)
+  for (const field of [{ show: true }, { done: '1.1' }, { answered: '1' }]) {
+    await report($, REPORT)
+    await call($, field)
+    expect((await stop($)).block).toBe(NOTE_BLOCK)
+    await ask($, '다음') // clears the told note
+  }
+  await report($, REPORT)
+  await agentCall($, 'ag1', { plan: '서브 계획' })
+  expect((await stop($)).block).toBe(NOTE_BLOCK)
+  await ask($, '다음')
+  for (const field of [{ plan: '새 계획' }, { add: '새 단계' }, { ask: '질문?' }, { defer: '나중에' }]) {
+    await report($, REPORT)
+    await call($, field)
+    expect((await stop($)).block).toBeUndefined()
+  }
+})
+
+test('report: a report with no section, an empty or "none" section, or one for another agent makes no note', async ($, on) => {
+  const w = world(on, emptyDoc())
+  judge(on, NO)
+  reports(on)
+  await report($, '끝냈습니다.')
+  await report($, '## Unverified\n- none\n')
+  await report($, '## 확신하지 못하는 것\n\n## 다음\n- x\n')
+  await report($, REPORT, { parentAgentId: 'parent1' })
+  expect(((w.mem.check ?? { reports: [] }) as { reports?: unknown[] }).reports ?? []).toEqual([])
+  expect((await stop($)).block).toBeUndefined()
+})
+
+test('report: several agents give one message listing them; one agent twice keeps its newest note', async ($, on) => {
+  world(on, emptyDoc())
+  judge(on, NO)
+  reports(on)
+  await report($, REPORT)
+  await report($, '## 미확인\n- 하나\n', { agentId: 'bbbccc111' })
+  await report($, '## 미확인\n- 하나\n- 둘\n- 셋\n', { agentId: 'bbbccc111' })
+  const r = await stop($)
+  expect(r.block).toBe('하위 에이전트 보고에 확인하지 못한 항목이 있습니다: ag1xyz 2건(설치된 범위 로딩…), bbbccc 3건(하나…). 항목마다 직접 확인하거나, 사용자에게 넘기거나, 감수한다고 적어 open_items에 올린 뒤 끝내세요.')
+})
+
+test('report: a note told but still not on the board gets one line at the next prompt; a note told and then cleared gets none', async ($, on) => {
+  world(on, emptyDoc())
+  judge(on, NO)
+  reports(on)
+  await report($, REPORT)
+  expect((await stop($)).block).toBe(NOTE_BLOCK)
+  const r = await ask($, '네')
+  expect(r.context?.join('\n')).toContain('[확인 못한 항목 미처리] 하위 에이전트 ag1xyz 2건')
+  expect((await ask($, '또')).context?.join('\n') ?? '').not.toContain('[확인 못한 항목 미처리]')
+  await report($, REPORT)
+  expect((await stop($)).block).toBe(NOTE_BLOCK)
+  await call($, { add: '확인 항목 처리' })
+  expect((await ask($, '네')).context?.join('\n') ?? '').not.toContain('[확인 못한 항목 미처리]')
+})
+
+test('report: a note that was not told yet survives the next prompt', async ($, on) => {
+  world(on, emptyDoc())
+  judge(on, NO)
+  reports(on)
+  await report($, REPORT)
+  await ask($, '다른 이야기')
+  expect((await stop($)).block).toBe(NOTE_BLOCK)
+})
+
+test('report: a subagent stop never blocks on a note', async ($, on) => {
+  world(on, emptyDoc())
+  judge(on, NO)
+  reports(on)
+  await report($, REPORT)
+  expect((await stop($, { agent_id: 'ag1' })).block).toBeUndefined()
+})
+
+test('report: a report that arrives while the judge runs is still caught by that stop', async ($, on) => {
+  world(on, emptyDoc())
+  reports(on)
+  const o = on as (e: string, h: (...a: any[]) => unknown) => void
+  o('classic.Stop', () => ({}))
+  o('model.complete', async () => {
+    await report($, REPORT)
+    return { value: { isAnswered: true, text: NO, usage: {} } }
+  })
+  expect((await stop($)).block).toBe(NOTE_BLOCK)
+})

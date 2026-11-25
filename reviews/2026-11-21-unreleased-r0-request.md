@@ -38,7 +38,7 @@
 
 기준은 태그 `v0.2.3`이고, 범위는 `849a5e8`부터 `HEAD`까지다. 푸시하지 않았다.
 `git diff v0.2.3..HEAD`로 본다(파일 약 50개). 변경 요약은 `CHANGELOG.md`의 `[Unreleased]` 전체다.
-구성은 `.claude/settings.json`(훅 이벤트 일곱 가지), `scripts/`(훅·린트·`incidents.py`·설치 스크립트), `plugins/open-items`,
+구성은 `.claude/settings.json`(훅 이벤트 다섯 가지, 모드 일곱 개), `scripts/`(훅·린트·`incidents.py`·설치 스크립트), `plugins/open-items`,
 `plugins/doc-gate`, `.claude-plugin/marketplace.json`, `.claude/skills/`(12개), `.claude/agents/`(6개), 지시 문서, `README.md`다.
 `permissions.deny`의 `Edit(...)` 일곱 줄(`CLAUDE.md`, `HANDOFF.md`, `ORCHESTRATION.md`, `CODING_GUIDE.md`, `.claude/settings.json`,
 `.claude/agents/**`, `.claude/skills/**`)은 이 요청서와 같은 커밋에 들어 있다. 이 규칙이 켜진 폴더에서는 `doc-gate` 플러그인이 없으면 에이전트가 지시 문서를 고칠 길이 없다.
@@ -69,7 +69,7 @@
 - 절을 가리키는 참조 36곳을 마크다운 링크로 바꿨고 린트가 깨진 링크를 오류로 잡는다. 목록의 항목은 링크의 목적지가 될 수 없어 항목의 이름을 따옴표로 적었다(3곳 — 순서가 바뀌어도 틀리지 않지만 린트가 검사하지는 못한다). 굵은 글씨 소제목을 가리키던 2곳은 제목으로 올려 링크로 바꿨다. 린트는 뜻의 모순을 잡지 못한다 — 고치기 전의 자료에서 사람이 찾은 17건 가운데 린트 3건, 공식 도구 7건이었고 서로 거의 겹치지 않았다.
 - `open-items`의 패널 누르기(열고 닫기, 직접 완료 체크, 누른 직후 다시 그려짐, 누른 것이 모델에게 전해짐)는 사용자가 실제 터미널에서 확인했다(2026-11-24). 그때 나온 결함 둘(체크한 줄이 접혀 사라져 다시 누를 수 없음, 계획 글 맨 앞의 `+`·`-`·`*`가 잘림)을 고쳤고, 고친 뒤에도 사용자가 화면에서 다시 확인했다. 계획 관문은 `Edit`·`Write`·`NotebookEdit`·`Agent`만 막고 셸 명령은 막지 않는다. PM이 글로 물은 결정을 스스로 올리게 하는 강제는 없다(관문으로 목록이 차 있으면 알림이 매번 나가므로 먼저 지켜보기로 했다).
 - `open-items`의 에이전트별 목록과 지난 기록은 실제 세션에서 파일로만 확인했다(하위 에이전트의 목록이 따로 생기고 PM의 계획이 그대로인 것, 답한 결정이 답과 함께 남는 것). 패널의 에이전트 줄과 지난 기록 줄, 세션이 끝날 때의 정리(`/clear`, 종료)는 실제 화면에서 확인하지 않았다. `$.fs`에 삭제가 없어 정리는 파일을 비우는 것이고 빈 파일이 남는다. `open-items`는 하네스를 설치한 프로젝트에만 켠다(설치기가 `--scope local`로 켬, 사용자 결정). 마켓플레이스가 폴더 원본이라 저장소 폴더를 직접 읽으므로, 켜진 프로젝트에는 작업 중인 버전이 그대로 적용된다. 세션 시작 검사는 프로젝트의 `settings.local.json`, `settings.json`, 사용자 설정의 `enabledPlugins`를 차례로 읽어 "이 프로젝트에 켜져 있는가"를 본다. Claude Code가 실제로 어느 파일을 먼저 따르는지는 확인하지 않았고, `--plugin-dir`로 연 세션은 구분하지 못해 같은 경고가 나온다.
-- `stop-check`(Stop 훅)은 `claude -p`에서만 쟀다. 대화형 세션에서 Stop이 같은 입력으로 발화하는지, 돌려보낸 문구가 모델에 닿는지는 미확인이다. 판정은 작은 모델이라 틀릴 수 있다(결정 요청이 아닌 답 54개 중 1개를 잘못 잡았고, 표본이 작아 95% 구간은 0.3~10%). `open-items` 플러그인이 세션에 있는지는 세션 기록의 항목으로 판단하므로, 기록 형식이 바뀌면 조용히 통과한다. 판정이 도는 턴은 약 2초, 돌려보내는 턴은 약 5초가 더 걸린다.
+- 글로 물은 결정을 기록하게 하는 턴 종료 검사는 하네스의 훅에서 `open-items` 플러그인으로 옮겼다(플러그인 모듈의 `classic.Stop`). `claude -p`에서만 쟀고 대화형 세션은 미확인이다. 판정은 작은 모델이라 틀릴 수 있다(결정 요청이 아닌 답 54개 중 1개를 잘못 잡았고, 표본이 작아 95% 구간은 0.3~10%). 판정이 도는 턴은 약 1초, 돌려보내는 턴은 약 4.5초가 더 걸린다. 공식 문서에 따르면 조직이 Claude Code를 관리하는 환경(관리 설정, 팀·기업 로그인)에서는 사용자가 설치한 플러그인의 `classic.*` 훅이 돌지 않는다 — 그런 환경에서는 계획 관문만 돌고 이 검사는 빠진다. 플러그인 API는 문서가 "초기 공개이며 버전마다 바뀐다"고 적는다. 하위 에이전트 보고의 "확인하지 못한 것" 절을 읽어 PM이 목록에 올리지 않고 끝내려 하면 한 번 돌려보내는 검사도 같은 플러그인에 있다 — 무언가 올렸는지만 보고 항목마다 처리했는지는 보지 못하며, 절 제목이 다르면 지나간다. 자동 모드(보고가 `SubagentHandback`으로 전달되는 경우)는 `claude -p`로 재현되지 않아 대화형 세션에서만 확인할 수 있다.
 - `claude-code-facts` 스킬은 경위를 빼고 주제별로 다시 썼다(본문 149줄 → 67줄, 사실은 빼지 않음). 공식 문서에 그대로 있는 내용의 인용은 남아 있다. 문서에 없거나 문서와 달랐던 것만 남기는 정리는 하지 않았다.
 - 줄바꿈 훅을 없앴으므로 작업 폴더에는 CRLF 파일과 LF 파일이 섞인다. 저장소 안은 `.gitattributes`가 LF로 통일한다(임시 프로젝트의 실제 세션에서 확인).
 - 옛 `RUN_LOG.md`를 에이전트가 읽지 못하므로, 다른 문서에 남은 "`RUN_LOG.md` <날짜> 항목" 같은 출처 표기는 사람만 따라가 볼 수 있다. 이름 셋(`INCIDENTS.md`, `incidents`, `claude-code-facts`)은 요청서를 쓴 뒤에 바꿨다.
@@ -81,11 +81,11 @@
 |---|---|
 | 변경 전체 | `git diff v0.2.3..HEAD`, `git log --oneline v0.2.3..HEAD` |
 | 변경 요약 | `CHANGELOG.md` `[Unreleased]` |
-| 테스트 | `scripts/test-harness-hook.py` 423건, `scripts/test-incidents.py` 23건, `scripts/test-split-doc.py` 45건, `plugins/open-items` 61건, `plugins/doc-gate` 28건. 린트 통과(`python scripts/lint-harness.py`) |
+| 테스트 | `scripts/test-harness-hook.py` 376건, `scripts/test-incidents.py` 58건, `scripts/test-split-doc.py` 45건, `plugins/open-items` 99건, `plugins/doc-gate` 28건. 린트 통과(`python scripts/lint-harness.py`) |
 | 훅 연결 | `.claude/settings.json`의 `hooks` 블록, 구현은 `scripts/harness-hook.py` |
 | 플러그인 | `plugins/open-items/README.md`, `plugins/doc-gate/README.md`, `.claude-plugin/marketplace.json` |
 | 실측 기록 | `.claude/skills/claude-code-facts/SKILL.md` |
-| 공식 문서 | hooks: https://code.claude.com/docs/en/hooks · settings: https://code.claude.com/docs/en/settings · permissions: https://code.claude.com/docs/en/permissions · skills: https://code.claude.com/docs/en/skills · sub-agents: https://code.claude.com/docs/en/sub-agents · plugins: https://code.claude.com/docs/en/plugins |
+| 공식 문서(훅·플러그인은 실험이 아니라 이 문서들로 대조해 달라 — 사용자 지시) | 플러그인: https://code.claude.com/docs/en/plugins/components · https://code.claude.com/docs/en/plugins/loading · https://code.claude.com/docs/en/plugins/manifest-reference · 플러그인 모듈 API: https://code.claude.com/docs/en/plugins/mods/events · https://code.claude.com/docs/en/plugins/mods/api · https://code.claude.com/docs/en/plugins/mods/reference · https://code.claude.com/docs/en/plugins/mods/admin · headless: https://code.claude.com/docs/en/headless · hooks: https://code.claude.com/docs/en/hooks · settings: https://code.claude.com/docs/en/settings · permissions: https://code.claude.com/docs/en/permissions · skills: https://code.claude.com/docs/en/skills · sub-agents: https://code.claude.com/docs/en/sub-agents · plugins: https://code.claude.com/docs/en/plugins |
 | 검증 방법론 | `.claude/skills/claude-code-facts/SKILL.md` "공식 문서 인용의 검증 방법" |
 
 ## 6. 절차 상기

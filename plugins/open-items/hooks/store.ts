@@ -944,3 +944,144 @@ export function resolveAdopt(stems: readonly string[], key: string): string | un
   if (k === '') return undefined
   return stems.find(s => s === k) ?? stems.find(s => s.endsWith(`-${k}`) && k.length >= 4)
 }
+
+// ---- Turn-end check: a decision request in the final reply that was not recorded ----
+
+// What the check remembers: this turn recorded a decision (tool `ask` or AskUserQuestion), and the
+// question of a block that was issued and not yet reported on.
+// `reports`: subagent reports that listed unverified items and are not yet dealt with (see unverifiedItems).
+export type ReportNote = { label: string; count: number; items: string[]; isTold: boolean }
+export type Check = { isRecorded: boolean; asked: string | null; reports: ReportNote[] }
+export const CHECK_EMPTY: Check = { isRecorded: false, asked: null, reports: [] }
+// A state value written before `reports` existed has none.
+export const reportsOf = (c: { reports?: ReportNote[] }): ReportNote[] => c.reports ?? []
+
+export const JUDGE_MODEL = 'haiku'
+export const JUDGE_TAIL = 1500 // characters of the reply the judge sees
+export const JUDGE_TIMEOUT_MS = 15000
+export const JUDGE_MAX_TOKENS = 150
+
+// Measured with haiku: 1 false positive in 54 negatives, no certain positive missed.
+export const JUDGE_SYSTEM =
+  'You judge one message that an AI assistant wrote to a user (usually Korean). ' +
+  'Decide whether the assistant is, at the end of this message, stopped and waiting for the user: it has put to the user a question, a request for approval/confirmation, or a choice among options, and needs the answer before it can continue that item. The request can be anywhere in the message (for example a "decision needed" section followed by status notes).\n' +
+  'needs_decision = true only for such a request the assistant is waiting on now.\n' +
+  'needs_decision = false for: informational reports and explanations; rhetorical questions; the assistant continuing or proceeding anyway; passive availability or invitations to object ("tell me if you disagree", "말씀 주세요", "let me know when you decide", "이의 있으면 말씀해 주세요"); optional offers ("원하시면 …", "if you want I can …"); notes asking the user to check, run or test something later; questions the assistant says it will ask in a future step.\n' +
+  'Reply with JSON only, no prose: {"needs_decision": true|false, "question": "<the pending question in at most 20 words, or empty>"}'
+
+// Added to the system prompt only while decisions are pending; the measured text above stays as it was.
+export const JUDGE_PENDING_NOTE =
+  'The user message may also hold <pending_decisions>: questions the assistant has already put on its waiting list. ' +
+  'If the assistant message only restates, summarises, lists or waits on decisions that are already in that list, needs_decision = false. ' +
+  'If it asks the user something that is not covered by that list, needs_decision = true as above.'
+export const PENDING_MAX = 10 // decisions shown to the judge
+export const PENDING_CHARS = 120 // characters of each
+
+export const judgeSystem = (pending: readonly string[]): string => (pending.length === 0 ? JUDGE_SYSTEM : `${JUDGE_SYSTEM}\n${JUDGE_PENDING_NOTE}`)
+
+export function judgePrompt(reply: string, pending: readonly string[] = []): string {
+  const msg = `<assistant_message>\n${reply.slice(-JUDGE_TAIL)}\n</assistant_message>`
+  if (pending.length === 0) return msg
+  const shown = pending.slice(0, PENDING_MAX).map(t => `- ${oneLine(t).slice(0, PENDING_CHARS)}`)
+  const more = pending.length > PENDING_MAX ? [`- (+${pending.length - PENDING_MAX} more)`] : []
+  return `<pending_decisions>\n${[...shown, ...more].join('\n')}\n</pending_decisions>\n${msg}`
+}
+
+// Whether the check should spend a model call: a main-thread stop that is not itself the
+// continuation of a block, with a reply, and nothing recorded this turn.
+export function shouldJudge(e: { agent_id?: string; stop_hook_active?: boolean; last_assistant_message?: string }, c: Check): boolean {
+  if (e.agent_id !== undefined || e.stop_hook_active === true || c.isRecorded) return false
+  return (e.last_assistant_message ?? '').trim() !== ''
+}
+
+// The judge's verdict from its reply text; null for anything unreadable or not a boolean.
+export function parseVerdict(text: string): { needs: boolean; question: string } | null {
+  const m = /\{[\s\S]*\}/.exec(text)
+  if (m === null) return null
+  try {
+    const v: unknown = JSON.parse(m[0])
+    if (typeof v !== 'object' || v === null) return null
+    const o = v as Record<string, unknown>
+    if (typeof o.needs_decision !== 'boolean') return null
+    return { needs: o.needs_decision, question: typeof o.question === 'string' ? oneLine(o.question).slice(0, 150) : '' }
+  } catch {
+    return null
+  }
+}
+
+export const blockMessage = (q: string): string =>
+  `방금 답에 사용자 결정 요청이 있는데 결정 대기에 올리지 않았습니다: "${q}". open_items의 ask로 올린 뒤 끝내세요. 결정 요청이 아니면 그대로 끝내세요.`
+
+// At the next prompt: the one line when the turn that was sent back still recorded nothing.
+export const lateLine = (c: Check): string | null =>
+  c.asked !== null && !c.isRecorded ? `[결정 대기 누락] 지난 답의 결정 요청이 결정 대기에 올라가지 않았습니다: "${c.asked}". open_items의 ask로 올리세요.` : null
+
+// ---- Unverified items in a subagent's report ----
+
+const UNVERIFIED = /^(unverified|not verified|확신하지 못하는 것|확인하지 못한 것|미확인|미검증)/i
+const NO_ITEMS = /^(none|n\/a|nothing|없음|없습니다|해당 없음|해당 사항 없음)[.\s]*$/i
+const HEADING = /^\s{0,3}#{1,6}\s/
+const BOLD_LEAD = /^\s{0,3}(\*\*|__)\S.*(\*\*|__)[:：]?\s*$/
+const RULE = /^\s*(-{3,}|\*{3,}|_{3,})\s*$/
+const LIST_ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*\S)\s*$/
+
+// The top-level list items under an "unverified" heading (or bold lead-in line) of a report, in order;
+// [] when there is no such section, it has no list, or its only item says there is nothing.
+export function unverifiedItems(text: string): string[] {
+  const lines = text.split(/\r?\n/)
+  const startOf = (l: string): boolean => {
+    const m = /^\s{0,3}(#{1,6}\s+)?(\*\*|__)?\s*(\d+[.)]\s*)?(.*)$/.exec(l)
+    if (m === null) return false
+    const isHead = m[1] !== undefined
+    const isBold = m[2] !== undefined && BOLD_LEAD.test(l)
+    return (isHead || isBold) && UNVERIFIED.test((m[4] ?? '').replace(/^(\*\*|__)\s*/, ''))
+  }
+  const from = lines.findIndex(startOf)
+  if (from < 0) return []
+  const items: string[] = []
+  let base = -1
+  let isFence = false
+  for (const l of lines.slice(from + 1)) {
+    if (/^\s*```/.test(l)) {
+      isFence = !isFence
+      continue
+    }
+    if (isFence) continue
+    if (HEADING.test(l) || BOLD_LEAD.test(l) || RULE.test(l)) break
+    const m = LIST_ITEM.exec(l)
+    if (m === null) continue
+    const indent = (m[1] ?? '').length
+    if (base < 0) base = indent
+    if (indent <= base) items.push(oneLine((m[3] ?? '').replace(/\*\*|__/g, '')))
+  }
+  return items.every(i => NO_ITEMS.test(i)) ? [] : items
+}
+
+// A note for a report with unverified items; null when it has none.
+export function reportNote(label: string, text: string): ReportNote | null {
+  const items = unverifiedItems(text)
+  return items.length === 0 ? null : { label, count: items.length, items: items.slice(0, 3).map(i => i.slice(0, 40)), isTold: false }
+}
+
+// One note per agent: a newer report of the same agent replaces its note.
+export const addReport = (notes: readonly ReportNote[], n: ReportNote): ReportNote[] => [...notes.filter(x => x.label !== n.label), n]
+
+const REPORT_TAIL = '항목마다 직접 확인하거나, 사용자에게 넘기거나, 감수한다고 적어 open_items에 올린 뒤 끝내세요.'
+
+// The block text for notes not yet told (capped); '' when there is none.
+export function reportMessage(notes: readonly ReportNote[]): string {
+  const fresh = notes.filter(n => !n.isTold)
+  const first = fresh[0]
+  if (first === undefined) return ''
+  if (fresh.length === 1) return `하위 에이전트 ${first.label}의 보고에 확인하지 못한 항목이 ${first.count}건 있습니다(${first.items.join(' / ')}…). ${REPORT_TAIL}`
+  const parts = fresh.slice(0, 5).map(n => `${n.label} ${n.count}건(${n.items[0] ?? ''}…)`)
+  const more = fresh.length > 5 ? ` 외 ${fresh.length - 5}명` : ''
+  return `하위 에이전트 보고에 확인하지 못한 항목이 있습니다: ${parts.join(', ')}${more}. ${REPORT_TAIL}`
+}
+
+// At the next prompt: one line for notes that were blocked on and are still not on the list.
+export function reportLateLine(notes: readonly ReportNote[]): string | null {
+  const told = notes.filter(n => n.isTold)
+  if (told.length === 0) return null
+  return `[확인 못한 항목 미처리] 하위 에이전트 ${told.map(n => `${n.label} ${n.count}건`).join(', ')}의 확인하지 못한 항목이 목록에 오르지 않았습니다.`
+}

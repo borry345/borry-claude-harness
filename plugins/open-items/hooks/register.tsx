@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { OpenItemsAgents, OpenItemsChange, OpenItemsMirror, OpenItemsPane, OpenItemsTree, OpenItemsView } from '../types/index'
+import type { OpenItemsAgents, OpenItemsChange, OpenItemsCheck, OpenItemsMirror, OpenItemsPane, OpenItemsTree, OpenItemsView } from '../types/index'
 import {
   addDecision,
   agentFileName,
@@ -12,7 +12,9 @@ import {
   applyInput,
   bandParts,
   bar,
+  blockMessage,
   changesLine,
+  CHECK_EMPTY,
   DIR,
   detectEol,
   EMPTY,
@@ -26,6 +28,17 @@ import {
   historyLine,
   HISTORY_DIR,
   isAdopted,
+  JUDGE_MAX_TOKENS,
+  JUDGE_MODEL,
+  judgeSystem,
+  JUDGE_TIMEOUT_MS,
+  judgePrompt,
+  lateLine,
+  addReport,
+  reportLateLine,
+  reportMessage,
+  reportNote,
+  reportsOf,
   isFinalEnd,
   isSessionAgentFile,
   isBlank,
@@ -42,6 +55,7 @@ import {
   oneLine,
   paneLines,
   parse,
+  parseVerdict,
   parseHistory,
   pathKey,
   currentText,
@@ -54,6 +68,7 @@ import {
   resolveRow,
   serialise,
   sessionFileName,
+  shouldJudge,
   setDoneAt,
   stampOf,
   stemOf,
@@ -93,6 +108,12 @@ async function gateDeny($: Ctx, agentId: string | undefined, path: string | unde
     return null
   }
 }
+
+// The turn-end check's memory: in $.state, so a hot reload keeps it.
+const check = atom({ plugin: 'open-items', key: 'check' } as const, CHECK_EMPTY as OpenItemsCheck)
+const markRecorded = ($: Ctx): Promise<unknown> => update($, check, c => (c.isRecorded ? c : { ...c, isRecorded: true }))
+// The PM put something on the board: unverified items of earlier reports are dealt with.
+const clearReports = ($: Ctx): Promise<unknown> => update($, check, c => (reportsOf(c).length === 0 ? c : { ...c, reports: [] }))
 
 // Subagents of this session: label (from agent.spawn) and the list they keep, for the pane.
 const agents = atom({ plugin: 'open-items', key: 'agents' } as const, {} as OpenItemsAgents)
@@ -465,7 +486,12 @@ ${await openPane($)}` }
   // The model's tool.
   on('tool.call', { tool: TOOL }, async ($, e) => {
     try {
-      return { result: await handle($, coerce(e as Record<string, unknown>), e.agentId) }
+      const input = coerce(e as Record<string, unknown>)
+      const result = await handle($, input, e.agentId)
+      // A decision put on the list this turn (main thread; a subagent's list is its own).
+      if (e.agentId === undefined && (input.ask ?? '').trim() !== '') await markRecorded($)
+      if (e.agentId === undefined && ([input.plan, input.add, input.ask, input.defer] as (string | undefined)[]).some(v => (v ?? '').trim() !== '')) await clearReports($)
+      return { result }
     } catch (err) {
       return { result: `실패: ${String(err)}` }
     }
@@ -474,6 +500,7 @@ ${await openPane($)}` }
   // Automatic capture of AskUserQuestion: pending before, removed once answered.
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
     if (e.agentId !== undefined) return next(e)
+    await markRecorded($).catch(() => undefined)
     const questions = (e.questions ?? []).map(q => q.question).filter(Boolean)
     try {
       await mutate($, d => {
@@ -512,6 +539,22 @@ ${await openPane($)}` }
   on('prompt.submit', async ($, e, next) => {
     if (e.command !== undefined || e.isMeta) return next(e)
     const notes: string[] = []
+    // A prompt that begins a turn (not one delivered into a running turn) closes the last turn's check:
+    // one line if the block's turn still recorded nothing, then the flag starts over. A turn continued
+    // by a Stop block raises no prompt.submit, so it keeps the flag.
+    if (e.turnId === undefined) {
+      try {
+        const st = await read($, check)
+        const late = lateLine(st)
+        if (late !== null) notes.push(late)
+        const lateReports = reportLateLine(reportsOf(st))
+        if (lateReports !== null) notes.push(lateReports)
+        // Notes not yet told stay for the next Stop; told ones were said once and go.
+        await update($, check, () => ({ ...CHECK_EMPTY, reports: reportsOf(st).filter(n => !n.isTold) }))
+      } catch (err) {
+        $.ui.log(`open-items: check reset failed: ${String(err)}`, { to: 'debug' })
+      }
+    }
     try {
       const note = reminder(await refresh($))
       if (note !== null) notes.push(note)
@@ -624,6 +667,61 @@ ${await openPane($)}` }
       }
     }
     return next(e)
+  })
+
+  // A subagent's report that lists unverified items: remember it until the PM puts something on the board.
+  // The report passes through as it came; any failure here is only logged.
+  on('agent.report', async ($, e, next) => {
+    const ran = await next(e)
+    try {
+      if (e.parentAgentId !== undefined || ran.consumed !== undefined) return ran
+      const label = (await read($, agents))[e.agentId]?.label ?? e.agentId.slice(0, 6)
+      const note = reportNote(label, e.text)
+      if (note !== null) await update($, check, c => ({ ...c, reports: addReport(reportsOf(c), note) }))
+    } catch (err) {
+      $.ui.log(`open-items: report check skipped: ${String(err)}`, { to: 'debug' })
+    }
+    return ran
+  })
+
+  // Turn-end check (main thread, once per turn): unverified items of a subagent report not put on the board
+  // (mechanical, no model call), and a reply that asked for a decision with nothing recorded (judged; the
+  // decisions already pending are shown to the judge). Both go into one block.
+  // The hooks beneath run first, so their decisions stay and a block of theirs is left as it is.
+  // Any failure lets the turn end.
+  on('classic.Stop', async ($, e, next) => {
+    const ran = await next(e)
+    try {
+      if (ran.block !== undefined || e.agent_id !== undefined || e.stop_hook_active === true) return ran
+      const st = await read($, check)
+      let question: string | null = null
+      if (shouldJudge(e, st)) {
+        let pending: string[] = []
+        try {
+          pending = (await load($)).doc.decisions
+        } catch (err) {
+          $.ui.log(`open-items: pending decisions unread: ${String(err)}`, { to: 'debug' })
+        }
+        const r = await $.model.complete({
+          model: JUDGE_MODEL,
+          system: judgeSystem(pending),
+          prompt: judgePrompt(e.last_assistant_message ?? '', pending),
+          maxTokens: JUDGE_MAX_TOKENS,
+          timeoutMs: JUDGE_TIMEOUT_MS,
+        })
+        $.ui.log(`open-items: judge ${r.isAnswered ? r.text : r.reason}`, { to: 'debug' })
+        const verdict = r.isAnswered ? parseVerdict(r.text) : null
+        if (verdict !== null && verdict.needs) question = verdict.question
+      }
+      // Read after the judge: a report that arrived while it ran counts.
+      const noteText = reportMessage(reportsOf(await read($, check)))
+      if (noteText === '' && question === null) return ran
+      await update($, check, c => ({ ...c, asked: question ?? c.asked, reports: reportsOf(c).map(n => ({ ...n, isTold: true })) }))
+      return { ...ran, block: [noteText, question === null ? '' : blockMessage(question)].filter(t => t !== '').join('\n') }
+    } catch (err) {
+      $.ui.log(`open-items: stop check skipped: ${String(err)}`, { to: 'debug' })
+      return ran
+    }
   })
 
   // Pick up hand edits to the file between prompts.

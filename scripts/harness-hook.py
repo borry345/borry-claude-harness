@@ -7,9 +7,7 @@
   python scripts/harness-hook.py guard      (PreToolUse, matcher Read|Grep|Glob|Bash)
   python scripts/harness-hook.py tool-failure  (PostToolUseFailure, matcher Read|Grep|Glob|Bash)
   python scripts/harness-hook.py agent-done (PostToolUse, matcher Agent)
-  python scripts/harness-hook.py agent-stop (SubagentStop)
   python scripts/harness-hook.py agent-notify (UserPromptSubmit)
-  python scripts/harness-hook.py stop-check (Stop)
   python scripts/harness-hook.py block-report [--days N]  (by hand: summary of logs/guard-blocks.tsv and logs/tool-failures.tsv)
 
 md-guard stops the creation of a new markdown file outside the known places and asks for a
@@ -25,12 +23,8 @@ guard is one spawn for three checks: a subagent reading INCIDENTS.md or anyone r
 document, and a third identical attempt after two failures (state in a per-session file in the temp dir). A Bash command is split
 into commands respecting quotes and heredocs, and each command is judged by what it does with the file (a count, a copy, a commit
 message or a grep pattern does not show it). Every block adds a row to logs/guard-blocks.tsv (rule id, role, command head).
-dispatch-check also appends to logs/dispatch.tsv; agent-done and agent-stop add the completion rows;
+dispatch-check also appends to logs/dispatch.tsv; agent-done adds the completion rows;
 agent-notify adds tokens and duration of finished background agents from their task-notification.
-
-stop-check sends the model back once when its final reply asks the user to decide something and the turn did not record
-it (open_items ask or AskUserQuestion); a small model judges the reply. agent-notify also carries the one-line fallback
-for the next prompt when that did not help.
 
 Exit code 2 blocks the tool call and sends stderr to the model. Any internal error exits 0:
 a broken hook must not stop work.
@@ -39,10 +33,7 @@ import fnmatch
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
 import time
 
 # Standard document names the harness defines; allowed at the project root.
@@ -1029,14 +1020,6 @@ def agent_done(event):
     return 0
 
 
-def subagent_stop(event):
-    # Tokens and duration stay blank: values derived from agent_transcript_path were measured to differ from the
-    # totals the foreground "done" row carries (tokens ~5% lower, duration ~3x lower), so they would mislead.
-    append_row(DISPATCH_LOG, [now(), "stopped", event.get("agent_id") or "", event.get("agent_type") or "", "", "", "",
-                              "", "", "", ""])
-    return 0
-
-
 def tag(block, name):
     import re
     m = re.search(r"<%s>\s*(.*?)\s*</%s>" % (name, name), block, re.S)
@@ -1160,9 +1143,7 @@ def selfcheck():
                                ("PreToolUse", "guard", "INCIDENTS·옛 RUN_LOG·지시 문서 보호와 반복 실패 차단"),
                                ("PostToolUseFailure", "tool-failure", "반복 실패 알림"),
                                ("PostToolUse", "agent-done", "에이전트 완료 기록"),
-                               ("SubagentStop", "agent-stop", "에이전트 종료 기록"),
-                               ("UserPromptSubmit", "agent-notify", "백그라운드 에이전트 비용 기록"),
-                               ("Stop", "stop-check", "결정 요청 누락 점검")) if hooks is not None else ():
+                               ("UserPromptSubmit", "agent-notify", "백그라운드 에이전트 비용 기록")) if hooks is not None else ():
         commands = [h.get("command", "") for group in hooks.get(event, []) for h in group.get("hooks", [])]
         if not any("harness-hook.py" in c and c.rstrip().endswith(mode) for c in commands):
             print("하네스 훅 경고: .claude/settings.json의 %s에 %s 훅이 없습니다. %s 기능이 꺼져 있습니다 — 하네스의 settings.json과 병합하세요." % (event, mode, label))
@@ -1172,216 +1153,6 @@ def selfcheck():
     except Exception:  # an unreadable record is not a problem to report
         pass
     return 0
-
-
-# ---- stop-check (Stop): a decision request in the final reply that was not recorded ----
-STOP_LOG = "logs/stop-check.tsv"  # columns: time, session id (8), decision, milliseconds
-STOP_STATE_KEY = "stop_check"  # in the per-session state file: {"question", "turn"} after a block
-STOP_JUDGE_ENV = "HARNESS_STOP_JUDGE"  # set to 1 in the judge's own claude process: no recursion
-STOP_JUDGE_CMD_ENV = "HARNESS_STOP_JUDGE_CMD"  # JSON list replacing the claude command (tests); same stdin, stdout like claude's JSON
-STOP_JUDGE_TIMEOUT = 20  # seconds; the judge failing or being late never blocks
-STOP_JUDGE_TIMEOUT_ENV = "HARNESS_STOP_JUDGE_TIMEOUT"  # seconds, tests only
-STOP_JUDGE_MODEL = "haiku"
-STOP_TAIL = 1500  # characters of the reply the judge sees
-# Measured with this text: 1 false positive in 54 negatives, no certain positive missed.
-STOP_JUDGE_SYSTEM = ('You judge one message that an AI assistant wrote to a user (usually Korean). '
-'Decide whether the assistant is, at the end of this message, stopped and waiting for the user: it has put to the user a question, a request for approval/confirmation, or a choice among options, and needs the answer before it can continue that item. The request can be anywhere in the message (for example a "decision needed" section followed by status notes).\n'
-'needs_decision = true only for such a request the assistant is waiting on now.\n'
-'needs_decision = false for: informational reports and explanations; rhetorical questions; the assistant continuing or proceeding anyway; passive availability or invitations to object ("tell me if you disagree", "말씀 주세요", "let me know when you decide", "이의 있으면 말씀해 주세요"); optional offers ("원하시면 …", "if you want I can …"); notes asking the user to check, run or test something later; questions the assistant says it will ask in a future step.\n'
-'Reply with JSON only, no prose: {"needs_decision": true|false, "question": "<the pending question in at most 20 words, or empty>"}')
-MSG_STOP = '방금 답에 사용자 결정 요청이 있는데 결정 대기에 올리지 않았습니다: "%s". open_items의 ask로 올린 뒤 끝내세요. 결정 요청이 아니면 그대로 끝내세요.'
-MSG_STOP_LATE = '[결정 대기 누락] 지난 답의 결정 요청이 결정 대기에 올라가지 않았습니다: "%s". open_items의 ask로 올리세요.'
-
-
-def user_text(entry):
-    """Text of a user entry's message (a string, or its text blocks); '' when it holds only tool results."""
-    content = (entry.get("message") or {}).get("content")
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "\n".join(str(b.get("text") or "") for b in content if isinstance(b, dict) and b.get("type") == "text")
-    return ""
-
-
-def starts_turn(entry):
-    """A real user prompt: a user entry with text that is not a hook-injected message."""
-    if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isSidechain"):
-        return False
-    text = user_text(entry).strip()
-    return bool(text) and not text.startswith("Stop hook feedback")
-
-
-def parse_entries(path, last_turn_only=False):
-    """Transcript entries in file order. With last_turn_only, reads from the end and stops at the last turn start."""
-    with open(path, "rb") as f:
-        lines = f.read().split(b"\n")
-    entries = []
-    for line in (reversed(lines) if last_turn_only else lines):
-        try:
-            entry = json.loads(line.decode("utf-8"))
-        except ValueError:
-            continue
-        if not isinstance(entry, dict):
-            continue
-        entries.append(entry)
-        if last_turn_only and starts_turn(entry):
-            break
-    if last_turn_only:
-        entries.reverse()
-    return entries
-
-
-def tool_uses(entry):
-    content = (entry.get("message") or {}).get("content")
-    if entry.get("type") != "assistant" or entry.get("isSidechain") or not isinstance(content, list):
-        return []
-    return [b for b in content if isinstance(b, dict) and b.get("type") == "tool_use"]
-
-
-def records_decision(entries):
-    """True when the main session calls AskUserQuestion, or a tool whose name ends with open_items with a non-empty ask."""
-    for entry in entries:
-        for b in tool_uses(entry):
-            name, inp = str(b.get("name") or ""), b.get("input")
-            if name == "AskUserQuestion":
-                return True
-            if name.endswith("open_items") and isinstance(inp, dict) and str(inp.get("ask") or "").strip():
-                return True
-    return False
-
-
-def turn_key(entry):
-    return entry.get("uuid") or entry.get("timestamp") or ""
-
-
-def plugin_available(path):
-    """True when the transcript shows the open-items tool in this session: an attachment lists the plugin among the MCP
-    instructions or a deferred tool name ending with open_items, or a tool_use of one exists. Blind spots: a transcript
-    without those entries (other Claude Code versions, a resumed or forked file that lacks them) reads as 'not available',
-    so the check passes quietly; a plugin removed mid-session still reads as available."""
-    with open(path, "rb") as f:
-        lines = [l for l in f.read().split(b"\n") if b"open-items" in l or b"open_items" in l]
-    for line in lines:
-        try:
-            entry = json.loads(line.decode("utf-8"))
-        except ValueError:
-            continue
-        att = entry.get("attachment")
-        if isinstance(att, dict):
-            names = [n for k, v in att.items() if k.endswith("Names") and isinstance(v, list) for n in v]
-            if any(str(n) == "open-items" or str(n).endswith("open_items") for n in names):
-                return True
-        if any(str(b.get("name") or "").endswith("open_items") for b in tool_uses(entry)):
-            return True
-    return False
-
-
-def run_judge(reply):
-    """(needs_decision, question) from the small model, or None on any failure (timeout, bad output, missing command)."""
-    prompt = "<assistant_message>\n%s\n</assistant_message>" % reply[-STOP_TAIL:]
-    custom = os.environ.get(STOP_JUDGE_CMD_ENV)
-    if custom:
-        cmd = json.loads(custom)
-    else:
-        exe = shutil.which("claude")
-        if not exe:
-            return None
-        cmd = [exe, "-p", "--model", STOP_JUDGE_MODEL, "--output-format", "json", "--tools", "", "--system-prompt", STOP_JUDGE_SYSTEM,
-               "--disable-slash-commands", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"]
-    work = tempfile.mkdtemp(prefix="stopjudge-")  # empty folder: no project files and no CLAUDE.md for the judge
-    try:
-        p = subprocess.run(cmd, input=prompt.encode("utf-8"), capture_output=True, cwd=work, timeout=float(os.environ.get(STOP_JUDGE_TIMEOUT_ENV) or STOP_JUDGE_TIMEOUT),
-                           env=dict(os.environ, **{STOP_JUDGE_ENV: "1"}))
-    except (OSError, subprocess.SubprocessError):
-        return None
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-    if p.returncode != 0:
-        return None
-    text = p.stdout.decode("utf-8", "replace")
-    try:
-        outer = json.loads(text)
-        if isinstance(outer, dict) and isinstance(outer.get("result"), str):
-            text = outer["result"]
-    except ValueError:
-        pass
-    m = re.search(r"\{.*\}", text, re.S)
-    if not m:
-        return None
-    try:
-        verdict = json.loads(m.group(0))
-    except ValueError:
-        return None
-    needs = verdict.get("needs_decision") if isinstance(verdict, dict) else None
-    if not isinstance(needs, bool):
-        return None
-    return needs, clean(verdict.get("question"), 150)
-
-
-def stop_decide(event):
-    """(outcome, question, turn). Outcomes: skipped-active, skipped-no-reply, skipped-recorded, skipped-no-plugin,
-    judge-failed, judged-no, judged-yes."""
-    if event.get("stop_hook_active"):
-        return "skipped-active", "", ""
-    path, reply = event.get("transcript_path"), str(event.get("last_assistant_message") or "")
-    if not path or not reply.strip():
-        return "skipped-no-reply", "", ""
-    entries = parse_entries(path, last_turn_only=True)
-    if records_decision(entries):
-        return "skipped-recorded", "", ""
-    if not plugin_available(path):
-        return "skipped-no-plugin", "", ""
-    verdict = run_judge(reply)
-    if verdict is None:
-        return "judge-failed", "", ""
-    if not verdict[0]:
-        return "judged-no", "", ""
-    return "judged-yes", verdict[1], next((turn_key(e) for e in entries if starts_turn(e)), "")
-
-
-def stop_check(event):
-    if os.environ.get(STOP_JUDGE_ENV):
-        return 0
-    started = time.time()
-    try:
-        outcome, question, turn = stop_decide(event)
-    except Exception:
-        outcome, question, turn = "error", "", ""
-    try:
-        append_row(STOP_LOG, [now(), str(event.get("session_id") or "")[:8], outcome, int((time.time() - started) * 1000)])
-    except Exception:
-        pass
-    if outcome != "judged-yes":
-        return 0
-    try:
-        path = state_path(event)
-        state = load_state(path)
-        state[STOP_STATE_KEY] = {"question": question, "turn": turn}
-        save_state(path, state)
-    except Exception:
-        pass
-    return block(MSG_STOP % question)
-
-
-def stop_followup(raw):
-    """UserPromptSubmit: after a stop-check block, one line for the model when the turn that was sent back still recorded
-    nothing; silent when it did. The pending note is cleared either way."""
-    event = json.loads(raw.decode("utf-8"))
-    path = state_path(event)
-    if not os.path.exists(path):
-        return
-    state = load_state(path)
-    slot = state.pop(STOP_STATE_KEY, None)
-    if not isinstance(slot, dict):
-        return
-    save_state(path, state)
-    entries = parse_entries(event.get("transcript_path"))
-    for i, entry in enumerate(entries):
-        if slot.get("turn") and starts_turn(entry) and turn_key(entry) == slot["turn"]:
-            end = next((j for j in range(i + 1, len(entries)) if starts_turn(entries[j])), len(entries))
-            if not records_decision(entries[i:end]):
-                say("UserPromptSubmit", MSG_STOP_LATE % slot.get("question", ""))
-            return
 
 
 def main():
@@ -1399,18 +1170,8 @@ def main():
                 return 0
         return block_report(days)
     try:
-        if mode == "stop-check":  # fails open and silent: nothing on stderr unless it blocks
-            try:
-                return stop_check(read_event())
-            except Exception:
-                return 0
         if mode == "agent-notify":  # runs on every user prompt: the task-notification substring test comes before any parsing
-            raw = sys.stdin.buffer.read()
-            try:
-                stop_followup(raw)
-            except Exception:
-                pass
-            return agent_notify(raw)
+            return agent_notify(sys.stdin.buffer.read())
         event = read_event()
         if mode == "md-guard":
             return md_guard(event)
@@ -1425,8 +1186,6 @@ def main():
             return tool_failure(event)
         if mode == "agent-done":
             return agent_done(event)
-        if mode == "agent-stop":
-            return subagent_stop(event)
     except Exception as error:  # a hook failure must never block the tool call
         sys.stderr.write("harness-hook %s: %r\n" % (mode, error))
     return 0

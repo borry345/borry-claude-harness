@@ -5,7 +5,19 @@ import {
   agentFileName,
   agentIdOfFile,
   agentSummary,
+  addReport,
   applyInput,
+  judgeSystem,
+  JUDGE_SYSTEM,
+  reportLateLine,
+  reportMessage,
+  reportNote,
+  unverifiedItems,
+  blockMessage,
+  judgePrompt,
+  lateLine,
+  parseVerdict,
+  shouldJudge,
   historyLine,
   isBlank,
   mergeHistoryFile,
@@ -551,4 +563,83 @@ test('a focus that starts with a box round-trips', async () => {
   }
   // a hand-written resolved focus is still dropped
   expect(parse('## 지금 하던 일\n- [x] 끝난 일\n').focus).toBe('')
+})
+
+test('check: shouldJudge only for a main-thread first stop with a reply and nothing recorded', () => {
+  const none = { isRecorded: false, asked: null, reports: [] }
+  const e = { last_assistant_message: '답', stop_hook_active: false }
+  expect(shouldJudge(e, none)).toBe(true)
+  expect(shouldJudge(e, { ...none, isRecorded: true })).toBe(false)
+  expect(shouldJudge({ ...e, agent_id: 'a1' }, none)).toBe(false)
+  expect(shouldJudge({ ...e, stop_hook_active: true }, none)).toBe(false)
+  expect(shouldJudge({ ...e, last_assistant_message: ' \n' }, none)).toBe(false)
+  expect(shouldJudge({ stop_hook_active: false }, none)).toBe(false)
+})
+
+test('check: parseVerdict wants a JSON object with a boolean needs_decision', () => {
+  expect(parseVerdict('{"needs_decision": true, "question": " A로\\n 갈까요? "}')).toEqual({ needs: true, question: 'A로 갈까요?' })
+  expect(parseVerdict('결과: {"needs_decision": false}')).toEqual({ needs: false, question: '' })
+  expect(parseVerdict(`{"needs_decision": true, "question": "${'가'.repeat(200)}"}`)?.question.length).toBe(150)
+  for (const bad of ['', '모름', '{"needs_decision": "true"}', '{"needs_decision": 1}', '{"question": "x"}', '{x}', '[true]', 'null'])
+    expect(parseVerdict(bad)).toBeNull()
+})
+
+test('check: judgePrompt keeps the last 1500 characters; messages name the question', () => {
+  expect(judgePrompt('가'.repeat(1600))).toBe(`<assistant_message>\n${'가'.repeat(1500)}\n</assistant_message>`)
+  expect(blockMessage('A?')).toContain('"A?"')
+  expect(lateLine({ isRecorded: false, asked: 'A?', reports: [] })).toContain('[결정 대기 누락]')
+  expect(lateLine({ isRecorded: true, asked: 'A?', reports: [] })).toBeNull()
+  expect(lateLine({ isRecorded: false, asked: null, reports: [] })).toBeNull()
+})
+
+test('report: unverifiedItems table', () => {
+  const cases: [string, string, string[]][] = [
+    ['heading', '요약\n\n## Unverified\n- a\n- b\n\n## 다음\n- c', ['a', 'b']],
+    ['case and "Not verified"', '### NOT VERIFIED (interactive)\n* a\n', ['a']],
+    ['Korean headings', '## 확신하지 못하는 것\n- 가\n', ['가']],
+    ['Korean 2', '## 확인하지 못한 것\n1. 가\n2. 나\n', ['가', '나']],
+    ['Korean 3', '# 미확인\n- 가\n', ['가']],
+    ['Korean 4', '## 미검증 항목\n- 가\n', ['가']],
+    ['numbered heading', '## 4. Unverified\n- a\n', ['a']],
+    ['bold lead-in', '끝.\n\n**Unverified:**\n- a\n- b\n', ['a', 'b']],
+    ['bold lead-in without colon', '**미검증**\n- a\n', ['a']],
+    ['bold lead-in ends at the next one', '**Unverified**\n- a\n**Next**\n- b\n', ['a']],
+    ['section at the very end, no trailing newline', '## Unverified\n- a\n- b', ['a', 'b']],
+    ['empty section', '## Unverified\n\n## Next\n- c\n', []],
+    ['empty section at the end', '## Unverified\n', []],
+    ['none', '## Unverified\n- None\n', []],
+    ['없음', '## 미확인\n- 없음.\n', []],
+    ['none beside real items stays', '## Unverified\n- a\n- none of the above\n', ['a', 'none of the above']],
+    ['nested bullets count once per top-level item', '## Unverified\n- a\n  - a1\n  - a2\n- b\n    - b1\n', ['a', 'b']],
+    ['markdown dropped from items', '## Unverified\n- **interactive** session\n', ['interactive session']],
+    ['continuation lines are not items', '## Unverified\n- a\n  more of a\n- b\n', ['a', 'b']],
+    ['a rule ends the section', '## Unverified\n- a\n---\n- b\n', ['a']],
+    ['no section', '## Done\n- a\n', []],
+    ['the word in prose is not a section', 'Unverified claims are listed below.\n- a\n', []],
+    ['a heading that only contains the word later', '## Not yet verified\n- a\n', []],
+    ['code fence lines are not items', '## Unverified\n```\n- x\n```\n- a\n', ['a']],
+    ['CRLF', '## Unverified\r\n- a\r\n- b\r\n', ['a', 'b']],
+  ]
+  for (const [name, text, want] of cases) expect([name, unverifiedItems(text)]).toEqual([name, want])
+})
+
+test('report: notes keep one entry per agent and cap what they carry', () => {
+  const n = reportNote('조사', '## Unverified\n- ' + ['가'.repeat(60), 'b', 'c', 'd'].join('\n- '))
+  expect(n).toEqual({ label: '조사', count: 4, items: ['가'.repeat(40), 'b', 'c'], isTold: false })
+  expect(reportNote('조사', '끝')).toBeNull()
+  const a = addReport([{ label: 'x', count: 1, items: ['1'], isTold: false }, { label: 'y', count: 1, items: ['1'], isTold: false }], { label: 'x', count: 2, items: ['1', '2'], isTold: false })
+  expect(a.map(x => [x.label, x.count])).toEqual([['y', 1], ['x', 2]])
+  const many = Array.from({ length: 7 }, (_, i) => ({ label: `a${i}`, count: 1, items: ['i'], isTold: false }))
+  expect(reportMessage(many)).toContain('외 2명')
+  expect(reportMessage(many.map(x => ({ ...x, isTold: true })))).toBe('')
+  expect(reportLateLine(many)).toBeNull()
+  expect(reportLateLine([{ ...many[0]!, isTold: true }])).toContain('a0 1건')
+})
+
+test('check: judgePrompt and judgeSystem with pending decisions', () => {
+  expect(judgePrompt('답')).toBe('<assistant_message>\n답\n</assistant_message>')
+  expect(judgeSystem([])).toBe(JUDGE_SYSTEM)
+  expect(judgeSystem(['A?'])).toContain(JUDGE_SYSTEM)
+  expect(judgeSystem(['A?'])).toContain('<pending_decisions>')
+  expect(judgePrompt('답', ['A?', ' B\n?'])).toBe('<pending_decisions>\n- A?\n- B ?\n</pending_decisions>\n<assistant_message>\n답\n</assistant_message>')
 })

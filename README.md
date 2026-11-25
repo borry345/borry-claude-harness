@@ -45,7 +45,7 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 | `scripts/checkpoint-commit.sh` | team-lead가 통합 직후 남기는 체크포인트 커밋 스크립트 |
 | `scripts/harness-hook.py` | `settings.json`의 훅이 부르는 스크립트(`python` 필요). 무엇을 하는지는 2-6 |
 | `scripts/lint-harness.py` | 지시 문서 린트 — 없는 스킬·경로·절 참조, 머리말 결함, 섞인 줄바꿈 등(ERROR)과 분량·중복(BUDGET). `python scripts/lint-harness.py` |
-| `scripts/incidents.py` | `INCIDENTS.md`에 사고 항목을 덧붙이는 도구. `python scripts/incidents.py add` |
+| `scripts/incidents.py` | `INCIDENTS.md`의 사고 항목을 다루는 도구. `add`로 덧붙이고, `resolve <번호>`로 원인(확인됨/추정)과 해결을 채우고, `open`으로 열린 항목을 본다 |
 | `scripts/split-doc.py` | 큰 기획 문서를 제목 단위로 폴더에 나누는 도구. 기본 실행은 자를 곳만 보여 주고 쓰지 않는다. 쓴 뒤 다시 이어 붙여 원본과 바이트 단위로 같은지 확인한다. `python scripts/split-doc.py SPEC.md --out spec` |
 
 복사되지 **않는** 것: 하네스 자체의 이력(`INCIDENTS.md`, `RUN_LOG.md`, `CHANGELOG.md`, `reviews/`, `.git`)과
@@ -131,7 +131,7 @@ claude plugin install doc-gate@borry-claude-harness --scope local      # 선택
 |---|---|---|
 | `open-items` 목록(`OPEN_ITEMS/`) | 지금 어디까지 왔고 다음이 무엇인가 — 계획, 사용자 결정 대기, 미룬 일 | PM (도구 `open_items`) |
 | `DECISIONS.md` | 무엇을 정했고 왜 그랬는가 | PM |
-| `INCIDENTS.md` | 사고와 그 원인·해결. 사고 줄은 `python scripts/incidents.py add`로 덧붙이고, 원인과 해결은 운행이 끝난 뒤 분석해 채운다(`incidents` 스킬) | PM |
+| `INCIDENTS.md` | 사고와 그 원인·해결. 사고 줄은 `python scripts/incidents.py add`로 덧붙이고, 원인과 해결은 운행이 끝난 뒤 분석해 `resolve`로 채운다(`incidents` 스킬) | PM |
 | `logs/` | 에이전트 호출·완료·비용과 반복 실패의 자동 기록 | 훅 |
 
 ### 흔한 실수
@@ -252,7 +252,7 @@ claude plugin install doc-gate@borry-claude-harness --scope local      # 선택
 
 ### 2-6. 훅 — 언제 무엇을 하는가
 
-`.claude/settings.json`이 `scripts/harness-hook.py`의 모드 여덟 개를 연결한다. 훅 내부 오류는 작업을 막지 않는다(exit 0).
+`.claude/settings.json`이 `scripts/harness-hook.py`의 모드 일곱 개를 연결한다. 훅 내부 오류는 작업을 막지 않는다(exit 0).
 차단하는 훅의 문구가 곧 규칙이라 지시 문서에 옮겨 적지 않는다 — 정확한 동작은 `scripts/harness-hook.py` 머리 주석과 훅 메시지가 원본이다.
 
 | 언제 | 훅 | 하는 일 |
@@ -263,7 +263,6 @@ claude plugin install doc-gate@borry-claude-harness --scope local      # 선택
 | 읽기·검색·셸 호출 전(`Read`·`Grep`·`Glob`·`Bash`) | `guard` | 하위 에이전트의 `INCIDENTS.md` 접근, 옛 `RUN_LOG.md` 읽기(PM 포함), 지시 문서를 쓰는 인라인 스크립트(`python -c` 등), 같은 호출이 2회 연속 실패한 뒤의 세 번째 시도를 차단한다 |
 | 에이전트 호출 직후(`Agent`) | `agent-done` | `logs/dispatch.tsv`에 호출·완료 줄(토큰·시간·도구 수)을 적는다 |
 | 읽기·검색·셸 호출이 실패한 직후 | `tool-failure` | 같은 호출이 2회 연속 실패하면 알리고 `logs/tool-failures.tsv`에 적는다 |
-| 하위 에이전트 종료 | `agent-stop` | `logs/dispatch.tsv`에 종료 줄을 적는다 |
 | 사용자 프롬프트 제출 | `agent-notify` | 프롬프트에 든 백그라운드 에이전트 완료 알림에서 토큰·시간을 읽어 `logs/dispatch.tsv`에 줄을 더한다 |
 
 하네스 저장소에서는 `python scripts/test-harness-hook.py`, `python scripts/test-incidents.py`, `python scripts/test-split-doc.py`로 세 스크립트를,

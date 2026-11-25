@@ -35,8 +35,13 @@ export type OpenItemsMirror = {
   tasks: Record<string, { text: string; isOwn: boolean }>
 }
 
+// The turn-end check: a decision was recorded this turn; the question of a block not yet reported on.
+// A subagent report with unverified items not yet put on the board (isTold: a block already named it).
+export type OpenItemsReport = { label: string; count: number; items: string[]; isTold: boolean }
+export type OpenItemsCheck = { isRecorded: boolean; asked: string | null; reports: OpenItemsReport[] }
+
 declare module 'claude-code' {
   interface PluginState {
-    'open-items': { view: OpenItemsView; pane: OpenItemsPane; tree: OpenItemsTree; changes: OpenItemsChange[]; mirror: OpenItemsMirror; agents: OpenItemsAgents }
+    'open-items': { view: OpenItemsView; pane: OpenItemsPane; tree: OpenItemsTree; changes: OpenItemsChange[]; mirror: OpenItemsMirror; agents: OpenItemsAgents; check: OpenItemsCheck }
   }
 }
