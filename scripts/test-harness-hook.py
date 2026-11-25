@@ -64,7 +64,7 @@ def context_of(stdout):
 MSG_REPEAT = "같은 호출이 2회 연속 실패했습니다 — 다시 시도하지 말고 원인을 사용자에게 보고하세요"
 MSG_REPEAT_SUB = "같은 호출이 2회 연속 실패했습니다 — 다시 시도하거나 명령을 바꿔 우회하지 말고, 두 실패의 출력을 근거로 BLOCKED로 보고하세요"
 MSG_RUNLOG = "INCIDENTS.md는 PM 전용입니다 — 필요한 내용은 PM에게 요청하세요"
-MSG_OLDLOG = "RUN_LOG.md는 2026-11-21 이전의 실행 기록이라 읽지 않습니다 — 사고는 INCIDENTS.md, 결정은 DECISIONS.md를 보세요\n옛 항목이 꼭 필요하면 사용자에게 그 부분을 요청하세요"
+MSG_OLDLOG = "RUN_LOG.md는 2026-11-21 이전의 실행 기록이라 읽지 않습니다 — 사고는 INCIDENTS.md, 결정은 기획 문서(하네스 자체는 CHANGELOG.md)를 보세요\n옛 항목이 꼭 필요하면 사용자에게 그 부분을 요청하세요"
 MSG_PMDOC = "이 문서는 PM용이라 하위 에이전트는 읽지 않습니다 — 호출한 쪽의 지시와 자기 정의 파일을 따르세요\n꼭 필요한 내용이 있으면 보고에 적어 PM에게 요청하세요"
 MSG_PROTECTED = "지시 문서는 스크립트로 고칠 수 없습니다 — doc_gate로 제안하세요"
 
@@ -138,7 +138,7 @@ def main():
             check("subagent %s INCIDENTS blocked" % tool, code == 2 and MSG_RUNLOG in err, err)
             code, _, _ = run("guard", ev(tool, inp), project)
             check("main %s INCIDENTS allowed" % tool, code == 0)
-        code, _, _ = run("guard", ev("Read", {"file_path": "/p/DECISIONS.md"}, **sub), project)
+        code, _, _ = run("guard", ev("Read", {"file_path": "/p/SPEC.md"}, **sub), project)
         check("subagent reads other file", code == 0)
 
         # --- F3a1 old RUN_LOG (nobody reads it) ---
@@ -169,7 +169,7 @@ def main():
                   "ls RUN_LOG.md", "wc -l RUN_LOG.md", "git commit -m \"update RUN_LOG.md head\"", "cat CHANGELOG.md",
                   "git show --stat HEAD", "wc -l RUN_LOG.md | head -1"]:
             old_allowed(c[:30], "Bash", {"command": c})
-        code, _, _ = run("guard", ev("Read", {"file_path": "/p/DECISIONS.md"}), project)
+        code, _, _ = run("guard", ev("Read", {"file_path": "/p/SPEC.md"}), project)
         check("main reads other file", code == 0)
 
         # --- F3a2 PM-only documents (HANDOFF, ORCHESTRATION) ---

@@ -27,7 +27,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 MUST_READ = ["CLAUDE.md", "HANDOFF.md", "ORCHESTRATION.md", "CODING_GUIDE.md"]
 LINE_BUDGET = 200
 # Documents that live in a project root, not in the harness, so a reference to them is not dangling.
-PROJECT_DOCS = {"PRD.md", "SPEC.md", "TECH_SPEC.md", "DECISIONS.md", "INCIDENTS.md"}
+PROJECT_DOCS = {"PRD.md", "SPEC.md", "TECH_SPEC.md", "INCIDENTS.md"}
 # Files a project creates for itself; the harness only names them.
 PROJECT_PATHS = {".claude/md-allowlist.txt"}
 # The only markdown files the harness root may hold.

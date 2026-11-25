@@ -4,6 +4,7 @@ description: Structures the end user's freeform natural-language description of 
 tools: Read, Edit, Write, Grep, Glob
 model: sonnet
 omitClaudeMd: true
+skills: spec-writing
 ---
 
 # Role

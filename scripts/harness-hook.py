@@ -48,7 +48,6 @@ ROOT_DOCS = {
     "README.md": "사람이 읽는 소개와 사용법",
     "CHANGELOG.md": "버전별 변경 내용",
     "INCIDENTS.md": "사고 기록 — 사고, 원인, 해결",
-    "DECISIONS.md": "결정의 현재 상태와 이유(주제별)",
     "PRD.md": "목표·성공 기준·비목표",
     "SPEC.md": "기능 요구사항과 수용 기준",
     "TECH_SPEC.md": "기술 설계와 구현 계약",
@@ -210,7 +209,7 @@ INTERPRETER_PATTERNS = (
 MSG_REPEAT_MAIN = "같은 호출이 2회 연속 실패했습니다 — 다시 시도하지 말고 원인을 사용자에게 보고하세요"
 MSG_REPEAT_SUB = "같은 호출이 2회 연속 실패했습니다 — 다시 시도하거나 명령을 바꿔 우회하지 말고, 두 실패의 출력을 근거로 BLOCKED로 보고하세요"
 MSG_RUNLOG = "INCIDENTS.md는 PM 전용입니다 — 필요한 내용은 PM에게 요청하세요"
-MSG_OLDLOG = "RUN_LOG.md는 2026-11-21 이전의 실행 기록이라 읽지 않습니다 — 사고는 INCIDENTS.md, 결정은 DECISIONS.md를 보세요\n옛 항목이 꼭 필요하면 사용자에게 그 부분을 요청하세요"
+MSG_OLDLOG = "RUN_LOG.md는 2026-11-21 이전의 실행 기록이라 읽지 않습니다 — 사고는 INCIDENTS.md, 결정은 기획 문서(하네스 자체는 CHANGELOG.md)를 보세요\n옛 항목이 꼭 필요하면 사용자에게 그 부분을 요청하세요"
 MSG_PMDOC = "이 문서는 PM용이라 하위 에이전트는 읽지 않습니다 — 호출한 쪽의 지시와 자기 정의 파일을 따르세요\n꼭 필요한 내용이 있으면 보고에 적어 PM에게 요청하세요"
 # Documents a subagent may not read (lowercase name -> block message); the PM may. The old log is listed too
 # (a subagent is blocked by the broad name match); the PM is blocked from it by reads_old_log below.

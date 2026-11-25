@@ -1,6 +1,6 @@
 # 세션 인수인계
 
-새 세션은 이 문서부터 읽는다. 여기에는 세션이 바뀌면 끊기는 것만 있다. 규칙은 `ORCHESTRATION.md`, 결정의 현재 상태는 프로젝트의 `DECISIONS.md`, 진행 상태는 `open-items`, 사고는 `INCIDENTS.md`가 맡는다.
+새 세션은 이 문서부터 읽는다. 여기에는 세션이 바뀌면 끊기는 것만 있다. 규칙은 `ORCHESTRATION.md`, 결정의 현재 상태는 프로젝트의 기획 문서(`SPEC.md`·`TECH_SPEC.md`), 진행 상태는 `open-items`, 사고는 `INCIDENTS.md`가 맡는다.
 
 ## 세션을 시작할 때 확인할 것
 
@@ -14,10 +14,10 @@
 
 1. `ORCHESTRATION.md`
 2. `CODING_GUIDE.md`
-3. 프로젝트의 `DECISIONS.md` 색인. 진행 상태는 `open-items`가 보여 준다(이전 세션의 목록은 `adopt`로 이어받는다). `INCIDENTS.md`는 시작할 때 읽지 않는다.
+3. 프로젝트의 기획 문서 — 나뉘어 있으면 `spec/README.md`·`tech/README.md` 색인에서 필요한 파일만, 단일 파일이면 필요한 절만. 진행 상태는 `open-items`가 보여 준다(이전 세션의 목록은 `adopt`로 이어받는다). `INCIDENTS.md`는 시작할 때 읽지 않는다.
 
 ## 하네스 자체를 고칠 때
 
 - 프로젝트의 코드와 문서를 하네스 폴더 안에 두지 않는다.
 - 운행이 끝나 하네스를 고칠 일이 생기면, 고치기 전에 후보와 근거 표를 사용자에게 먼저 보인다(`release-review` 스킬).
-- 변경은 `CHANGELOG.md`의 `[Unreleased]`에 적고, 고친 뒤 `python scripts/lint-harness.py`를 돌린다.
+- 변경과 그 결정의 이유는 `CHANGELOG.md`의 `[Unreleased]`에 적고, 고친 뒤 `python scripts/lint-harness.py`를 돌린다.

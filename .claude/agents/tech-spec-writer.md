@@ -4,6 +4,7 @@ description: Reads the actual target codebase and reference materials (existing 
 tools: Read, Edit, Grep, Glob, Write
 model: opus
 omitClaudeMd: true
+skills: spec-writing
 ---
 
 # Role

@@ -99,7 +99,6 @@ PM 프롬프트에 이 문장이 없었던 것이 원인이다.
 - 전원 공통: spec/00-common.md, tech/README.md, tech/02-feature-tac.md(당신 기능의 TAC), tech/5a-shared-rules.md, tech/5c-ownership-contracts.md
 - 필수: <TECH 5c "구현자별 읽을 파일" 표의 해당 행을 그대로>
 - 계약만(시그니처): <같은 행>
-- 결정 배경이 필요하면 DECISIONS.md의 <주제 절>만
 ```
 
 - 기획 문서가 단일 파일(`SPEC.md`/`TECH_SPEC.md`)이면 **절 제목**으로 범위를 준다 — 줄 번호는 개정마다 밀린다.
@@ -107,8 +106,8 @@ PM 프롬프트에 이 문장이 없었던 것이 원인이다.
   확인해야 할 때는 서브에이전트 transcript(`~/.claude/projects/<프로젝트>/<세션>/subagents/agent-*.jsonl`)에서
   `Read`의 `file_path`를 grep한다(공식: 서브에이전트 transcript는 본 대화와 별도로 보존된다).
 
-근거: 구현자가 자기 절(가장 짧은 5.x 절은 12행)을 보려고 2,028행짜리 TECH_SPEC을 통째로 읽는 구조였다(뱀서라이크
-`DECISIONS.md` 절차-D1). 범위를 주지 않으면 에이전트는 전부 읽거나, 더 나쁘게는 일부만 읽고 무엇을 건너뛰었는지
+근거: 구현자가 자기 절(가장 짧은 5.x 절은 12행)을 보려고 2,028행짜리 TECH_SPEC을 통째로 읽는 구조였다(뱀서라이크).
+범위를 주지 않으면 에이전트는 전부 읽거나, 더 나쁘게는 일부만 읽고 무엇을 건너뛰었는지
 모른다.
 
 ## 디스패치 후 PM이 하는 일

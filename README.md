@@ -115,8 +115,8 @@ claude plugin install doc-gate@borry-claude-harness --scope local      # 선택
 
 ### 1-6. 프로젝트 전용 문서를 만든다
 
-설치본에는 프로젝트 문서가 없다. PM이 착수 때 프로젝트 루트에 **`INCIDENTS.md`**(사고 기록)와
-**`DECISIONS.md`**(결정 기록)를 만든다. `SPEC.md`(필요하면 `PRD.md`, `TECH_SPEC.md`)는 아래 워크플로우에서
+설치본에는 프로젝트 문서가 없다. PM이 착수 때 프로젝트 루트에 **`INCIDENTS.md`**(사고 기록)를 만든다.
+`SPEC.md`(필요하면 `PRD.md`, `TECH_SPEC.md`)는 아래 워크플로우에서
 에이전트가 만든다. 그 밖에 프로젝트가 돌면서 생기는 것:
 
 - `.claude/md-allowlist.txt` — 프로젝트 고유 문서를 등록하는 파일(한 줄에 `경로  # 역할 한 줄`). md 가드가
@@ -129,8 +129,8 @@ claude plugin install doc-gate@borry-claude-harness --scope local      # 선택
 
 | 파일 | 담는 것 | 쓰는 쪽 |
 |---|---|---|
-| `open-items` 목록(`OPEN_ITEMS/`) | 지금 어디까지 왔고 다음이 무엇인가 — 계획, 사용자 결정 대기, 미룬 일 | PM (도구 `open_items`) |
-| `DECISIONS.md` | 무엇을 정했고 왜 그랬는가 | PM |
+| `open-items` 목록(`OPEN_ITEMS/`) | 지금 어디까지 왔고 다음이 무엇인가 — 계획, 사용자 결정 대기, 미룬 일, 묻고 답한 지난 기록 | PM (도구 `open_items`) |
+| `SPEC.md`·`TECH_SPEC.md` | 무엇을 정했고 왜 그랬는가(결정과 이유 한 줄), 알려진 한계 | spec-writer·tech-spec-writer (PM이 개정을 지시) |
 | `INCIDENTS.md` | 사고와 그 원인·해결. 사고 줄은 `python scripts/incidents.py add`로 덧붙이고, 원인과 해결은 운행이 끝난 뒤 분석해 `resolve`로 채운다(`incidents` 스킬) | PM |
 | `logs/` | 에이전트 호출·완료·비용과 반복 실패의 자동 기록 | 훅 |
 
@@ -167,7 +167,7 @@ claude plugin install doc-gate@borry-claude-harness --scope local      # 선택
 | **⑦ 릴리스 교차검증** (필요시, 하네스 업데이트) | 검토용으로 **다른 PM 세션**을 연다 | 이번 운행에서 얻은 하네스 레벨 교훈을 하네스 저장소에 반영하고(`[Unreleased]`), 그 변경을 만들지 않은 다른 PM 세션이 공식 문서 기준으로 검증한다(`reviews/`). 시험을 거친 뒤 태그하고, 프로젝트의 설치본을 `--force`로 동기화한다 | 하네스 새 버전, 동기화된 설치본 |
 
 - ②와 ③은 작은 프로젝트면 한 번에 지나간다. ③은 기능 10개 이상, 수용 기준 100개 이상, 스펙 개정 2회 이상,
-  또는 마지막 개정 뒤 확정된 결정이 있을 때만 돈다.
+  또는 확정된 결정 중 아직 문서에 반영되지 않은 것이 있을 때만 돈다.
 - ④와 ⑤는 기능 묶음마다 반복된다. 큰 프로젝트는 PM이 ③ 끝에서 세션을 기획 / 구현 / 마감 셋으로 나누자고 제안한다.
 - ⑦은 하네스를 손댄 운행에만 있다. 프로젝트 쪽 교훈은 프로젝트 `INCIDENTS.md`에, 하네스 쪽 교훈은 하네스 `INCIDENTS.md`에 적는다.
 - "검토"와 "검증"이 세 번 나온다 — ③ 기획 문서 독립 검토(독립 에이전트), ⑤ 통합 테스트(tester), ⑦ 릴리스 교차검증(다른 PM 세션).
@@ -219,10 +219,10 @@ claude plugin install doc-gate@borry-claude-harness --scope local      # 선택
 단계별 요점:
 
 1. **스펙** — `SPEC.md`는 spec-writer만 쓴다(파일 소유권: 한 파일 = 한 소유자). 미확정 사항은 PM이
-   사용자에게 하나씩 묻고, **무응답은 동의가 아니다.** 확정된 결정은 같은 턴에 `DECISIONS.md`에 적고
-   소유 에이전트에게 문서 개정을 지시한다. 사용자가 PM 추천과 다르게 정하면 "PM 추천 → 사용자 변경"으로 남긴다.
-2. **독립 검토** — 기능 10개 이상, 수용 기준 100개 이상, SPEC 개정 2회 이상, 또는 마지막 개정 뒤
-   확정된 결정이 있으면 맥락 없는 독립 에이전트가 PRD·SPEC·TECH_SPEC을 교차 점검한다. 2라운드가 상한.
+   사용자에게 하나씩 묻고, **무응답은 동의가 아니다.** 확정된 결정은 같은 턴에
+   소유 에이전트에게 문서 개정을 지시한다(이유 한 줄까지). 사용자가 PM 추천과 다르게 정하면 버린 추천안을 이유 줄의 "버린 대안"에 적는다.
+2. **독립 검토** — 기능 10개 이상, 수용 기준 100개 이상, SPEC 개정 2회 이상, 또는 확정된 결정 중
+   아직 문서에 반영되지 않은 것이 있으면 맥락 없는 독립 에이전트가 PRD·SPEC·TECH_SPEC을 교차 점검한다. 2라운드가 상한.
 3. **구현 디스패치** — PM이 각 구현자에게 배타적 경로, 스크래치 디렉터리, 인터페이스 계약(시그니처·필드명·
    공통 규칙의 단일 소유자), `SPEC.md`와 `CODING_GUIDE.md`, 기준선(baseline-handoff 스킬)을 함께 준다.
    구현자는 파일 단위 변경 요약으로 보고한다.
@@ -281,6 +281,7 @@ claude plugin install doc-gate@borry-claude-harness --scope local      # 선택
 | `pre-push-check` | 푸시·의미있는 커밋 전 시크릿·산출물·원격 상태 점검 |
 | `smoke-round` | SW 기준이 끝나고 실기기·실제 브라우저·외부 서비스 기준만 남았을 때, 사용자가 확인하는 수동 스모크 라운드 |
 | `project-docs` | 프로젝트 문서의 이름·위치·소유자, 기획 문서를 폴더로 나누는 기준, PRD 단계를 거칠지의 판단 |
+| `spec-writing` | 기획 문서에 결정의 이유 한 줄·알려진 한계·참조 링크를 적는 양식 |
 | `pm-session` | 세션을 나눌지의 판단, 끊기 전 점검, 새 세션의 시작 순서, 완료 보고 전 종료 점검 |
 | `release-review` | 하네스 자체의 변경을 다른 PM 세션이 공식 문서 기준으로 검증하는 릴리스 교차검증 |
 | `claude-code-facts` | Claude Code 동작에 대한 실측·공식 문서 확인 기록 |
