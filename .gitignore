@@ -18,3 +18,4 @@ node_modules/
 
 # 개인별 Claude Code 설정(claude plugin install --scope local이 쓴다)
 .claude/settings.local.json
+__pycache__/
