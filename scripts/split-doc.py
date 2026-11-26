@@ -51,6 +51,7 @@ def scan_headings(data):
 
     Lines are split on b"\\n" only (a trailing CR is ignored for matching), so mixed
     CRLF/LF inputs are handled and offsets index the original bytes exactly.
+    Indented code blocks are not recognized.
     """
     heads = []
     fence = None  # (char, length)

@@ -41,3 +41,8 @@ claude --plugin-dir C:\path\to\borry-claude-harness\plugins\doc-gate
 ```
 
 검증: `claude plugin validate <폴더>`, `claude plugin test <폴더>`.
+
+## 아직 하지 않은 것
+
+- 승인 기록 대조 검사.
+- `open-items`와 함께 켰을 때 `doc_gate`의 승인 질문이 결정 대기에 남는지 확인.

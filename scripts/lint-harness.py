@@ -5,13 +5,13 @@ Usage: python scripts/lint-harness.py [--strict] [root]
        python scripts/lint-harness.py --slugs <file>   (heading line, anchor slug, title)
 
 ERROR  : something is broken (dangling reference, bad frontmatter, mixed line endings,
-         a markdown file outside the allowed places, an unlisted or unrecorded skill).
+         a markdown file outside the allowed places, an unlisted skill).
 BUDGET : something is growing or drifting (always-read size, history markers, small skills (by characters),
          total skill descriptions, sentences or cited figures duplicated across files,
          two languages mixed in one file).
 Exit code is 1 on any ERROR. With --strict, BUDGET findings also fail.
 
-The file-placement and changelog rules apply only to the harness repository itself;
+The file-placement rules apply only to the harness repository itself;
 in a project where the harness is installed they are skipped.
 """
 import glob
@@ -34,7 +34,7 @@ PROJECT_DOCS = {"PRD.md", "SPEC.md", "TECH_SPEC.md", "INCIDENTS.md"}
 # Files a project creates for itself; the harness only names them.
 PROJECT_PATHS = {".claude/md-allowlist.txt"}
 # The only markdown files the harness root may hold.
-ROOT_DOCS = set(MUST_READ) | {NOTE_DOC, "DESIGN_NOTES.md", "README.md", "CHANGELOG.md", "INCIDENTS.md", "RUN_LOG.md"}
+ROOT_DOCS = set(MUST_READ) | {NOTE_DOC, "DESIGN_NOTES.md", "README.md", "INCIDENTS.md", "RUN_LOG.md"}
 # Root documents that need no row in the CLAUDE.md map (the map itself, and the human-facing readme).
 MAP_EXEMPT = {"CLAUDE.md", "README.md"}
 REVIEW_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-[\w.]+-r\d+-[\w-]+\.md$")
@@ -124,7 +124,7 @@ def check_budget():
         dated = sum(1 for l in lines if DATE.search(l))
         notes.append("%-18s %4d줄, 날짜 표기가 든 줄 %d" % (name, len(lines), dated))
         if dated:
-            budget.append("%s: 날짜 표기가 든 줄 %d개 (이력은 CHANGELOG·INCIDENTS에 둔다)" % (name, dated))
+            budget.append("%s: 날짜 표기가 든 줄 %d개 (이력은 커밋 메시지와 INCIDENTS에 둔다)" % (name, dated))
     if total > LINE_BUDGET:
         budget.append("필수 읽기 합계 %d줄 > 상한 %d줄" % (total, LINE_BUDGET))
 
@@ -272,7 +272,7 @@ def check_heading_dates(scanned):
     for path in scanned:
         for n, _, title in heading_slugs(read(path)[1]):
             if re.search(r"20\d\d-\d\d-\d\d", title):
-                errors.append("%s:%d: 제목에 날짜가 있다 \u2014 제목은 링크 주소가 된다. 이력은 CHANGELOG에 둔다" % (posix(path), n))
+                errors.append("%s:%d: 제목에 날짜가 있다 \u2014 제목은 링크 주소가 된다. 이력은 커밋 메시지에 둔다" % (posix(path), n))
 
 
 def check_links(scanned):
@@ -468,30 +468,6 @@ def check_hooks():
         errors.append(".gitattributes: `* text=auto` 줄이 없다 — 줄바꿈 통일은 이 파일 하나가 맡는다")
 
 
-def check_changelog_record():
-    """A skill or agent added since the last tag must be named under [Unreleased]."""
-    tag = git("describe", "--tags", "--abbrev=0")
-    if tag is None:
-        notes.append("git 태그를 찾지 못해 '새 스킬·에이전트의 CHANGELOG 기록' 검사를 건너뛰었다")
-        return
-    tag = tag.strip()
-    added = (git("diff", "--name-only", "--diff-filter=A", tag) or "").splitlines()
-    added += (git("ls-files", "--others", "--exclude-standard") or "").splitlines()
-    text = read("CHANGELOG.md")[1]
-    match = re.search(r"^## \[Unreleased\].*?(?=^## \[)", text, re.S | re.M)
-    unreleased = match.group(0) if match else ""
-    for rel in sorted(set(added)):
-        parts = rel.split("/")
-        if len(parts) == 4 and parts[:2] == [".claude", "skills"] and parts[3] == "SKILL.md":
-            name = parts[2]
-        elif len(parts) == 3 and parts[:2] == [".claude", "agents"] and rel.endswith(".md"):
-            name = os.path.splitext(parts[2])[0]
-        else:
-            continue
-        if "`%s`" % name not in unreleased:
-            errors.append("%s: %s 뒤에 새로 생겼는데 CHANGELOG.md [Unreleased]에 `%s` 기록이 없다" % (rel, tag, name))
-
-
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--slugs":
         print_slugs(sys.argv[2])
@@ -515,12 +491,11 @@ def main():
     notes.append("링크 %d개 검사 (%s)" % (sum(counts.values()), ", ".join("%s %d" % (k, v) for k, v in sorted(counts.items()))))
     check_shared_markers(scanned)
     check_single_language(scanned)
-    if os.path.isfile("scripts/install-into-project.sh") and os.path.isfile("CHANGELOG.md"):
+    if os.path.isfile("scripts/install-into-project.sh"):
         check_placement(skills)
         check_hooks()
-        check_changelog_record()
     else:
-        notes.append("하네스 저장소가 아니라서 md 허용 목록·지도·CHANGELOG 기록 검사를 건너뛰었다")
+        notes.append("하네스 저장소가 아니라서 md 허용 목록·지도 검사를 건너뛰었다")
 
     for title, items in (("ERROR", errors), ("BUDGET", budget), ("참고", notes)):
         print("[%s] %d건" % (title, len(items)))

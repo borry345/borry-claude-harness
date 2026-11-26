@@ -28,7 +28,7 @@ description: 프로젝트 문서의 이름·위치·소유자, INCIDENTS의 범�
 | `TECH_SPEC.md` 또는 `tech/` 폴더 | tech-spec-writer 전용 소유 (기술 설계 — `SPEC.md`가 있으면 그 내용을 참조·인용하되 파일은 분리). 큰 프로젝트는 폴더 | 그 프로젝트 루트(하네스 폴더 바깥), `SPEC.md`와 같은 위치 |
 | `INCIDENTS.md` | 사고 줄은 PM, 원인과 해결은 운행 뒤 분석 결과를 PM이 옮겨 적음 | 하네스 루트(하네스 자체 변경용) **와** 각 프로젝트 루트(그 프로젝트 작업용) — 각각 별개 파일, 용도는 아래 참고 |
 | `logs/dispatch.tsv`, `logs/tool-failures.tsv`, `logs/guard-blocks.tsv` | 훅 (사람과 에이전트는 쓰지 않는다) | 프로젝트 루트의 `logs/` — 에이전트 호출·완료, 반복 실패, 훅이 막은 호출의 기록 |
-| `ORCHESTRATION.md`, `CODING_GUIDE.md`, `HANDOFF.md`, `CHANGELOG.md` | PM | 하네스 루트에만, 딱 1개씩만 존재 |
+| `ORCHESTRATION.md`, `CODING_GUIDE.md`, `HANDOFF.md` | PM | 하네스 루트에만, 딱 1개씩만 존재 |
 
 **`SPEC.md`/`TECH_SPEC.md`를 분리한 이유**: 처음엔 tech-spec-writer가 spec-writer의 `SPEC.md`를
 "이어서 확장"하게 했었는데, 두 문서는 구조 자체가 다르다(tech-spec-writer만의 "기존 코드 구조
@@ -57,7 +57,7 @@ PM이 표준명을 정해서 이 표에 추가한다 — 에이전트가 알아�
 - **`<하네스 루트>/INCIDENTS.md`**: 하네스 자체에서 난 사고만 적는다.
 - **프로젝트별 `INCIDENTS.md`/`SPEC.md`**: 항상 **이 하네스 폴더 바깥**, 그 프로젝트 자신의 루트에
   둔다. 그 프로젝트에서 난 사고는 거기에 적고, 하네스 쪽 `INCIDENTS.md`에는 적지 않는다.
-- **결정과 이유**: 별도 문서에 모으지 않는다. 결정은 그것이 걸린 기획 문서의 그 자리에, 이유는 그 옆 한 줄로 쓴다(`spec-writer`·`tech-spec-writer`가 `spec-writing` 스킬의 양식으로). 하네스 자체의 결정은 `CHANGELOG.md`에 쓴다. 프로젝트 `INCIDENTS.md`는 사고만 남긴다. 호출과 비용은 `logs/`, 진행 상태는 `open-items`가 맡는다.
+- **결정과 이유**: 별도 문서에 모으지 않는다. 결정은 그것이 걸린 기획 문서의 그 자리에, 이유는 그 옆 한 줄로 쓴다(`spec-writer`·`tech-spec-writer`가 `spec-writing` 스킬의 양식으로). 하네스 자체의 결정은 그 결정을 담은 커밋의 메시지에 쓴다. 프로젝트 `INCIDENTS.md`는 사고만 남긴다. 호출과 비용은 `logs/`, 진행 상태는 `open-items`가 맡는다.
 - **판단 기준**: "이 로그가 하네스를 재사용하는 *다음* 프로젝트에도 의미가 있는가?" → 하네스
   `INCIDENTS.md`. "이 프로젝트에서만 의미 있는가?" → 그 프로젝트의 `INCIDENTS.md`.
 - **새 프로젝트를 시작할 때**: PM은 그 프로젝트 루트(하네스 폴더 바깥)에 `SPEC.md`를

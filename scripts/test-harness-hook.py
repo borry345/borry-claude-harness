@@ -64,7 +64,7 @@ def context_of(stdout):
 MSG_REPEAT = "같은 호출이 2회 연속 실패했습니다 — 다시 시도하지 말고 원인을 사용자에게 보고하세요"
 MSG_REPEAT_SUB = "같은 호출이 2회 연속 실패했습니다 — 다시 시도하거나 명령을 바꿔 우회하지 말고, 두 실패의 출력을 근거로 BLOCKED로 보고하세요"
 MSG_RUNLOG = "INCIDENTS.md는 PM 전용입니다 — 필요한 내용은 PM에게 요청하세요"
-MSG_OLDLOG = "RUN_LOG.md는 2026-11-21 이전의 실행 기록이라 읽지 않습니다 — 사고는 INCIDENTS.md, 결정은 기획 문서(하네스 자체는 CHANGELOG.md)를 보세요\n옛 항목이 꼭 필요하면 사용자에게 그 부분을 요청하세요"
+MSG_OLDLOG = "RUN_LOG.md는 2026-11-21 이전의 실행 기록이라 읽지 않습니다 — 사고는 INCIDENTS.md, 결정은 기획 문서(하네스 자체는 커밋 메시지)를 보세요\n옛 항목이 꼭 필요하면 사용자에게 그 부분을 요청하세요"
 MSG_PMDOC = "이 문서는 PM용이라 하위 에이전트는 읽지 않습니다 — 호출한 쪽의 지시와 자기 정의 파일을 따르세요\n꼭 필요한 내용이 있으면 보고에 적어 PM에게 요청하세요"
 MSG_PROTECTED = "지시 문서는 스크립트로 고칠 수 없습니다 — doc_gate로 제안하세요"
 
@@ -167,7 +167,7 @@ def main():
         old_allowed("grep dir", "Grep", {"pattern": "RUN_LOG", "path": "."})
         old_allowed("glob", "Glob", {"pattern": "**/RUN_LOG.md"})
         for c in ["git add RUN_LOG.md", "git diff --stat", "git diff --stat RUN_LOG.md", "git status", "git mv RUN_LOG.md OLD.md",
-                  "ls RUN_LOG.md", "wc -l RUN_LOG.md", "git commit -m \"update RUN_LOG.md head\"", "cat CHANGELOG.md",
+                  "ls RUN_LOG.md", "wc -l RUN_LOG.md", "git commit -m \"update RUN_LOG.md head\"", "cat DESIGN_NOTES.md",
                   "git show --stat HEAD", "wc -l RUN_LOG.md | head -1"]:
             old_allowed(c[:30], "Bash", {"command": c})
         code, _, _ = run("guard", ev("Read", {"file_path": "/p/SPEC.md"}), project)
@@ -251,7 +251,7 @@ def main():
                   "git mv RUN_LOG.md OLD.md", "git rm --cached RUN_LOG.md", "git ls-files RUN_LOG.md", "git check-ignore RUN_LOG.md",
                   "git log --oneline -- RUN_LOG.md", "git log --stat -3 -- RUN_LOG.md", "git log --name-only -- RUN_LOG.md",
                   "git diff --name-status HEAD -- RUN_LOG.md", "git -C . diff --stat RUN_LOG.md", "grep -c x RUN_LOG.md", "grep -l x RUN_LOG.md",
-                  "grep -rn 'RUN_LOG.md' README.md CHANGELOG.md", "grep -e 'RUN_LOG.md' CHANGELOG.md", "rg 'RUN_LOG.md' scripts",
+                  "grep -rn 'RUN_LOG.md' README.md DESIGN_NOTES.md", "grep -e 'RUN_LOG.md' DESIGN_NOTES.md", "rg 'RUN_LOG.md' scripts",
                   "sed -n '/RUN_LOG.md/p' README.md", "awk '/RUN_LOG.md/' README.md", "sed -i 's/RUN_LOG.md/x/' README.md",
                   "sed -i.bak 's/a/b/' RUN_LOG.md", "echo 'see RUN_LOG.md' > .scratch/n.txt", "printf '%s\\n' RUN_LOG.md",
                   "claude -p 'read RUN_LOG.md and summarise'", "env -u CLAUDECODE claude -p \"open RUN_LOG.md\" | tail -3",
@@ -285,7 +285,7 @@ def main():
         for c in ["wc -l HANDOFF.md ORCHESTRATION.md", "ls HANDOFF.md", "git add ORCHESTRATION.md", "git commit -m 'HANDOFF.md fix'",
                   "grep -n 'ORCHESTRATION.md' README.md", "cp HANDOFF.md .scratch/h.md", "sed -i 's/ORCHESTRATION.md/x/' README.md",
                   "echo 'see INCIDENTS.md'", "cmp HANDOFF.md .scratch/h.md", "git log --oneline -- INCIDENTS.md", "test -f INCIDENTS.md",
-                  "claude -p 'read ORCHESTRATION.md'", "mkdir -p x && cp CHANGELOG.md x/"]:
+                  "claude -p 'read ORCHESTRATION.md'", "mkdir -p x && cp DESIGN_NOTES.md x/"]:
             allowed("sub no content: " + c[:44], c, "sub")
         for c in ["cat HANDOFF.md", "head -20 ORCHESTRATION.md", "grep -n x ORCHESTRATION.md", "sed -n 1,9p INCIDENTS.md", "./show.sh HANDOFF.md",
                   "F=\"CLAUDE.md HANDOFF.md ORCHESTRATION.md\"; grep -n x $F", "git show HEAD:ORCHESTRATION.md", "cat a.md | head; tail INCIDENTS.md",
@@ -297,11 +297,11 @@ def main():
         # the PM may still run a heredoc script that touches the old log (appending); it was never judged inside heredocs
         allowed("PM heredoc script for the old log", "python -I - <<'EOF'\nopen('RUN_LOG.md','a').write('x')\nEOF")
         # Grep and Glob tools: the target counts, the search pattern does not
-        allowed("grep pattern names the log", {"pattern": "RUN_LOG.md|x", "path": "CHANGELOG.md"}, "main", "Grep")
+        allowed("grep pattern names the log", {"pattern": "RUN_LOG.md|x", "path": "DESIGN_NOTES.md"}, "main", "Grep")
         allowed("grep pattern names the log, directory path", {"pattern": "RUN_LOG\\.md", "path": "."}, "main", "Grep")
         blocked("grep path is the log", {"pattern": "x", "path": "C:\\p\\RUN_LOG.md"}, "main", "Grep")
         blocked("grep glob is the log", {"pattern": "x", "glob": "RUN_LOG.md"}, "main", "Grep")
-        allowed("sub grep pattern names a PM document", {"pattern": "ORCHESTRATION.md", "path": "CHANGELOG.md"}, "sub", "Grep")
+        allowed("sub grep pattern names a PM document", {"pattern": "ORCHESTRATION.md", "path": "DESIGN_NOTES.md"}, "sub", "Grep")
         allowed("sub grep pattern names INCIDENTS", {"pattern": "INCIDENTS\\.md|HANDOFF.md", "glob": "*.md"}, "sub", "Grep")
         blocked("sub grep path is a PM document", {"pattern": "x", "path": "HANDOFF.md"}, "sub", "Grep")
         blocked("sub grep glob brace list holds one", {"pattern": "x", "glob": "{CLAUDE.md,ORCHESTRATION.md}"}, "sub", "Grep")
