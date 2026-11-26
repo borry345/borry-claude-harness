@@ -9,6 +9,7 @@
 #   sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트> [--force] [--no-plugins]
 #
 # - 이미 있는 파일은 덮어쓰지 않고 건너뛴다(--force를 주면 덮어씀).
+# - HANDOFF.md(인수인계 쪽지)는 --force를 줘도 이미 있으면 덮어쓰지 않는다. 프로젝트의 상태이기 때문이다.
 # - 프로젝트 전용 파일(INCIDENTS.md, SPEC.md 등)과 하네스 자체 이력(INCIDENTS.md, RUN_LOG.md, CHANGELOG.md, .git)은 복사하지 않는다.
 # - .claude/settings.json은 사용자가 이미 자기 설정을 갖고 있을 수 있으므로 --force 없이는 절대 덮어쓰지 않는다.
 # - plugins/(open-items, doc-gate)는 복사하지 않는다. open-items는 끝에서 `claude plugin install ... --scope local`로
@@ -79,9 +80,16 @@ echo "대상  : $TARGET"
 echo
 
 # 루트 문서 (CLAUDE.md는 반드시 프로젝트 최상위 루트여야 자동 로드된다)
-for f in CLAUDE.md HANDOFF.md ORCHESTRATION.md CODING_GUIDE.md DESIGN_NOTES.md; do
+for f in CLAUDE.md ORCHESTRATION.md CODING_GUIDE.md DESIGN_NOTES.md; do
   copy_one "$f"
 done
+# HANDOFF.md는 프로젝트의 쪽지라서 --force로도 덮어쓰지 않는다.
+if [ -e "$TARGET/HANDOFF.md" ]; then
+  echo "  건너뜀(이미 있음, --force로도 덮어쓰지 않음): HANDOFF.md"
+  SKIPPED=$((SKIPPED + 1))
+else
+  copy_one "HANDOFF.md"
+fi
 
 # 에이전트 정의
 for f in "$HARNESS"/.claude/agents/*.md; do
@@ -103,6 +111,8 @@ copy_one "scripts/checkpoint-commit.sh"
 
 # 훅 스크립트(md 가드 등) — settings.json의 hooks가 이 경로를 부른다. python이 PATH에 있어야 한다.
 copy_one "scripts/harness-hook.py"
+# 인수인계 쪽지 도우미 — 훅이 상태 판정을 이 파일에서 불러 쓴다(없으면 쪽지 알림과 관문이 조용히 꺼진다).
+copy_one "scripts/handoff.py"
 
 # 줄바꿈 통일(.gitattributes) — 대상에 이미 있으면 --force 없이는 건드리지 않는다.
 copy_one ".gitattributes"

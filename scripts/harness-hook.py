@@ -882,6 +882,34 @@ def writes_protected(command):
     return interp and named
 
 
+def runs_handoff_script(command):
+    """True when the command runs scripts/handoff.py (directly or as the script of an interpreter, also inside sh -c).
+    Reading the file or running its test is not running it."""
+    for seg in parse_bash(command):
+        words = lead(seg.words)
+        if not words:
+            continue
+        cmd, args = cmd_name(words[0][0]), words[1:]
+        operands = [a[0] for a in args if not a[2]]
+        if cmd == "handoff.py":
+            return True
+        if cmd in SHELLS:
+            for k, o in enumerate(operands):
+                if re.fullmatch(r"-\w*c\w*", o) and k + 1 < len(operands) and runs_handoff_script(operands[k + 1]):
+                    return True
+            if any(runs_handoff_script(b) for b in seg.bodies):
+                return True
+        elif is_interpreter(cmd):
+            i = 0
+            while i < len(operands) and operands[i].startswith("-") and operands[i] != "-":
+                if operands[i].lower() in INLINE_FLAGS:
+                    break
+                i += 2 if operands[i] in ("-X", "-W") else 1
+            if i < len(operands) and not operands[i].startswith("-") and base_lower(operands[i]) == "handoff.py":
+                return True
+    return False
+
+
 def guard(event):
     tool = event.get("tool_name")
     inp = event.get("tool_input") or {}
@@ -893,6 +921,8 @@ def guard(event):
         hit = pm_only_rule(tool, inp)
         if hit:
             return block_logged(event, hit[0], hit[1])
+    if event.get("agent_id") and tool == "Bash" and runs_handoff_script(str(inp.get("command") or "")):
+        return block_logged(event, "pm-doc", MSG_PMDOC)
     if tool == "Bash" and writes_protected(str(inp.get("command") or "")):
         return block_logged(event, "protected-write", MSG_PROTECTED)
     return guard_repeat(event)
@@ -1128,6 +1158,66 @@ def plugin_warnings():
     return lines
 
 
+HANDOFF_FILE = "HANDOFF.md"
+HANDOFF_MAX_LINES = 24
+MSG_HANDOFF_BLOCK = ("읽지 않은 인수인계 쪽지가 있습니다 — python scripts/handoff.py read 로 읽고, 쓴 세션 %s의 목록을 open_items의 adopt로 "
+                     "이어받거나 시작점을 plan에 올린 뒤 다시 시도하세요")
+HANDOFF_NOTICES = {
+    "unread": ("하네스 안내: 읽지 않은 인수인계 쪽지가 있습니다(작성 날짜 %(written)s). python scripts/handoff.py read 로 읽고, "
+               "쓴 세션 %(session)s의 목록을 open_items의 adopt로 이어받아 시작점과 조심할 것을 계획에 올리세요. 그 전에는 편집과 에이전트 호출이 막힙니다."),
+    "read": ("하네스 안내: 인수인계 쪽지가 %(read)s에 이미 읽혔습니다(작성 날짜 %(written)s) — 그 뒤 인수인계 없이 세션이 끝났습니다. "
+             "python scripts/handoff.py read 로 읽고 현재 진행과 비교해 사용자에게 알리세요. 맞지 않으면 사용자에게 물은 뒤 doc_gate로 본문을 비웁니다."),
+    "unstamped": ("하네스 안내: HANDOFF.md에 본문이 있는데 작성 날짜가 없습니다 — 사용자에게 알리세요. "
+                  "방금 쓴 쪽지라면 python scripts/handoff.py written --session <목록 id> 를 실행합니다."),
+    "old-format": "하네스 안내: HANDOFF.md가 옛 형식입니다(작성 날짜·읽은 날짜·쓴 세션 줄이 없음). 새 양식으로 바꾸는 방법은 README의 설치 절에 있습니다.",
+}
+# Tools the unread-note gate stops (the main session only). Hook modes md-guard and dispatch-check reach Edit, Write and Agent;
+# NotebookEdit is listed so that it is stopped too if a hook is ever wired to it.
+HANDOFF_GATED_TOOLS = ("Edit", "Write", "NotebookEdit", "Agent")
+
+
+def load_handoff():
+    """scripts/handoff.py next to this file, loaded by path (the state rules live there only). Raises when it cannot be loaded."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("harness_handoff", os.path.join(os.path.dirname(os.path.abspath(__file__)), "handoff.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def handoff_note(root):
+    return load_handoff().parse(os.path.join(root, HANDOFF_FILE))
+
+
+def handoff_gate(event):
+    """Exit code 2 for a main-session Edit/Write/NotebookEdit/Agent call while an unread note written by another session exists.
+    Anything unclear (no session_id, a subagent, handoff.py missing or broken) lets the call through."""
+    try:
+        if event.get("agent_id") or event.get("tool_name") not in HANDOFF_GATED_TOOLS:
+            return 0
+        sid = str(event.get("session_id") or "")[:8].lower()
+        if not sid:
+            return 0
+        note = handoff_note(project_root())
+        if note.state != "unread" or sid == note.session.lower():
+            return 0
+        return block_logged(event, "handoff-unread", MSG_HANDOFF_BLOCK % note.session)
+    except Exception:
+        return 0
+
+
+def handoff_notices(root):
+    """One line for the note's state (nothing for none and absent), then a length line when the file is over the advised size."""
+    note = handoff_note(root)
+    lines = []
+    if note.state in HANDOFF_NOTICES:
+        lines.append(HANDOFF_NOTICES[note.state] % {"written": note.written, "read": note.read, "session": note.session})
+    if note.line_count > HANDOFF_MAX_LINES:
+        lines.append("하네스 안내: %s가 %d줄입니다(권장 %d줄 안쪽). 다음 인수인계 때 통째로 고쳐 쓰고 지난 내용은 지우세요."
+                     % (HANDOFF_FILE, note.line_count, HANDOFF_MAX_LINES))
+    return lines
+
+
 def selfcheck():
     """Print one line per problem; print nothing when the hooks are in place and the plugins are installed."""
     sys.stdout.reconfigure(encoding="utf-8")
@@ -1151,6 +1241,11 @@ def selfcheck():
             print(line)
     except Exception:  # an unreadable record is not a problem to report
         pass
+    try:
+        for line in handoff_notices(root):
+            print(line)
+    except Exception:  # handoff.py missing or broken: stay silent
+        pass
     return 0
 
 
@@ -1172,6 +1267,10 @@ def main():
         if mode == "agent-notify":  # runs on every user prompt: the task-notification substring test comes before any parsing
             return agent_notify(sys.stdin.buffer.read())
         event = read_event()
+        if mode in ("md-guard", "dispatch-check"):  # the unread-note gate comes first
+            code = handoff_gate(event)
+            if code:
+                return code
         if mode == "md-guard":
             return md_guard(event)
         if mode == "dispatch-check":

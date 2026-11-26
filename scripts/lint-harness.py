@@ -24,14 +24,17 @@ import sys
 sys.stdout.reconfigure(encoding="utf-8")
 
 # Documents every session reads in full. Their combined size is what the budget protects.
-MUST_READ = ["CLAUDE.md", "HANDOFF.md", "ORCHESTRATION.md", "CODING_GUIDE.md"]
+MUST_READ = ["CLAUDE.md", "ORCHESTRATION.md", "CODING_GUIDE.md"]
 LINE_BUDGET = 200
+# HANDOFF.md is not read every session (a start-up notice says when to read it), so it is outside the line budget and the
+# date check; it is still a root document with a row in the CLAUDE.md map, and its links and paths are checked.
+NOTE_DOC = "HANDOFF.md"
 # Documents that live in a project root, not in the harness, so a reference to them is not dangling.
 PROJECT_DOCS = {"PRD.md", "SPEC.md", "TECH_SPEC.md", "INCIDENTS.md"}
 # Files a project creates for itself; the harness only names them.
 PROJECT_PATHS = {".claude/md-allowlist.txt"}
 # The only markdown files the harness root may hold.
-ROOT_DOCS = set(MUST_READ) | {"DESIGN_NOTES.md", "README.md", "CHANGELOG.md", "INCIDENTS.md", "RUN_LOG.md"}
+ROOT_DOCS = set(MUST_READ) | {NOTE_DOC, "DESIGN_NOTES.md", "README.md", "CHANGELOG.md", "INCIDENTS.md", "RUN_LOG.md"}
 # Root documents that need no row in the CLAUDE.md map (the map itself, and the human-facing readme).
 MAP_EXEMPT = {"CLAUDE.md", "README.md"}
 REVIEW_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-[\w.]+-r\d+-[\w-]+\.md$")
@@ -500,7 +503,7 @@ def main():
 
     agents = sorted(glob.glob(".claude/agents/*.md"))
     skills = sorted(glob.glob(".claude/skills/*/SKILL.md"))
-    scanned = [p for p in MUST_READ if os.path.isfile(p)] + agents + skills
+    scanned = [p for p in MUST_READ + [NOTE_DOC] if os.path.isfile(p)] + agents + skills
 
     check_budget()
     check_frontmatter(agents, skills)
