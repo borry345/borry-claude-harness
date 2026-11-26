@@ -18,7 +18,6 @@ import glob
 import json
 import os
 import re
-import subprocess
 import sys
 
 sys.stdout.reconfigure(encoding="utf-8")
@@ -33,6 +32,8 @@ NOTE_DOC = "HANDOFF.md"
 PROJECT_DOCS = {"PRD.md", "SPEC.md", "TECH_SPEC.md", "INCIDENTS.md"}
 # Files a project creates for itself; the harness only names them.
 PROJECT_PATHS = {".claude/md-allowlist.txt"}
+# Harness-only files: install-into-project.sh does not copy them, so outside the harness repo they are expected to be missing.
+HARNESS_ONLY_PATHS = {"scripts/install-into-project.sh"}
 # The only markdown files the harness root may hold.
 ROOT_DOCS = set(MUST_READ) | {NOTE_DOC, "DESIGN_NOTES.md", "README.md", "INCIDENTS.md", "RUN_LOG.md"}
 # Root documents that need no row in the CLAUDE.md map (the map itself, and the human-facing readme).
@@ -101,14 +102,6 @@ def split_frontmatter(text):
     return None, lines
 
 
-def git(*args):
-    try:
-        done = subprocess.run(["git"] + list(args), capture_output=True, text=True, encoding="utf-8")
-    except OSError:
-        return None
-    return done.stdout if done.returncode == 0 else None
-
-
 def posix(path):
     return path.replace("\\", "/")
 
@@ -175,7 +168,7 @@ def skill_anchors(skills):
     return found
 
 
-def check_references(scanned, skills):
+def check_references(scanned, skills, is_harness_repo):
     skill_names = {os.path.basename(os.path.dirname(p)) for p in skills}
     skill_sections = skill_anchors(skills)
     anchors = []
@@ -191,6 +184,7 @@ def check_references(scanned, skills):
                 guide_sections.add(m.group(1))
 
     seen = {}
+    skipped_harness_only = set()
     for path in scanned:
         raw, text = read(path)
         crlf = raw.count(b"\r\n")
@@ -210,6 +204,9 @@ def check_references(scanned, skills):
                 if any(c in ref for c in "*<>{}") or ref.endswith("/") or ref in PROJECT_PATHS:
                     continue
                 if not os.path.exists(ref.rstrip(".,)")):
+                    if not is_harness_repo and ref.rstrip(".,)") in HARNESS_ONLY_PATHS:
+                        skipped_harness_only.add(ref.rstrip(".,)"))
+                        continue
                     errors.append("%s: 없는 경로 `%s`" % (where, ref))
             for doc in ROOT_DOC_REF.findall(line):
                 if doc not in PROJECT_DOCS and not os.path.isfile(doc):
@@ -225,6 +222,8 @@ def check_references(scanned, skills):
             if len(key) >= DUPLICATE_MIN_CHARS and not key.startswith("|"):
                 seen.setdefault(key, []).append(where)
 
+    if skipped_harness_only:
+        notes.append("하네스 저장소가 아니라서 설치본에 복사되지 않는 하네스 전용 경로의 존재 검사를 건너뛰었다: %s" % ", ".join(sorted(skipped_harness_only)))
     for key, places in seen.items():
         files = sorted({p.rsplit(":", 1)[0] for p in places})
         if len(files) > 1:
@@ -476,6 +475,7 @@ def main():
     strict = "--strict" in sys.argv[1:]
     root = args[0] if args else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
     os.chdir(root)
+    is_harness_repo = os.path.isfile("scripts/install-into-project.sh")
 
     agents = sorted(glob.glob(".claude/agents/*.md"))
     skills = sorted(glob.glob(".claude/skills/*/SKILL.md"))
@@ -483,7 +483,7 @@ def main():
 
     check_budget()
     check_frontmatter(agents, skills)
-    check_references(scanned, skills)
+    check_references(scanned, skills, is_harness_repo)
     check_relative_refs(scanned)
     check_heading_dates(scanned)
     link_files = scanned + (["README.md"] if os.path.isfile("README.md") else [])
@@ -491,7 +491,7 @@ def main():
     notes.append("링크 %d개 검사 (%s)" % (sum(counts.values()), ", ".join("%s %d" % (k, v) for k, v in sorted(counts.items()))))
     check_shared_markers(scanned)
     check_single_language(scanned)
-    if os.path.isfile("scripts/install-into-project.sh"):
+    if is_harness_repo:
         check_placement(skills)
         check_hooks()
     else:
