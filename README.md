@@ -39,7 +39,7 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 | `CLAUDE.md` | Claude Code가 자동 로드하는 지도 — 반드시 프로젝트 **최상위** 루트에 있어야 한다 |
 | `HANDOFF.md` | 빈 인수인계 쪽지. 사용자가 인수인계를 요청할 때 PM이 채운다. 이미 있으면 `--force`로도 덮어쓰지 않는다 |
 | `ORCHESTRATION.md`, `CODING_GUIDE.md`, `DESIGN_NOTES.md` | PM이 세션 시작 때 읽는 규칙 문서 |
-| `.claude/agents/*.md` | 전문 에이전트 6종 정의 (spec-writer, tech-spec-writer, team-lead, tester, doc-writer, agent-builder) |
+| `.claude/agents/*.md` | 전문 에이전트 7종 정의 (spec-writer, tech-spec-writer, team-lead, tester, doc-writer, agent-builder, incidents-summarizer) |
 | `.claude/skills/*/SKILL.md` | 반복 절차·참조 스킬 (필요할 때만 로드) |
 | `.claude/settings.json` | 권한 설정 — `git commit/tag/push/reset`, `npm install` 등 **승인 게이트**, `.env` 읽기·강제 푸시 **차단** — 과 훅 다섯 개의 연결 |
 | `.gitattributes` | 줄바꿈 — `* text=auto`로 저장소 안은 LF로 통일하고, `*.sh`·`*.py`는 어느 컴퓨터에서든 LF로 꺼낸다. 대상에 이미 있으면 건드리지 않는다 |
@@ -47,10 +47,10 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 | `scripts/harness-hook.py` | `settings.json`의 훅이 부르는 스크립트(`python` 필요). 무엇을 하는지는 2-6 |
 | `scripts/handoff.py` | `HANDOFF.md`의 윗줄 세 칸(작성 시각, 읽은 시각, 쓴 세션)을 찍고 읽는 도구. `status`, `read`(본문 출력 + 읽은 시각 찍기), `written --session <id 앞 8자>`. 훅이 상태 판정을 이 파일에서 불러 쓴다 |
 | `scripts/lint-harness.py` | 지시 문서 린트 — 없는 스킬·경로·절 참조, 머리말 결함, 섞인 줄바꿈 등(ERROR)과 분량·중복(BUDGET). `python scripts/lint-harness.py` |
-| `scripts/incidents.py` | `INCIDENTS.md`의 사고 항목을 다루는 도구. `add`로 덧붙이고, `resolve <번호>`로 원인(확인됨/추정)과 해결을 채우고, `open`으로 열린 항목을 본다 |
+| `scripts/incidents.py` | 장치로 옮기지 못한 실수의 대기열을 다루는 도구. list, add, again, close |
 | `scripts/split-doc.py` | 큰 기획 문서를 제목 단위로 폴더에 나누는 도구. 기본 실행은 자를 곳만 보여 주고 쓰지 않는다. 쓴 뒤 다시 이어 붙여 원본과 바이트 단위로 같은지 확인한다. `python scripts/split-doc.py SPEC.md --out spec` |
 
-복사되지 **않는** 것: 하네스 자체의 이력(`INCIDENTS.md`, `RUN_LOG.md`, `reviews/`, `.git`)과
+복사되지 **않는** 것: 하네스 자체의 이력(`INCIDENTS.md`, `INCIDENTS_SUMMARY.md`, `RUN_LOG.md`, `reviews/`, `.git`)과
 플러그인(`plugins/` — 프로젝트 파일이 아니라 claude 설정에 따로 설치한다, 1-4).
 `.claude/settings.json`은 기존 파일이 있으면 `--force`로도 덮어쓰기 전에 직접 병합 여부를 판단한다
 (스크립트가 차이를 경고한다).
@@ -70,7 +70,7 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 ├── CLAUDE.md
 ├── HANDOFF.md  ORCHESTRATION.md  CODING_GUIDE.md  DESIGN_NOTES.md
 ├── .claude/
-│   ├── agents/      (6개 .md)
+│   ├── agents/      (7개 .md)
 │   ├── skills/      (스킬마다 폴더 1개)
 │   └── settings.json
 └── scripts/
@@ -118,7 +118,7 @@ claude plugin install open-items@borry-claude-harness --scope local
 
 ### 1-6. 프로젝트 전용 문서를 만든다
 
-설치본에는 프로젝트 문서가 없다. PM이 착수 때 프로젝트 루트에 **`INCIDENTS.md`**(사고 기록)를 만든다.
+설치본에는 프로젝트 문서가 없다. `INCIDENTS.md`는 첫 사고를 적을 때 `incidents.py add`가 만든다.
 `SPEC.md`(필요하면 `PRD.md`, `TECH_SPEC.md`)는 아래 워크플로우에서
 에이전트가 만든다. 그 밖에 프로젝트가 돌면서 생기는 것:
 
@@ -135,7 +135,8 @@ claude plugin install open-items@borry-claude-harness --scope local
 | `HANDOFF.md` | 큰 그림과 다음 세션의 시작점 — 어디까지 왔는가, 어디서 시작하는가, 먼저 읽을 문서, 조심할 것, 커밋 안 된 작업. 사용자가 인수인계를 요청할 때 통째로 고쳐 쓴다(쌓지 않는다). git에 올라간다 | PM (편집 도구, 승인 창) |
 | `open-items` 목록(`OPEN_ITEMS/`) | 진행 중인 과정 — 계획의 단계, 사용자 결정 대기, 미룬 일, 묻고 답한 지난 기록. git에 올라가지 않는다 | PM (도구 `open_items`) |
 | `SPEC.md`·`TECH_SPEC.md` | 무엇을 정했고 왜 그랬는가(결정과 이유 한 줄), 알려진 한계 | spec-writer·tech-spec-writer (PM이 개정을 지시) |
-| `INCIDENTS.md` | 사고와 그 원인·해결. 사고 줄은 `python scripts/incidents.py add`로 덧붙이고, 원인과 해결은 운행이 끝난 뒤 분석해 `resolve`로 채운다(`incidents` 스킬) | PM |
+| `INCIDENTS.md` | 아직 장치로 옮기지 못한 실수와 횟수. `incidents.py`로만 다룬다(`incidents` 스킬). 옮기면 지우고 원인·해결은 커밋 메시지가 남긴다 | PM |
+| `INCIDENTS_SUMMARY.md` | 하네스 검토 때 정리 에이전트가 덮어쓴 사고 정리 표 | incidents-summarizer |
 | `logs/` | 반복 실패와 훅이 막은 호출의 자동 기록 | 훅 |
 
 ### 흔한 실수
@@ -161,7 +162,7 @@ claude plugin install open-items@borry-claude-harness --scope local
 
 | 단계 | 사용자가 하는 것 | PM과 에이전트가 하는 것 | 나오는 것 |
 |---|---|---|---|
-| **⓪ 설치** | 1장대로 프로젝트 루트에 설치하고, 그 루트에서 Claude Code를 연다 | PM이 `CLAUDE.md`의 필수 읽기를 읽고 프로젝트 전용 `INCIDENTS.md`를 만든다 | 설치본, `INCIDENTS.md` |
+| **⓪ 설치** | 1장대로 프로젝트 루트에 설치하고, 그 루트에서 Claude Code를 연다 | PM이 `CLAUDE.md`의 필수 읽기를 읽는다 | 설치본 |
 | **① 자연어 명세** | 만들고 싶은 것을 말로 설명한다. 완벽할 필요 없다. README 같은 문서를 직접 쓸지 이때 정한다 | PM이 되묻고, 규모가 크거나 목표가 흐리면 PRD 단계를 제안한다 | (대화) |
 | **② 명세화** | PM이 하나씩 묻는 미확정 사항에 답한다. 답하지 않은 항목은 확정되지 않는다. 화면이 걸린 결정은 PM이 먼저 "목업을 만들까요?"를 묻고, 승인하면 목업을 보고 정한다 | 화면이 걸리면 sonnet 서브에이전트가 정적 HTML 목업을 먼저 만들고(`ui-mockup` 스킬), spec-writer가 `SPEC.md`(필요하면 `PRD.md` 먼저), 기존 코드·외부 프로토콜이 핵심이면 tech-spec-writer가 `TECH_SPEC.md`를 쓴다. 확정된 결정은 바로 문서에 반영한다 | `SPEC.md`, `TECH_SPEC.md` |
 | **③ 기획 문서 독립 검토** (규모가 크면) | 검토 결과 중 결정이 필요한 것만 답한다. 프로젝트가 크면 PM의 제안에 따라 구현을 **새 세션**에서 이어갈지 정한다 | 맥락 없는 독립 에이전트가 PRD·SPEC·TECH_SPEC을 서로 대조하고, PM이 선별해 소유 에이전트에게 개정시킨다. 2라운드가 상한 | 확정된 명세 |
@@ -183,7 +184,7 @@ claude plugin install open-items@borry-claude-harness --scope local
 
 | 자리 | 하는 일 | 하지 않는 일 |
 |---|---|---|
-| **PM** (사용자 대화 세션) | 에이전트 선택·호출, 사용자 결정 수집, 인터페이스 계약 작성, `INCIDENTS.md` 기록, 완료 보고 | 소스 코드 직접 작성, 빌드·테스트 직접 실행, 큰 파일 통째로 읽기 |
+| **PM** (사용자 대화 세션) | 에이전트 선택·호출, 사용자 결정 수집, 인터페이스 계약 작성, 사고 대기열 기록, 완료 보고 | 소스 코드 직접 작성, 빌드·테스트 직접 실행, 큰 파일 통째로 읽기 |
 | spec-writer | 자연어 요구 → `SPEC.md` (기능별 요구사항·수용 기준·미확정 사항). 규모가 크면 먼저 PRD 모드로 `PRD.md` | 모호한 요구를 추측해 확정 |
 | tech-spec-writer | 기존 코드·외부 문서를 읽고 `TECH_SPEC.md` (설계, 소유권 맵·계약 초안) | 기능 범위 결정, 코드 수정·실행 |
 | 구현 에이전트 | 기능별로 자기 스크래치 디렉터리 안에서 구현 | 공유 경로에 직접 쓰기 |
@@ -191,6 +192,7 @@ claude plugin install open-items@borry-claude-harness --scope local
 | tester | 수용 기준별 테스트 작성·실행, pass/fail과 원인 보고 (Tier 1 기본, 독립 검증 모드 선택) | 로직 버그 수정 |
 | doc-writer | 정리된 내용을 사용자용 문서로 포맷팅 | 스스로 조사 |
 | agent-builder | PM 스펙으로 새 에이전트 정의 파일 작성 | 역할 스스로 결정 |
+| incidents-summarizer | 열린 사고와 지난 릴리스 뒤 커밋 메시지를 묶어 센 표 작성 | 원인 판단, 규칙 제안, 사고 기록 수정 |
 
 **모든 호출은 PM에서 나간다.** 에이전트가 에이전트를 부르는 구조는 전제하지 않는다(중첩 호출의
 포그라운드 대기가 보장되지 않아서). 에이전트가 다른 에이전트의 결과가 필요하면 PM이 연달아 호출해 전달한다.
@@ -262,7 +264,7 @@ claude plugin install open-items@borry-claude-harness --scope local
 
 | 언제 | 훅 | 하는 일 |
 |---|---|---|
-| 세션 시작 | `selfcheck` | `settings.json`에 훅 연결이 빠졌거나, python·훅 스크립트를 실행하지 못하거나, 하네스 플러그인(`open-items`)이 이 프로젝트의 설정에서 켜져 있지 않으면 문제마다 한 줄로 알린다. 읽지 않은 인수인계 쪽지(`HANDOFF.md`)는 본문을 맥락에 넣고 읽은 시각을 찍는다(쪽지를 쓴 세션이 `resume`·`compact`로 이어지는 중이면 넣지도 찍지도 않는다). 이미 읽힘·작성 시각 없음·옛 형식이면 상태마다 한 줄, 24줄을 넘으면 한 줄 더 알린다. 정상이면 아무것도 출력하지 않는다 |
+| 세션 시작 | `selfcheck` | `settings.json`에 훅 연결이 빠졌거나, python·훅 스크립트를 실행하지 못하거나, 하네스 플러그인(`open-items`)이 이 프로젝트의 설정에서 켜져 있지 않으면 문제마다 한 줄로 알린다. 읽지 않은 인수인계 쪽지(`HANDOFF.md`)는 본문을 맥락에 넣고 읽은 시각을 찍는다(쪽지를 쓴 세션이 `resume`·`compact`로 이어지는 중이면 넣지도 찍지도 않는다). 이미 읽힘·작성 시각 없음·옛 형식이면 상태마다 한 줄, 24줄을 넘으면 한 줄 더 알린다. 열린 사고가 있으면 건수와 항목을 한 줄씩 알린다(없으면 조용). 정상이면 아무것도 출력하지 않는다 |
 | 파일 쓰기 전(`Edit`·`Write`) | `md-guard` | 등록되지 않은 위치에 **새** md를 만들려 하면 멈추고 수정·생성·생략 중 고르게 한다. 이미 있는 파일의 수정은 막지 않는다 |
 | 에이전트 호출 전(`Agent`) | `dispatch-check` | 첫 줄이 `[구현 디스패치]`인 지시서에 `dispatch-implementer` 스킬의 여덟 블록 제목이 빠졌으면 멈춘다 |
 | 읽기·검색·셸 호출 전(`Read`·`Grep`·`Glob`·`Bash`) | `guard` | 하위 에이전트의 `INCIDENTS.md` 접근과 `scripts/handoff.py` 실행, 옛 `RUN_LOG.md` 읽기(PM 포함), 지시 문서를 쓰는 셸 명령(`>`·`>>`, `tee`, `sed -i`, `cp`·`mv` 등)과 인라인 스크립트(`python -c` 등), 같은 호출이 2회 연속 실패한 뒤의 세 번째 시도를 차단한다 |
@@ -280,7 +282,8 @@ claude plugin install open-items@borry-claude-harness --scope local
 | `plan-review` | SPEC·TECH_SPEC 확정 직후 독립 검토 절차 |
 | `ui-mockup` | 화면 배치·모양·메뉴 구성처럼 눈으로 보고 정할 안건을 정적 HTML 목업으로 먼저 보일 때 |
 | `tester-round` | PM이 tester를 호출하는 단계 — tier, 호출 단위, 독립 검증 모드 |
-| `incidents` | `INCIDENTS.md`에 사고 항목을 추가하고, 운행 뒤 원인과 해결을 채울 때 |
+| `incidents` | 사고 대기열에 적고, 횟수를 올리고, 장치로 옮긴 뒤 지울 때 |
+| `incidents-summary` | 사고 정리 표의 양식과 주의사항 |
 | `pre-push-check` | 푸시·의미있는 커밋 전 시크릿·산출물·원격 상태 점검 |
 | `smoke-round` | SW 기준이 끝나고 실기기·실제 브라우저·외부 서비스 기준만 남았을 때, 사용자가 확인하는 수동 스모크 라운드 |
 | `project-docs` | 프로젝트 문서의 이름·위치·소유자, 기획 문서를 폴더로 나누는 기준, PRD 단계를 거칠지의 판단 |
@@ -298,7 +301,8 @@ claude plugin install open-items@borry-claude-harness --scope local
 | `HANDOFF.md` | 사용자가 인수인계를 요청할 때 PM이 쓰는 쪽지. 하네스 저장소에는 빈 양식만 있다 |
 | `ORCHESTRATION.md` | PM이 매번 지킬 판단 규칙 — 호출 구조, 모델 지정, PM 행동 규칙, 루프 방지, 검증, 디스패치 원칙, 세션 운영. 절차는 `.claude/skills/`에 있다 |
 | `CODING_GUIDE.md` | 만들어지는 코드의 규칙 — 최소 수정, 네이밍, 에러 처리, 로깅, 시크릿, 파일 형식 보존 |
-| `INCIDENTS.md` | 하네스 자체의 사고와 원인·해결 (프로젝트 쪽 `INCIDENTS.md`와 별개) |
+| `INCIDENTS.md` | 하네스 자체에서 아직 장치로 옮기지 못한 실수의 대기열 (프로젝트 쪽 `INCIDENTS.md`와 별개) |
+| `INCIDENTS_SUMMARY.md` | 하네스 검토 때 `incidents-summarizer`가 덮어쓰는 사고 정리 표 |
 | `RUN_LOG.md` | 2026-11-21 이전의 실행 기록. 더 쓰지 않고, 훅이 읽기를 막는다 |
 | `DESIGN_NOTES.md` | 확정되지 않은 차기 설계 백로그 |
 | `reviews/` | 릴리스 교차검증 기록 |

@@ -256,12 +256,15 @@ def main():
         blocked("stdout-bound output redirect to stderr still shows", "cat RUN_LOG.md >&2")
         # the harness's own tools may take a document as an argument; other scripts may not
         for c in ["python scripts/lint-harness.py --slugs ORCHESTRATION.md", "python -I scripts/lint-harness.py RUN_LOG.md",
-                  "python3 ./scripts/incidents.py add HANDOFF.md", "python scripts/split-doc.py ORCHESTRATION.md --dry-run",
+                  "python scripts/incidents.py list --full HANDOFF.md", "python scripts/split-doc.py ORCHESTRATION.md --dry-run",
                   "python scripts/harness-hook.py selfcheck HANDOFF.md", "python scripts/test-harness-hook.py ORCHESTRATION.md",
                   "python scripts/test-split-doc.py RUN_LOG.md", "cd /x/borry-claude-harness && python /x/borry-claude-harness/scripts/lint-harness.py ORCHESTRATION.md RUN_LOG.md",
-                  "python scripts/incidents.py add <<'EOF'\nHANDOFF.md mentioned in a body\nEOF", "bash scripts/checkpoint-commit.sh 'msg about RUN_LOG.md'"]:
+                  "python scripts/incidents.py list <<'EOF'\nHANDOFF.md mentioned in a body\nEOF", "bash scripts/checkpoint-commit.sh 'msg about RUN_LOG.md'"]:
             allowed("harness tool: " + c[:50].replace("\n", " "), c)
             allowed("harness tool: " + c[:50].replace("\n", " "), c, "sub")
+        # incidents.py writes are the PM's: a subagent is stopped by the incidents-write rule, the PM passes
+        for c in ["python3 ./scripts/incidents.py add HANDOFF.md", "python scripts/incidents.py add <<'EOF'\nHANDOFF.md mentioned in a body\nEOF"]:
+            allowed("harness tool (PM): " + c[:50].replace("\n", " "), c)
         for c in ["python .scratch/lint-harness.py ORCHESTRATION.md", "python tools/incidents.py HANDOFF.md", "python scripts/other.py ORCHESTRATION.md",
                   "python scripts/lint-harness.py && python .scratch/x.py ORCHESTRATION.md"]:
             blocked("not a harness tool: " + c[:50], c, "sub")
@@ -838,6 +841,162 @@ def main():
             # the instruction-document scripting rule must not catch the PM's handoff.py calls
             code, _, err = run("guard", ev("Bash", {"command": "python scripts/handoff.py written --session 9f0b4edb --file HANDOFF.md"}), hproj)
             check("protected-write rule does not catch handoff.py", code == 0 and MSG_PROTECTED not in err, err)
+
+            # --- INCIDENTS queue: selfcheck notice, subagent write block, document allow-list ---
+            iproj = tempfile.mkdtemp(prefix="hookinc-")
+            try:
+                os.makedirs(os.path.join(iproj, ".claude"))
+                os.makedirs(os.path.join(iproj, "scripts"))
+                shutil.copyfile(os.path.join(os.path.dirname(HOOK), "..", ".claude", "settings.json"), os.path.join(iproj, ".claude", "settings.json"))
+                with open(os.path.join(iproj, ".claude", "settings.local.json"), "w", encoding="utf-8") as f:
+                    json.dump({"enabledPlugins": {"open-items@borry-claude-harness": True}}, f)
+                ihook = os.path.join(iproj, "scripts", "harness-hook.py")
+                shutil.copyfile(HOOK, ihook)
+                inc_path = os.path.join(iproj, "INCIDENTS.md")
+                fake_path = os.path.join(iproj, "scripts", "incidents.py")
+                FAKE_OK = (
+                    "import re\n"
+                    "def open_entries(path):\n"
+                    "    try:\n"
+                    "        text = open(path, encoding='utf-8').read()\n"
+                    "    except OSError:\n"
+                    "        return []\n"
+                    "    out = []\n"
+                    "    for line in text.splitlines():\n"
+                    "        m = re.match(r'^## #(\\d+) (.+) \\((\\d{4}-\\d{2}-\\d{2})\\) — (\\d+)회$', line)\n"
+                    "        if m:\n"
+                    "            out.append((int(m.group(1)), m.group(2), int(m.group(4))))\n"
+                    "            continue\n"
+                    "        m = re.match(r'^## #(\\d+)\\b\\s*(.*)$', line)\n"
+                    "        if m:\n"
+                    "            out.append((int(m.group(1)), m.group(2), None))\n"
+                    "    return out\n")
+
+                def put_fake(source=FAKE_OK):
+                    with open(fake_path, "w", encoding="utf-8", newline="\n") as f:
+                        f.write(source)
+
+                def put_inc(entries, old=0, eol="\n"):
+                    lines = ["# 사고 대기열", "", "다음 번호: 99", ""]
+                    for num, title, count in entries:
+                        lines += ["## #%d %s (2026-11-20) — %d회" % (num, title, count), "", "- 사고: x", ""]
+                    for k in range(old):
+                        lines += ["## #%d 옛 항목 %d (2026-10-01) — 해결됨" % (50 + k, k), "", "- 사고: y", ""]
+                    with open(inc_path, "wb") as f:
+                        f.write(eol.join(lines).encode("utf-8"))
+
+                def inc_out(hook=ihook, cwd=iproj, event=None):
+                    p = subprocess.run([sys.executable, hook, "selfcheck"], capture_output=True, input=json.dumps(event or {}).encode("utf-8"),
+                                       env=dict(os.environ, CLAUDE_PROJECT_DIR=cwd, CLAUDE_CONFIG_DIR=hconfig, HARNESS_TODAY="2026-11-28"), cwd=cwd)
+                    return p.returncode, p.stdout.decode("utf-8").splitlines(), p.stderr.decode("utf-8")
+
+                HEAD_I = "하네스 안내: 아직 장치로 옮기지 못한 사고가 %d건 있습니다%s. 전문: python scripts/incidents.py list --full"
+                AGAIN_I = "(2회 이상 %d건은 옮길 차례)"
+                put_inc([(1, "하나", 1)])
+                code, lines, err = inc_out()
+                check("incidents selfcheck: no incidents.py is silent", code == 0 and lines == [] and "Traceback" not in err, str((lines, err)))
+                put_fake()
+                os.remove(inc_path)
+                check("incidents selfcheck: no INCIDENTS.md is silent", inc_out()[1] == [])
+                put_inc([])
+                check("incidents selfcheck: zero open entries is silent", inc_out()[1] == [])
+                put_inc([(1, "하나", 1)])
+                code, lines, err = inc_out()
+                check("incidents selfcheck: one entry", code == 0 and lines == [HEAD_I % (1, ""), "#1 하나 — 1회"], str(lines))
+                put_inc([(3, "셋", 1), (4, "넷", 2), (2, "둘", 1)])
+                code, lines, err = inc_out()
+                check("incidents selfcheck: three entries, one twice, sorted by count then number",
+                      lines == [HEAD_I % (3, AGAIN_I % 1), "#4 넷 — 2회", "#2 둘 — 1회", "#3 셋 — 1회"], str(lines))
+                put_inc([(1, "가", 2), (2, "나", 3), (3, "다", 1), (4, "라", 3)], eol="\r\n")
+                check("incidents selfcheck: CRLF file, several repeated",
+                      inc_out()[1] == [HEAD_I % (4, AGAIN_I % 3), "#2 나 — 3회", "#4 라 — 3회", "#1 가 — 2회", "#3 다 — 1회"], str(inc_out()[1]))
+                put_inc([(n_, "제목%d" % n_, 1) for n_ in range(1, 9)])
+                lines = inc_out()[1]
+                check("incidents selfcheck: eight entries show all, no more line", len(lines) == 9 and lines[-1] == "#8 제목8 — 1회", str(lines))
+                put_inc([(n_, "제목%d" % n_, 1) for n_ in range(1, 10)])
+                lines = inc_out()[1]
+                check("incidents selfcheck: nine entries show eight and a more line",
+                      len(lines) == 10 and lines[0] == HEAD_I % (9, "") and lines[8] == "#8 제목8 — 1회" and lines[9] == "… 외 1건", str(lines))
+                put_inc([(n_, "제목%d" % n_, 1) for n_ in range(1, 13)])
+                lines = inc_out()[1]
+                check("incidents selfcheck: twelve entries stay within ten lines", len(lines) == 10 and lines[9] == "… 외 4건", str(lines))
+                put_inc([(1, "하나", 1)], old=2)
+                check("incidents selfcheck: old-format entries are not counted and get their own line",
+                      inc_out()[1] == [HEAD_I % (1, ""), "#1 하나 — 1회", "하네스 안내: INCIDENTS.md에 옛 양식 항목이 2건 있습니다. close로 지우세요."], str(inc_out()[1]))
+                put_inc([], old=1)
+                check("incidents selfcheck: only an old-format entry gives only the old line",
+                      inc_out()[1] == ["하네스 안내: INCIDENTS.md에 옛 양식 항목이 1건 있습니다. close로 지우세요."], str(inc_out()[1]))
+                put_inc([(1, "하나", 1)])
+                put_fake("def open_entries(path):\n    raise RuntimeError('boom')\n")
+                code, lines, err = inc_out()
+                check("incidents selfcheck: a raising open_entries is silent", code == 0 and lines == [] and "Traceback" not in err, str((lines, err)))
+                put_fake("x = 1\n")
+                code, lines, err = inc_out()
+                check("incidents selfcheck: a missing open_entries is silent", code == 0 and lines == [] and "Traceback" not in err, str((lines, err)))
+                put_fake("def open_entries(:\n")
+                code, lines, err = inc_out()
+                check("incidents selfcheck: a broken incidents.py is silent", code == 0 and lines == [] and "Traceback" not in err, str((lines, err)))
+                put_fake("def open_entries(path):\n    return 5\n")
+                check("incidents selfcheck: a wrong return value is silent", inc_out()[1] == [])
+                put_fake()
+                # order: hook warning, handoff note, then incidents
+                os.remove(os.path.join(iproj, ".claude", "settings.json"))
+                shutil.copyfile(os.path.join(os.path.dirname(HOOK), "handoff.py"), os.path.join(iproj, "scripts", "handoff.py"))
+                with open(os.path.join(iproj, "HANDOFF.md"), "wb") as f:
+                    f.write("# 점검표\r\n\r\n- 하나\r\n".encode("utf-8"))
+                put_inc([(1, "하나", 2)])
+                lines = inc_out()[1]
+                check("incidents selfcheck: comes after the hook warning and the handoff notice",
+                      len(lines) == 4 and lines[0].startswith("하네스 훅 경고") and lines[1] == MSG_H_OLD and lines[2] == HEAD_I % (1, AGAIN_I % 1)
+                      and lines[3] == "#1 하나 — 2회", str(lines))
+                shutil.copyfile(os.path.join(os.path.dirname(HOOK), "..", ".claude", "settings.json"), os.path.join(iproj, ".claude", "settings.json"))
+                os.remove(os.path.join(iproj, "HANDOFF.md"))
+                os.remove(os.path.join(iproj, "scripts", "handoff.py"))
+                check("incidents selfcheck: works without handoff.py", inc_out()[1] == [HEAD_I % (1, AGAIN_I % 1), "#1 하나 — 2회"], str(inc_out()[1]))
+
+                # subagent writes to the queue are blocked, list passes, the PM may do anything
+                SUB = dict(agent_id="ag9", agent_type="general-purpose")
+                MSG_INCW = "사고 기록은 PM만 고칩니다 — 필요한 내용은 보고에 적어 PM에게 요청하세요"
+                abs_script = os.path.join(iproj, "scripts", "incidents.py")
+                writes = ["python scripts/incidents.py add --title x", "python scripts/incidents.py again 3", "python scripts/incidents.py close 3",
+                          "python3 ./scripts/incidents.py close 1", "py scripts/incidents.py again 2", "python scripts\\incidents.py add",
+                          "python .\\scripts\\incidents.py close 2", "python %s close 3" % abs_script, "cd scripts && python incidents.py add",
+                          "git status && python scripts/incidents.py close 4", "echo hi; python scripts/incidents.py again 1 && echo done",
+                          "bash -c 'python scripts/incidents.py close 3'", "python -u scripts/incidents.py add", "python scripts/incidents.py"]
+                for command in writes:
+                    code, _, err = run("guard", ev("Bash", {"command": command}, **SUB), iproj)
+                    check("subagent running incidents.py write blocked: %s" % command, code == 2 and MSG_INCW in err.replace("\r\n", "\n"), err)
+                    code, _, err = run("guard", ev("Bash", {"command": command}), iproj)
+                    check("main running incidents.py passes: %s" % command, code == 0, err)
+                check("incidents.py write by a subagent is logged as incidents-write", "incidents-write" in [r[5] for r in rows(iproj, "guard-blocks.tsv")])
+                for command in ("python scripts/incidents.py list", "python scripts/incidents.py list --full", "py ./scripts/incidents.py list --full",
+                                "python scripts\\incidents.py list --full", "python %s list --full" % abs_script, "cd scripts && python incidents.py list",
+                                "python3 scripts/incidents.py list --full && git log --oneline -5", "cat scripts/incidents.py", "python scripts/test-incidents.py",
+                                "git diff --stat scripts/incidents.py", "wc -l scripts/incidents.py", "grep -n close scripts/incidents.py"):
+                    code, _, err = run("guard", ev("Bash", {"command": command}, **SUB), iproj)
+                    check("subagent may still read the queue by script: %s" % command, code == 0, err)
+                code, _, err = run("guard", ev("Bash", {"command": "cat INCIDENTS.md"}, **SUB), iproj)
+                check("subagent cat INCIDENTS.md is still blocked", code == 2 and MSG_RUNLOG in err, err)
+                code, _, err = run("guard", ev("Bash", {"command": "cat INCIDENTS.md"}), iproj)
+                check("main cat INCIDENTS.md passes", code == 0, err)
+                code, _, err = run("guard", ev("Read", {"file_path": os.path.join(iproj, "INCIDENTS.md")}, **SUB), iproj)
+                check("subagent Read INCIDENTS.md is still blocked", code == 2 and MSG_RUNLOG in err, err)
+
+                # document allow-list
+                code, _, err = run("md-guard", ev("Write", {"file_path": os.path.join(iproj, "INCIDENTS_SUMMARY.md")}), iproj)
+                check("md-guard allows a new INCIDENTS_SUMMARY.md at the root", code == 0, err)
+                code, _, err = run("md-guard", ev("Write", {"file_path": os.path.join(iproj, "sub", "INCIDENTS_SUMMARY.md")}), iproj)
+                check("md-guard still stops INCIDENTS_SUMMARY.md below the root", code == 2 and "md 가드" in err, err)
+                for tool, inp in (("Read", {"file_path": os.path.join(iproj, "INCIDENTS_SUMMARY.md")}), ("Bash", {"command": "cat INCIDENTS_SUMMARY.md"}),
+                                  ("Grep", {"pattern": "x", "path": os.path.join(iproj, "INCIDENTS_SUMMARY.md")})):
+                    code, _, err = run("guard", ev(tool, inp, **SUB), iproj)
+                    check("subagent %s of INCIDENTS_SUMMARY.md passes" % tool, code == 0, err)
+                open(os.path.join(iproj, "INCIDENTS_SUMMARY.md"), "w").close()
+                code, _, err = run("md-guard", ev("Write", {"file_path": os.path.join(iproj, "NOTES.md")}), iproj)
+                role = [r for r in err.splitlines() if "INCIDENTS" in r]
+                check("md-guard lists the new role texts", any("장치로 옮기지 못한 실수의 대기열" in r for r in role) and any("사고 정리 표 — 검토 때마다 덮어씀" in r for r in role), err)
+            finally:
+                shutil.rmtree(iproj, ignore_errors=True)
         finally:
             shutil.rmtree(hconfig, ignore_errors=True)
             shutil.rmtree(hproj, ignore_errors=True)

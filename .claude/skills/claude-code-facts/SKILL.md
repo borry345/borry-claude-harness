@@ -41,7 +41,7 @@ description: Claude Code 동작에 대한 실측·공식 문서 확인 기록. �
 - **Windows에서 훅 스크립트는 stdin을 바이트로 읽는다.** `json.load(sys.stdin)`으로 읽으면 한글이 깨져 한글 문자열 비교가 전부 실패한다. `sys.stdin.buffer.read().decode("utf-8")`로 읽고 stderr도 UTF-8로 맞춘다.
 - **`~/.claude/` 아래 경로는 `-p`에서 쓰기가 거절된다.** "sensitive file"이라 `--allowedTools`를 줘도 같다. 실측 폴더는 그 밖에 둔다.
 - **신뢰를 수락하지 않은 폴더의 `claude -p`에서도 프로젝트 `settings.json`의 훅은 실행됐다**(2026-11-18. `permissions.allow`는 무시된다는 경고가 떴다). 공식 문서는 대화형 세션에서는 폴더 신뢰를 수락하기 전까지 훅이 실행되지 않는다고 적는다(미실측).
-- **훅 입력의 `tool_response.originalFile`은 줄바꿈이 LF로 바뀌어 들어온다**(2026-11-20, 2.1.328, Windows). CRLF 파일을 덮어써도 `originalFile`에는 LF만 있다. 원본의 줄바꿈을 알려면 실행 전에 파일을 직접 읽어야 한다. 근거: `INCIDENTS.md` #2.
+- **훅 입력의 `tool_response.originalFile`은 줄바꿈이 LF로 바뀌어 들어온다**(2026-11-20, 2.1.328, Windows). CRLF 파일을 덮어써도 `originalFile`에는 LF만 있다. 원본의 줄바꿈을 알려면 실행 전에 파일을 직접 읽어야 한다. 근거: 커밋 2f16cb9.
 - **에이전트별 경로 제한은 프런트매터 `hooks:`로 가능하다**(공식, 2026-10-15). `PreToolUse` 훅이 `tool_input.file_path`를 검사해 exit 2로 막으면 그 에이전트에만 적용된다. 도입은 보류이고 근거는 `DESIGN_NOTES.md` B1에 있다. 폴더 신뢰를 수락하기 전에는 에이전트는 돌지만 이 훅만 조용히 건너뛰어진다.
 - **도구 목록만으로는 "이 파일은 건드리지 마라"를 강제하지 못한다.** `Write`·`Edit`는 특정 파일로 제한되지 않는다. 파일 소유권은 프롬프트의 문구, team-lead의 사후 감지, PM의 `git diff --numstat`에 의존하는 소프트 제약이다.
 - **턴 종료(`Stop`) 훅은 모델을 돌려보낼 수 있다**(공식과 실측, 2026-11-25, `claude -p`와 대화형). 입력에 `last_assistant_message`, `transcript_path`, `stop_hook_active`가 온다. exit 2와 stderr, 또는 `{"decision":"block","reason"}`으로 돌려보낸다. 8번 연속으로 돌려보내면 무시된다. 사용자가 중단했거나 API 오류로 끝난 턴에는 불리지 않고, 알림으로 시작된 턴에는 불린다. 세션 기록 파일은 늦게 쓰일 수 있으므로 "이번 턴에 무엇을 했는가"를 기록 파일로 판정하지 않는다.
@@ -58,7 +58,7 @@ description: Claude Code 동작에 대한 실측·공식 문서 확인 기록. �
 ## 환경
 
 - **셸 도구로 줄바꿈을 세면 틀린다**(Windows, Git Bash). `grep -c $'\r'`와 `tr -cd '\r' | wc -c`는 CR을 잘못 세고, `sed -i 's/\r$//'`는 조용히 실패하며, `sed -i` 자체가 파일을 LF로 바꾼다. 줄바꿈을 세야 하면 Python 바이트 모드(`open(p, "rb")`)로 센다. 줄바꿈은 `.gitattributes`가 저장소 안에서 통일하므로 평소에는 세거나 맞출 일이 없다.
-- **플러그인의 패널은 좁은 터미널에서 자리를 잡지 못한다**(2026-11-19, 2.1.325). 사용자가 요청하지 않은 패널(`$.ui.open`)은 터미널 폭이 144칸 이상일 때만 놓이고, 그렇지 않으면 `{ isPlaced: false }`가 온다. 화면이 없는 것(`$.session.surfaces()`가 빔)과 다른 상태다. 사용자가 명령으로 연 패널은 폭과 무관하게 놓인다. 근거: `INCIDENTS.md` #1.
+- **플러그인의 패널은 좁은 터미널에서 자리를 잡지 못한다**(2026-11-19, 2.1.325). 사용자가 요청하지 않은 패널(`$.ui.open`)은 터미널 폭이 144칸 이상일 때만 놓이고, 그렇지 않으면 `{ isPlaced: false }`가 온다. 화면이 없는 것(`$.session.surfaces()`가 빔)과 다른 상태다. 사용자가 명령으로 연 패널은 폭과 무관하게 놓인다. 근거: 커밋 a71792b.
 
 - **`ask` 규칙의 `Edit(경로)`는 `Edit`·`Write`와 하위 에이전트의 `Edit`를 승인 요청으로 넘기지만, 셸 리다이렉션은 덮지 않는다**(실측 2026-11-27, 2.1.332, `claude -p`, 시험 폴더). `echo 시험 >> CODING_GUIDE.md`는 `ask` 규칙을 그냥 지나가 파일이 바뀌었고, 같은 명령을 `deny`에 두면 `Permission to use Bash with command … has been denied.`로 막혔다. 공식도 리다이렉션 검사를 "your `Edit` allow and deny rules, protected paths, and the working directories"로 적고 `ask`를 넣지 않는다(permissions, Redirections). 그래서 셸로 지시 문서를 쓰는 길은 `guard` 훅이 막는다.
 - **`ask`는 `--allowedTools`·`acceptEdits`·`bypassPermissions`보다 앞선다**(실측 같은 날). 세 가지 어느 것도 `Edit`·`Write`의 승인 요청을 없애지 못했다. 공식: "Claude Code doesn't auto-approve … Tools matched by an explicit ask rule"(permission-modes), "a matching ask rule prompts even when a more specific allow rule also matches"(permissions).

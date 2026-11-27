@@ -10,7 +10,7 @@
 #
 # - 이미 있는 파일은 덮어쓰지 않고 건너뛴다(--force를 주면 덮어씀).
 # - HANDOFF.md(인수인계 쪽지)는 --force를 줘도 이미 있으면 덮어쓰지 않는다. 프로젝트의 상태이기 때문이다.
-# - 프로젝트 전용 파일(INCIDENTS.md, SPEC.md 등)과 하네스 자체 이력(INCIDENTS.md, RUN_LOG.md, .git)은 복사하지 않는다.
+# - 프로젝트 전용 파일(INCIDENTS.md, SPEC.md 등)과 하네스 자체 이력(INCIDENTS.md, INCIDENTS_SUMMARY.md, RUN_LOG.md, .git)은 복사하지 않는다.
 # - .claude/settings.json은 사용자가 이미 자기 설정을 갖고 있을 수 있으므로 --force 없이는 절대 덮어쓰지 않는다.
 # - plugins/(open-items)는 복사하지 않는다. open-items는 끝에서 `claude plugin install ... --scope local`로
 #   이 프로젝트에만 켠다(대상의 .claude/settings.local.json에 기록 — 커밋되지 않고 settings.json은 건드리지 않는다).
@@ -117,7 +117,7 @@ copy_one "scripts/handoff.py"
 # 줄바꿈 통일(.gitattributes) — 대상에 이미 있으면 --force 없이는 건드리지 않는다.
 copy_one ".gitattributes"
 
-# 지시 문서 린트와 INCIDENTS 도구 — 설치한 프로젝트에서도 python scripts/lint-harness.py, python scripts/incidents.py add가 돈다.
+# 지시 문서 린트와 INCIDENTS 도구 — 설치한 프로젝트에서도 python scripts/lint-harness.py, python scripts/incidents.py list·add·again·close가 돈다.
 copy_one "scripts/lint-harness.py"
 copy_one "scripts/incidents.py"
 copy_one "scripts/split-doc.py"
@@ -213,4 +213,4 @@ if [ -n "$MISSING_IGNORE" ]; then
   done
 fi
 echo
-echo "다음 단계(PM): 프로젝트 루트에 이 프로젝트 전용 INCIDENTS.md, SPEC.md(필요시 PRD.md/TECH_SPEC.md)를 만든다. 하네스 문서는 프로젝트 내용을 담지 않는다."
+echo "다음 단계(PM): 프로젝트 루트에 이 프로젝트 전용 SPEC.md(필요시 PRD.md/TECH_SPEC.md)를 만든다. INCIDENTS.md는 첫 사고를 적을 때 incidents.py add가 만든다. 하네스 문서는 프로젝트 내용을 담지 않는다."

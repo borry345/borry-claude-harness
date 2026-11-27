@@ -44,7 +44,8 @@ ROOT_DOCS = {
     "CODING_GUIDE.md": "만들어지는 코드가 지킬 규칙",
     "DESIGN_NOTES.md": "하네스 다음 버전 후보(확정 아님)",
     "README.md": "사람이 읽는 소개와 사용법",
-    "INCIDENTS.md": "사고 기록 — 사고, 원인, 해결",
+    "INCIDENTS.md": "장치로 옮기지 못한 실수의 대기열",
+    "INCIDENTS_SUMMARY.md": "사고 정리 표 — 검토 때마다 덮어씀",
     "PRD.md": "목표·성공 기준·비목표",
     "SPEC.md": "기능 요구사항과 수용 기준",
     "TECH_SPEC.md": "기술 설계와 구현 계약",
@@ -204,6 +205,7 @@ MSG_REPEAT_MAIN = "같은 호출이 2회 연속 실패했습니다 — 다시 �
 MSG_REPEAT_SUB = "같은 호출이 2회 연속 실패했습니다 — 다시 시도하거나 명령을 바꿔 우회하지 말고, 두 실패의 출력을 근거로 BLOCKED로 보고하세요"
 MSG_RUNLOG = "INCIDENTS.md는 PM 전용입니다 — 필요한 내용은 PM에게 요청하세요"
 MSG_OLDLOG = "RUN_LOG.md는 2026-11-21 이전의 실행 기록이라 읽지 않습니다 — 사고는 INCIDENTS.md, 결정은 기획 문서(하네스 자체는 커밋 메시지)를 보세요\n옛 항목이 꼭 필요하면 사용자에게 그 부분을 요청하세요"
+MSG_INCWRITE = "사고 기록은 PM만 고칩니다 — 필요한 내용은 보고에 적어 PM에게 요청하세요"
 MSG_PMDOC = "이 문서는 PM용이라 하위 에이전트는 읽지 않습니다 — 호출한 쪽의 지시와 자기 정의 파일을 따르세요\n꼭 필요한 내용이 있으면 보고에 적어 PM에게 요청하세요"
 # Documents a subagent may not read (lowercase name -> block message); the PM may. The old log is listed too
 # (a subagent is blocked by the broad name match); the PM is blocked from it by reads_old_log below.
@@ -975,6 +977,39 @@ def runs_handoff_script(command):
     return False
 
 
+def runs_incidents_write(command):
+    """True when the command runs scripts/incidents.py with add, again or close (directly or as the script of an interpreter, also
+    inside sh -c). list is read-only and passes; so does reading the script or running its test."""
+    for seg in parse_bash(command):
+        words = lead(seg.words)
+        if not words:
+            continue
+        cmd, args = cmd_name(words[0][0]), words[1:]
+        operands = [a[0] for a in args if not a[2]]
+        rest = None
+        if cmd == "incidents.py":
+            rest = operands
+        elif cmd in SHELLS:
+            for k, o in enumerate(operands):
+                if re.fullmatch(r"-\w*c\w*", o) and k + 1 < len(operands) and runs_incidents_write(operands[k + 1]):
+                    return True
+            if any(runs_incidents_write(b) for b in seg.bodies):
+                return True
+        elif is_interpreter(cmd):
+            i = 0
+            while i < len(operands) and operands[i].startswith("-") and operands[i] != "-":
+                if operands[i].lower() in INLINE_FLAGS:
+                    break
+                i += 2 if operands[i] in ("-X", "-W") else 1
+            if i < len(operands) and not operands[i].startswith("-") and base_lower(operands[i]) == "incidents.py":
+                rest = operands[i + 1:]
+        if rest is not None:
+            sub = rest[0].lower() if rest else ""
+            if sub not in ("list", "-h", "--help"):  # no subcommand is the usage message, but an unknown future one is treated as a write
+                return True
+    return False
+
+
 def guard(event):
     tool = event.get("tool_name")
     inp = event.get("tool_input") or {}
@@ -988,6 +1023,8 @@ def guard(event):
             return block_logged(event, hit[0], hit[1])
     if event.get("agent_id") and tool == "Bash" and runs_handoff_script(str(inp.get("command") or "")):
         return block_logged(event, "pm-doc", MSG_PMDOC)
+    if event.get("agent_id") and tool == "Bash" and runs_incidents_write(str(inp.get("command") or "")):
+        return block_logged(event, "incidents-write", MSG_INCWRITE)
     if tool == "Bash" and writes_protected(str(inp.get("command") or "")):
         return block_logged(event, "protected-write", MSG_PROTECTED)
     return guard_repeat(event)
@@ -1156,6 +1193,39 @@ def handoff_note(root):
     return load_handoff().parse(os.path.join(root, HANDOFF_FILE))
 
 
+INCIDENTS_FILE = "INCIDENTS.md"
+INCIDENTS_SHOWN = 8
+
+
+def load_incidents():
+    """scripts/incidents.py next to this file, loaded by path (the rules for an open entry live there only). Raises when it cannot be loaded."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("harness_incidents", os.path.join(os.path.dirname(os.path.abspath(__file__)), "incidents.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def incidents_notices(root):
+    """Lines for the incident queue: a count line, one line per open entry (most repeated first, then by number; eight shown, then
+    "… 외 N건"), and a separate line for old-format entries. Empty when nothing is open."""
+    entries = list(load_incidents().open_entries(os.path.join(root, INCIDENTS_FILE)))
+    new = [(int(n), str(title), int(count)) for n, title, count in entries if count is not None]
+    old = [e for e in entries if e[2] is None]
+    lines = []
+    if new:
+        new.sort(key=lambda e: (-e[2], e[0]))
+        again = sum(1 for e in new if e[2] >= 2)
+        lines.append("하네스 안내: 아직 장치로 옮기지 못한 사고가 %d건 있습니다%s. 전문: python scripts/incidents.py list --full"
+                     % (len(new), "(2회 이상 %d건은 옮길 차례)" % again if again else ""))
+        lines += ["#%d %s — %d회" % e for e in new[:INCIDENTS_SHOWN]]
+        if len(new) > INCIDENTS_SHOWN:
+            lines.append("… 외 %d건" % (len(new) - INCIDENTS_SHOWN))
+    if old:
+        lines.append("하네스 안내: INCIDENTS.md에 옛 양식 항목이 %d건 있습니다. close로 지우세요." % len(old))
+    return lines
+
+
 def stdin_event():
     """The SessionStart payload from stdin; {} when stdin is empty, not UTF-8, not JSON or not an object. Never raises."""
     try:
@@ -1229,6 +1299,11 @@ def selfcheck():
         for line in handoff_notices(root, start_event):
             print(line)
     except Exception:  # handoff.py missing or broken: stay silent
+        pass
+    try:
+        for line in incidents_notices(root):
+            print(line)
+    except Exception:  # incidents.py missing, without open_entries or broken: stay silent
         pass
     return 0
 

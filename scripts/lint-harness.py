@@ -35,7 +35,7 @@ PROJECT_PATHS = {".claude/md-allowlist.txt"}
 # Harness-only files: install-into-project.sh does not copy them, so outside the harness repo they are expected to be missing.
 HARNESS_ONLY_PATHS = {"scripts/install-into-project.sh"}
 # The only markdown files the harness root may hold.
-ROOT_DOCS = set(MUST_READ) | {NOTE_DOC, "DESIGN_NOTES.md", "README.md", "INCIDENTS.md", "RUN_LOG.md"}
+ROOT_DOCS = set(MUST_READ) | {NOTE_DOC, "DESIGN_NOTES.md", "README.md", "INCIDENTS.md", "INCIDENTS_SUMMARY.md", "RUN_LOG.md"}
 # Root documents that need no row in the CLAUDE.md map (the map itself, and the human-facing readme).
 MAP_EXEMPT = {"CLAUDE.md", "README.md"}
 REVIEW_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-[\w.]+-r\d+-[\w-]+\.md$")
@@ -117,7 +117,7 @@ def check_budget():
         dated = sum(1 for l in lines if DATE.search(l))
         notes.append("%-18s %4d줄, 날짜 표기가 든 줄 %d" % (name, len(lines), dated))
         if dated:
-            budget.append("%s: 날짜 표기가 든 줄 %d개 (이력은 커밋 메시지와 INCIDENTS에 둔다)" % (name, dated))
+            budget.append("%s: 날짜 표기가 든 줄 %d개 (이력은 커밋 메시지에 둔다)" % (name, dated))
     if total > LINE_BUDGET:
         budget.append("필수 읽기 합계 %d줄 > 상한 %d줄" % (total, LINE_BUDGET))
 
