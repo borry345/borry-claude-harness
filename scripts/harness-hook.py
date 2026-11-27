@@ -30,7 +30,6 @@ agent-notify adds tokens and duration of finished background agents from their t
 Exit code 2 blocks the tool call and sends stderr to the model. Any internal error exits 0:
 a broken hook must not stop work.
 """
-import datetime
 import fnmatch
 import json
 import os
@@ -1234,11 +1233,11 @@ def plugin_warnings():
 HANDOFF_FILE = "HANDOFF.md"
 HANDOFF_MAX_LINES = 24
 HANDOFF_NOTICES = {
-    "read": ("하네스 안내: 인수인계 쪽지가 %(read)s에 이미 읽혔습니다(작성 날짜 %(written)s) — 그 뒤 인수인계 없이 세션이 끝났습니다. "
+    "read": ("하네스 안내: 인수인계 쪽지가 %(read)s에 이미 읽혔습니다(작성 시각 %(written)s) — 그 뒤 인수인계 없이 세션이 끝났습니다. "
              "python scripts/handoff.py read 로 읽고 현재 진행과 비교해 사용자에게 알리세요. 맞지 않으면 사용자에게 물은 뒤 편집 도구로 본문을 비웁니다."),
-    "unstamped": ("하네스 안내: HANDOFF.md에 본문이 있는데 작성 날짜가 없습니다 — 사용자에게 알리세요. "
+    "unstamped": ("하네스 안내: HANDOFF.md에 본문이 있는데 작성 시각이 없습니다 — 사용자에게 알리세요. "
                   "방금 쓴 쪽지라면 python scripts/handoff.py written --session <목록 id> 를 실행합니다."),
-    "old-format": "하네스 안내: HANDOFF.md가 옛 형식입니다(작성 날짜·읽은 날짜·쓴 세션 줄이 없음). 새 양식으로 바꾸는 방법은 README의 설치 절에 있습니다.",
+    "old-format": "하네스 안내: HANDOFF.md가 옛 형식입니다(작성 시각·읽은 시각·쓴 세션 줄이 없음). 새 양식으로 바꾸는 방법은 README의 설치 절에 있습니다.",
 }
 def load_handoff():
     """scripts/handoff.py next to this file, loaded by path (the state rules live there only). Raises when it cannot be loaded."""
@@ -1264,16 +1263,11 @@ def stdin_event():
         return {}
 
 
-def today_string():
-    """HARNESS_TODAY (YYYY-MM-DD) when set and valid (tests inject the date), else the local date."""
+def today_string(module):
+    """HARNESS_TODAY ("YYYY-MM-DD" or "YYYY-MM-DD HH:MM:SS", stamped as given) when set and valid (tests inject it), else the local time
+    as "YYYY-MM-DD HH:MM:SS". The format rules live in handoff.py."""
     value = os.environ.get("HARNESS_TODAY", "")
-    try:
-        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-            datetime.date.fromisoformat(value)
-            return value
-    except ValueError:
-        pass
-    return datetime.date.today().isoformat()
+    return value if module.valid_date(value) else module.now_string()
 
 
 def handoff_notices(root, start_event):
@@ -1287,13 +1281,13 @@ def handoff_notices(root, start_event):
     if note.state == "unread":
         same = str(start_event.get("session_id") or "")[:8].lower() == note.session.lower()
         if not (same and start_event.get("source") in ("resume", "compact")):
-            today = today_string()
+            today = today_string(module)
             try:
                 reason = "" if module.write_cells(path, note, [None, today, None]) else "개행·범위 검증 실패, 원본을 복구했습니다"
             except Exception as error:
                 reason = type(error).__name__
-            stamped = "읽은 날짜를 %s로 찍었습니다." % today if not reason else "읽은 날짜를 찍지 못했습니다(%s)." % reason
-            lines.append("하네스 안내: 인수인계 쪽지입니다(작성 날짜 %s, 쓴 세션 %s). %s 쓴 세션의 목록을 open_items의 adopt로 이어받아 "
+            stamped = "읽은 시각을 %s로 찍었습니다." % today if not reason else "읽은 시각을 찍지 못했습니다(%s)." % reason
+            lines.append("하네스 안내: 인수인계 쪽지입니다(작성 시각 %s, 쓴 세션 %s). %s 쓴 세션의 목록을 open_items의 adopt로 이어받아 "
                          "시작점과 조심할 것을 계획에 올리세요." % (note.written, note.session, stamped))
             lines.append(note.body)
             lines.append("하네스 안내: 인수인계 쪽지 끝.")

@@ -674,7 +674,7 @@ def main():
             BLANK_SENTENCE = "아직 인수인계가 없다. 쓰는 때와 양식은 `handoff-writing` 스킬에 있다."
 
             def put_note(written="", read="", session="", body=("- **어디까지 왔는가**: 기획 끝",), eol="\n", extra_lines=0):
-                lines = ["# 세션 인수인계", "", "작성 날짜:" + (" " + written if written else ""), "읽은 날짜:" + (" " + read if read else ""),
+                lines = ["# 세션 인수인계", "", "작성 시각:" + (" " + written if written else ""), "읽은 시각:" + (" " + read if read else ""),
                          "쓴 세션:" + (" " + session if session else ""), ""] + list(body) + ["- 줄"] * extra_lines
                 with open(note_path, "wb") as f:
                     f.write((eol.join(lines) + eol).encode("utf-8"))
@@ -702,18 +702,18 @@ def main():
                 with open(note_path, "rb") as f:
                     return f.read()
 
-            HEAD_H = ("하네스 안내: 인수인계 쪽지입니다(작성 날짜 2026-11-26, 쓴 세션 9f0b4edb). 읽은 날짜를 2026-11-28로 찍었습니다. "
+            HEAD_H = ("하네스 안내: 인수인계 쪽지입니다(작성 시각 2026-11-26, 쓴 세션 9f0b4edb). 읽은 시각을 2026-11-28로 찍었습니다. "
                       "쓴 세션의 목록을 open_items의 adopt로 이어받아 시작점과 조심할 것을 계획에 올리세요.")
             FOOT_H = "하네스 안내: 인수인계 쪽지 끝."
 
             def unread_out(extra=0):
                 return [HEAD_H, "- **어디까지 왔는가**: 기획 끝"] + ["- 줄"] * extra + [FOOT_H]
 
-            MSG_H_READ = ("하네스 안내: 인수인계 쪽지가 2026-11-27에 이미 읽혔습니다(작성 날짜 2026-11-26) — 그 뒤 인수인계 없이 세션이 끝났습니다. "
+            MSG_H_READ = ("하네스 안내: 인수인계 쪽지가 2026-11-27에 이미 읽혔습니다(작성 시각 2026-11-26) — 그 뒤 인수인계 없이 세션이 끝났습니다. "
                           "python scripts/handoff.py read 로 읽고 현재 진행과 비교해 사용자에게 알리세요. 맞지 않으면 사용자에게 물은 뒤 편집 도구로 본문을 비웁니다.")
-            MSG_H_UNSTAMPED = ("하네스 안내: HANDOFF.md에 본문이 있는데 작성 날짜가 없습니다 — 사용자에게 알리세요. "
+            MSG_H_UNSTAMPED = ("하네스 안내: HANDOFF.md에 본문이 있는데 작성 시각이 없습니다 — 사용자에게 알리세요. "
                                "방금 쓴 쪽지라면 python scripts/handoff.py written --session <목록 id> 를 실행합니다.")
-            MSG_H_OLD = "하네스 안내: HANDOFF.md가 옛 형식입니다(작성 날짜·읽은 날짜·쓴 세션 줄이 없음). 새 양식으로 바꾸는 방법은 README의 설치 절에 있습니다."
+            MSG_H_OLD = "하네스 안내: HANDOFF.md가 옛 형식입니다(작성 시각·읽은 시각·쓴 세션 줄이 없음). 새 양식으로 바꾸는 방법은 README의 설치 절에 있습니다."
 
             def msg_h_long(n):
                 return "하네스 안내: HANDOFF.md가 %d줄입니다(권장 24줄 안쪽). 다음 인수인계 때 통째로 고쳐 쓰고 지난 내용은 지우세요." % n
@@ -722,7 +722,7 @@ def main():
                 """Only the read-date line (index 3) differs; every other byte, line endings included, is kept."""
                 a, b = before.splitlines(keepends=True), after.splitlines(keepends=True)
                 return (len(a) == len(b) and [i for i in range(len(a)) if a[i] != b[i]] == [3]
-                        and b[3].startswith(("읽은 날짜: " + TODAY).encode("utf-8"))
+                        and b[3].startswith(("읽은 시각: " + TODAY).encode("utf-8"))
                         and b[3][len(b[3].rstrip(b"\r\n")):] == a[3][len(a[3].rstrip(b"\r\n")):])
 
             drop_note()
@@ -771,6 +771,50 @@ def main():
                 before = raw_bytes()
                 result = notes_of(event, raw=raw)
                 check("handoff selfcheck: unread + %s injects and stamps" % label, result == (0, unread_out()) and stamped_only(before, raw_bytes()), str(result))
+            # the read date is "YYYY-MM-DD HH:MM:SS": an injected time is stamped as given, a date-only injection stays date-only
+            TS_H = "2026-11-28 09:08:07"
+            for eol in ("\n", "\r\n"):
+                put_note(written="2026-11-26 14:03:22", session=WRITER, eol=eol)
+                before = raw_bytes()
+                result = notes_of(start("startup", "a1b2c3d4"), today=TS_H)
+                after = raw_bytes()
+                a, b = before.splitlines(keepends=True), after.splitlines(keepends=True)
+                check("handoff selfcheck: an injected time is stamped and shown as given (%r)" % eol,
+                      result == (0, [HEAD_H.replace("작성 시각 2026-11-26,", "작성 시각 2026-11-26 14:03:22,").replace("2026-11-28로", TS_H + "로"),
+                                     "- **어디까지 왔는가**: 기획 끝", FOOT_H]), str(result))
+                check("handoff selfcheck: an injected time changes only the read-date line, endings kept (%r)" % eol,
+                      len(a) == len(b) and [i for i in range(len(a)) if a[i] != b[i]] == [3] and b[3] == ("읽은 시각: " + TS_H).encode("utf-8") + a[3][len(a[3].rstrip(b"\r\n")):], repr(after))
+                result = notes_of(start("startup", "a1b2c3d4"), today="2026-11-30")
+                check("handoff selfcheck: a read note with a time shows it (%r)" % eol,
+                      result == (0, [MSG_H_READ.replace("2026-11-27", TS_H).replace("작성 시각 2026-11-26)", "작성 시각 2026-11-26 14:03:22)")]), str(result))
+            put_note(written="2026-11-26", session=WRITER)
+            result = notes_of(start("startup", "a1b2c3d4"), today="2026-11-28")
+            check("handoff selfcheck: a date-only injection stays date-only", result == (0, unread_out()) and "\n읽은 시각: 2026-11-28\n".encode("utf-8") in raw_bytes(), str(result))
+            put_note(written="2026-11-26", read="2026-11-27", session=WRITER)
+            check("handoff selfcheck: a date-only read note is still read", notes_of(start("startup", "o"), today=TS_H) == (0, [MSG_H_READ]))
+            # old cell names (날짜) are still read; only the stamped line gets the new name, the written line keeps its old name
+            for eol in ("\n", "\r\n"):
+                put_note(written="2026-11-26", session=WRITER, eol=eol)
+                old_named = raw_bytes().replace("작성 시각:".encode(), "작성 날짜:".encode()).replace("읽은 시각:".encode(), "읽은 날짜:".encode())
+                with open(note_path, "wb") as f:
+                    f.write(old_named)
+                before = raw_bytes()
+                result = notes_of(start("startup", "a1b2c3d4"))
+                after = raw_bytes()
+                check("handoff selfcheck: an old-name unread note is injected (%r)" % eol, result[0] == 0 and result[1][1:] == unread_out()[1:] and "쓴 세션 9f0b4edb" in result[1][0], str(result))
+                check("handoff selfcheck: an old-name note: only the read line is renamed and stamped (%r)" % eol,
+                      after == before.replace("읽은 날짜:".encode(), ("읽은 시각: " + TODAY).encode("utf-8"))
+                      and "작성 날짜: 2026-11-26".encode() in after, repr(after))
+                result = notes_of(start("startup", "a1b2c3d4"))
+                check("handoff selfcheck: the stamped old-name note is then read (%r)" % eol, result[0] == 0 and len(result[1]) == 1 and "이미 읽혔습니다(작성 시각 2026-11-26)" in result[1][0], str(result))
+            for label, value in (("no injection", ""),("a bad time injection", "2026-11-28 25:00:00"), ("a malformed injection", "2026-11-28T09:08:07")):
+                put_note(written="2026-11-26", session=WRITER)
+                result = notes_of(start("startup", "a1b2c3d4"), today=value)
+                stamped = [l for l in raw_bytes().decode("utf-8").splitlines() if l.startswith("읽은 시각: ")]
+                value_now = stamped[0][len("읽은 시각: "):] if stamped else ""
+                check("handoff selfcheck: %s stamps the current time" % label,
+                      result[0] == 0 and re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", value_now) is not None
+                      and result[1] == [HEAD_H.replace("2026-11-28로", value_now + "로"), "- **어디까지 왔는가**: 기획 끝", FOOT_H], str((result, value_now)))
             # the stamp cannot be written: the body still comes, the first line says so, the exit code stays 0
             put_note(written="2026-11-26", session=WRITER)
             os.chmod(note_path, stat.S_IREAD)
@@ -779,9 +823,9 @@ def main():
             finally:
                 os.chmod(note_path, stat.S_IREAD | stat.S_IWRITE)
             check("handoff selfcheck: a failed stamp still injects the body and says so",
-                  code == 0 and len(lines) == 3 and lines[0].startswith("하네스 안내: 인수인계 쪽지입니다(작성 날짜 2026-11-26, 쓴 세션 9f0b4edb). 읽은 날짜를 찍지 못했습니다(")
+                  code == 0 and len(lines) == 3 and lines[0].startswith("하네스 안내: 인수인계 쪽지입니다(작성 시각 2026-11-26, 쓴 세션 9f0b4edb). 읽은 시각을 찍지 못했습니다(")
                   and "). 쓴 세션의 목록을 open_items의 adopt로" in lines[0] and lines[1:] == unread_out()[1:], str((code, lines)))
-            check("handoff selfcheck: a failed stamp leaves the read date empty", "읽은 날짜:\n".encode("utf-8") in raw_bytes().replace(b"\r\n", b"\n"))
+            check("handoff selfcheck: a failed stamp leaves the read date empty", "읽은 시각:\n".encode("utf-8") in raw_bytes().replace(b"\r\n", b"\n"))
             put_note(written="2026-11-26", session=WRITER, extra_lines=24 - 7)
             result = notes_of(start("startup", "o"))
             check("handoff selfcheck: 24 lines is quiet about length", result == (0, unread_out(24 - 7)), str(result))

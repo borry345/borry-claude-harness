@@ -45,7 +45,7 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 | `.gitattributes` | 줄바꿈 — `* text=auto`로 저장소 안은 LF로 통일하고, `*.sh`·`*.py`는 어느 컴퓨터에서든 LF로 꺼낸다. 대상에 이미 있으면 건드리지 않는다 |
 | `scripts/checkpoint-commit.sh` | team-lead가 통합 직후 남기는 체크포인트 커밋 스크립트 |
 | `scripts/harness-hook.py` | `settings.json`의 훅이 부르는 스크립트(`python` 필요). 무엇을 하는지는 2-6 |
-| `scripts/handoff.py` | `HANDOFF.md`의 윗줄 세 칸(작성 날짜, 읽은 날짜, 쓴 세션)을 찍고 읽는 도구. `status`, `read`(본문 출력 + 읽은 날짜 찍기), `written --session <id 앞 8자>`. 훅이 상태 판정을 이 파일에서 불러 쓴다 |
+| `scripts/handoff.py` | `HANDOFF.md`의 윗줄 세 칸(작성 시각, 읽은 시각, 쓴 세션)을 찍고 읽는 도구. `status`, `read`(본문 출력 + 읽은 시각 찍기), `written --session <id 앞 8자>`. 훅이 상태 판정을 이 파일에서 불러 쓴다 |
 | `scripts/lint-harness.py` | 지시 문서 린트 — 없는 스킬·경로·절 참조, 머리말 결함, 섞인 줄바꿈 등(ERROR)과 분량·중복(BUDGET). `python scripts/lint-harness.py` |
 | `scripts/incidents.py` | `INCIDENTS.md`의 사고 항목을 다루는 도구. `add`로 덧붙이고, `resolve <번호>`로 원인(확인됨/추정)과 해결을 채우고, `open`으로 열린 항목을 본다 |
 | `scripts/split-doc.py` | 큰 기획 문서를 제목 단위로 폴더에 나누는 도구. 기본 실행은 자를 곳만 보여 주고 쓰지 않는다. 쓴 뒤 다시 이어 붙여 원본과 바이트 단위로 같은지 확인한다. `python scripts/split-doc.py SPEC.md --out spec` |
@@ -55,7 +55,7 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 `.claude/settings.json`은 기존 파일이 있으면 `--force`로도 덮어쓰기 전에 직접 병합 여부를 판단한다
 (스크립트가 차이를 경고한다).
 
-이미 설치된 프로젝트의 `HANDOFF.md`가 옛 고정 점검표이면(윗줄에 `작성 날짜:`·`읽은 날짜:`·`쓴 세션:`이 없으면) 세션 시작 때 "옛 형식" 안내가 나온다.
+이미 설치된 프로젝트의 `HANDOFF.md`가 옛 고정 점검표이면(윗줄에 `작성 시각:`·`읽은 시각:`·`쓴 세션:`이 없으면) 세션 시작 때 "옛 형식" 안내가 나온다.
 그 파일을 지우고 설치 스크립트를 다시 실행하거나, 하네스 저장소의 `HANDOFF.md`를 그 자리에 복사하면 새 양식이 된다. 한 번만 하면 된다.
 
 스크립트는 끝에서 `open-items`를 그 프로젝트에 켜고(1-4), 대상의 `.gitignore`에 `.scratch/`·`OPEN_ITEMS/`·`logs/` 줄이
@@ -262,7 +262,7 @@ claude plugin install open-items@borry-claude-harness --scope local
 
 | 언제 | 훅 | 하는 일 |
 |---|---|---|
-| 세션 시작 | `selfcheck` | `settings.json`에 훅 연결이 빠졌거나, python·훅 스크립트를 실행하지 못하거나, 하네스 플러그인(`open-items`)이 이 프로젝트의 설정에서 켜져 있지 않으면 문제마다 한 줄로 알린다. 읽지 않은 인수인계 쪽지(`HANDOFF.md`)는 본문을 맥락에 넣고 읽은 날짜를 찍는다(쪽지를 쓴 세션이 `resume`·`compact`로 이어지는 중이면 넣지도 찍지도 않는다). 이미 읽힘·작성 날짜 없음·옛 형식이면 상태마다 한 줄, 24줄을 넘으면 한 줄 더 알린다. 정상이면 아무것도 출력하지 않는다 |
+| 세션 시작 | `selfcheck` | `settings.json`에 훅 연결이 빠졌거나, python·훅 스크립트를 실행하지 못하거나, 하네스 플러그인(`open-items`)이 이 프로젝트의 설정에서 켜져 있지 않으면 문제마다 한 줄로 알린다. 읽지 않은 인수인계 쪽지(`HANDOFF.md`)는 본문을 맥락에 넣고 읽은 시각을 찍는다(쪽지를 쓴 세션이 `resume`·`compact`로 이어지는 중이면 넣지도 찍지도 않는다). 이미 읽힘·작성 시각 없음·옛 형식이면 상태마다 한 줄, 24줄을 넘으면 한 줄 더 알린다. 정상이면 아무것도 출력하지 않는다 |
 | 파일 쓰기 전(`Edit`·`Write`) | `md-guard` | 등록되지 않은 위치에 **새** md를 만들려 하면 멈추고 수정·생성·생략 중 고르게 한다. 이미 있는 파일의 수정은 막지 않는다 |
 | 에이전트 호출 전(`Agent`) | `dispatch-check` | 첫 줄이 `[구현 디스패치]`인 지시서에 `dispatch-implementer` 스킬의 여덟 블록 제목이 빠졌으면 멈춘다. 통과한 호출은 `logs/dispatch.tsv`에 적고, 같은 대상 4회차면 사용자 판단을 요청하라고 알린다(차단하지는 않는다) |
 | 읽기·검색·셸 호출 전(`Read`·`Grep`·`Glob`·`Bash`) | `guard` | 하위 에이전트의 `INCIDENTS.md` 접근과 `scripts/handoff.py` 실행, 옛 `RUN_LOG.md` 읽기(PM 포함), 지시 문서를 쓰는 셸 명령(`>`·`>>`, `tee`, `sed -i`, `cp`·`mv` 등)과 인라인 스크립트(`python -c` 등), 같은 호출이 2회 연속 실패한 뒤의 세 번째 시도를 차단한다 |

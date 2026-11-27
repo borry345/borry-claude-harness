@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """HANDOFF.md helper: the three header cells (written date, read date, writing session) are stamped by this script.
 
-  python scripts/handoff.py status [--file PATH] [--today YYYY-MM-DD]
-  python scripts/handoff.py read [--file PATH] [--today YYYY-MM-DD]
-  python scripts/handoff.py written --session <8 hex> [--file PATH] [--today YYYY-MM-DD]
+  python scripts/handoff.py status [--file PATH] [--today "YYYY-MM-DD[ HH:MM:SS]"]
+  python scripts/handoff.py read [--file PATH] [--today "YYYY-MM-DD[ HH:MM:SS]"]
+  python scripts/handoff.py written --session <8 hex> [--file PATH] [--today "YYYY-MM-DD[ HH:MM:SS]"]
+
+The written and read cells are stamped as "YYYY-MM-DD HH:MM:SS" (local time). Notes with a date-only value ("YYYY-MM-DD") are read the
+same way. --today (tests only) is stamped as given: a date-only value stays date-only, so only a missing --today stamps the current time.
 
 Only the three header lines are ever rewritten: every other byte (line endings, final newline) is kept, and the
 result is verified after writing (the original is restored on a mismatch). scripts/harness-hook.py imports
@@ -15,9 +18,10 @@ import os
 import re
 import sys
 
-LABELS = ("작성 날짜:", "읽은 날짜:", "쓴 세션:")
+LABELS = ("작성 시각:", "읽은 시각:", "쓴 세션:")
+OLD_LABELS = ("작성 날짜:", "읽은 날짜:", "쓴 세션:")  # still accepted when reading; a stamped line is rewritten with the new name
 NONE_SENTENCE = "아직 인수인계가 없다. 쓰는 때와 양식은 `handoff-writing` 스킬에 있다."
-DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?")
 SESSION_RE = re.compile(r"[0-9a-fA-F]{8}")
 
 
@@ -51,14 +55,17 @@ def parse(path):
     lines = split_lines(note.raw)
     note.line_count = len(lines)
     texts = [text_of(l) for l in lines]
-    head = next((i for i, t in enumerate(texts) if t.startswith(LABELS[0])), None)
-    if head is None or head + 2 >= len(texts) or not texts[head + 1].startswith(LABELS[1]) or not texts[head + 2].startswith(LABELS[2]):
+    head = next((i for i, t in enumerate(texts) if t.startswith((LABELS[0], OLD_LABELS[0]))), None)
+    if (head is None or head + 2 >= len(texts) or not texts[head + 1].startswith((LABELS[1], OLD_LABELS[1]))
+            or not texts[head + 2].startswith(LABELS[2])):
         note.state = "old-format"
         return note
     note.head = head
-    note.written = texts[head][len(LABELS[0]):].strip()
-    note.read = texts[head + 1][len(LABELS[1]):].strip()
-    note.session = texts[head + 2][len(LABELS[2]):].strip()
+    cells = []
+    for k in range(3):
+        label = LABELS[k] if texts[head + k].startswith(LABELS[k]) else OLD_LABELS[k]
+        cells.append(texts[head + k][len(label):].strip())
+    note.written, note.read, note.session = cells
     body = texts[head + 3:]
     while body and not body[0].strip():
         body.pop(0)
@@ -82,11 +89,20 @@ def fail(message):
 
 
 def valid_date(value):
+    """True for "YYYY-MM-DD" and for "YYYY-MM-DD HH:MM:SS" (a real date and a real time of day)."""
+    if DATE_RE.fullmatch(value) is None:
+        return False
     try:
-        datetime.date.fromisoformat(value)
+        datetime.date.fromisoformat(value[:10])
+        if len(value) > 10:
+            datetime.time.fromisoformat(value[11:])
     except ValueError:
         return False
-    return DATE_RE.fullmatch(value) is not None
+    return True
+
+
+def now_string():
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def with_cells(note, cells):
@@ -131,8 +147,8 @@ def write_cells(path, note, cells):
 
 def cmd_status(note, args):
     print("상태: %s" % note.state)
-    print(("작성 날짜: " + note.written).rstrip())
-    print(("읽은 날짜: " + note.read).rstrip())
+    print(("작성 시각: " + note.written).rstrip())
+    print(("읽은 시각: " + note.read).rstrip())
     print(("쓴 세션: " + note.session).rstrip())
     print("줄 수: %d" % note.line_count)
     return 0
@@ -143,18 +159,18 @@ def cmd_read(note, args):
         print("읽을 인수인계가 없습니다")
         return 0
     if note.state == "old-format":
-        print("HANDOFF.md가 옛 형식입니다(작성 날짜·읽은 날짜·쓴 세션 줄이 없음). 읽을 쪽지가 아닙니다.")
+        print("HANDOFF.md가 옛 형식입니다(작성 시각·읽은 시각·쓴 세션 줄이 없음). 읽을 쪽지가 아닙니다.")
         return 0
     print(note.body)
     print()
     if note.state == "unstamped":
-        print("이 쪽지는 작성 날짜가 없습니다 — 사용자에게 알리세요. 방금 쓴 쪽지라면 python scripts/handoff.py written --session <목록 id> 를 실행합니다.")
+        print("이 쪽지는 작성 시각이 없습니다 — 사용자에게 알리세요. 방금 쓴 쪽지라면 python scripts/handoff.py written --session <목록 id> 를 실행합니다.")
     elif note.state == "read":
-        print("이 쪽지는 %s에 이미 읽혔습니다(작성 날짜 %s). 현재 진행과 비교해 사용자에게 알리세요." % (note.read, note.written))
+        print("이 쪽지는 %s에 이미 읽혔습니다(작성 시각 %s). 현재 진행과 비교해 사용자에게 알리세요." % (note.read, note.written))
     else:
         if not write_cells(args.file, note, [None, args.today, None]):
-            return fail("개행·범위 검증 실패. 원본을 복구했습니다. 읽은 날짜를 찍지 못했습니다.")
-        print("읽은 날짜를 찍었습니다(%s). 쓴 세션 %s의 목록을 open_items의 adopt로 이어받고, 시작점과 조심할 것을 계획에 올리세요."
+            return fail("개행·범위 검증 실패. 원본을 복구했습니다. 읽은 시각을 찍지 못했습니다.")
+        print("읽은 시각을 찍었습니다(%s). 쓴 세션 %s의 목록을 open_items의 adopt로 이어받고, 시작점과 조심할 것을 계획에 올리세요."
               % (args.today, note.session))
     return 0
 
@@ -168,7 +184,7 @@ def cmd_written(note, args):
         return fail("--session은 8자 16진수여야 합니다. 아무것도 쓰지 않았습니다.")
     if not write_cells(args.file, note, [args.today, "", args.session]):
         return fail("개행·범위 검증 실패. 원본을 복구했습니다.")
-    print("작성 날짜 %s, 쓴 세션 %s를 찍고 읽은 날짜를 비웠습니다 — %s" % (args.today, args.session, os.path.basename(args.file)))
+    print("작성 시각 %s, 쓴 세션 %s를 찍고 읽은 시각을 비웠습니다 — %s" % (args.today, args.session, os.path.basename(args.file)))
     return 0
 
 
@@ -180,21 +196,21 @@ def main(argv=None):
             pass
     p = argparse.ArgumentParser(description="HANDOFF.md 인수인계 쪽지 도우미")
     p.add_argument("--file", default="HANDOFF.md", help="대상 파일 (기본 HANDOFF.md)")
-    p.add_argument("--today", help="YYYY-MM-DD (시험용 날짜 주입, 기본 오늘)")
+    p.add_argument("--today", help="YYYY-MM-DD 또는 'YYYY-MM-DD HH:MM:SS' (시험용 날짜·시각 주입, 기본 지금 시각)")
     # The same two options are accepted after the command; a value given there wins, an absent one keeps the first.
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--file", default=argparse.SUPPRESS)
     common.add_argument("--today", default=argparse.SUPPRESS)
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status", parents=[common], help="상태와 세 칸의 값, 줄 수를 출력")
-    sub.add_parser("read", parents=[common], help="본문을 출력하고, 읽지 않은 쪽지면 읽은 날짜를 찍음")
-    w = sub.add_parser("written", parents=[common], help="본문을 쓴 뒤 작성 날짜·쓴 세션을 찍고 읽은 날짜를 비움")
+    sub.add_parser("read", parents=[common], help="본문을 출력하고, 읽지 않은 쪽지면 읽은 시각을 찍음")
+    w = sub.add_parser("written", parents=[common], help="본문을 쓴 뒤 작성 시각·쓴 세션을 찍고 읽은 시각을 비움")
     w.add_argument("--session", help="쓴 세션 id의 앞 8자")
     args = p.parse_args(argv)
     if args.today is None:
-        args.today = datetime.date.today().isoformat()
+        args.today = now_string()
     elif not valid_date(args.today):
-        return fail("--today는 YYYY-MM-DD여야 합니다.")
+        return fail("--today는 YYYY-MM-DD 또는 'YYYY-MM-DD HH:MM:SS'여야 합니다.")
     note = parse(args.file)
     return {"status": cmd_status, "read": cmd_read, "written": cmd_written}[args.cmd](note, args)
 
