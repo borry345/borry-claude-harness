@@ -41,7 +41,7 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 | `ORCHESTRATION.md`, `CODING_GUIDE.md`, `DESIGN_NOTES.md` | PM이 세션 시작 때 읽는 규칙 문서 |
 | `.claude/agents/*.md` | 전문 에이전트 6종 정의 (spec-writer, tech-spec-writer, team-lead, tester, doc-writer, agent-builder) |
 | `.claude/skills/*/SKILL.md` | 반복 절차·참조 스킬 (필요할 때만 로드) |
-| `.claude/settings.json` | 권한 설정 — `git commit/tag/push/reset`, `npm install` 등 **승인 게이트**, `.env` 읽기·강제 푸시 **차단** — 과 훅 여덟 개의 연결 |
+| `.claude/settings.json` | 권한 설정 — `git commit/tag/push/reset`, `npm install` 등 **승인 게이트**, `.env` 읽기·강제 푸시 **차단** — 과 훅 다섯 개의 연결 |
 | `.gitattributes` | 줄바꿈 — `* text=auto`로 저장소 안은 LF로 통일하고, `*.sh`·`*.py`는 어느 컴퓨터에서든 LF로 꺼낸다. 대상에 이미 있으면 건드리지 않는다 |
 | `scripts/checkpoint-commit.sh` | team-lead가 통합 직후 남기는 체크포인트 커밋 스크립트 |
 | `scripts/harness-hook.py` | `settings.json`의 훅이 부르는 스크립트(`python` 필요). 무엇을 하는지는 2-6 |
@@ -124,7 +124,7 @@ claude plugin install open-items@borry-claude-harness --scope local
 
 - `.claude/md-allowlist.txt` — 프로젝트 고유 문서를 등록하는 파일(한 줄에 `경로  # 역할 한 줄`). md 가드가
   멈춘 뒤 "생성"을 고를 때 쓰고, 이 파일의 수정은 승인 프롬프트를 거친다.
-- `logs/` — 훅이 쓰는 에이전트 호출 기록(`dispatch.tsv`), 반복 실패 기록(`tool-failures.tsv`), 훅이 막은 호출의 기록(`guard-blocks.tsv`). `python scripts/harness-hook.py block-report`가 뒤의 둘을 한 화면으로 요약한다. 사람도 에이전트도 쓰지 않는다.
+- `logs/` — 훅이 쓰는 반복 실패 기록(`tool-failures.tsv`)과 훅이 막은 호출의 기록(`guard-blocks.tsv`). `python scripts/harness-hook.py block-report`가 둘을 한 화면으로 요약한다. 사람도 에이전트도 쓰지 않는다.
 - `OPEN_ITEMS/` — `open-items` 플러그인이 만드는 세션별 진행 목록.
 - `.gitignore`에는 최소 `.env`·`.env.*`·`.scratch/`·`OPEN_ITEMS/`·`logs/`를 넣는다. `OPEN_ITEMS/`와 `logs/`는 git에 올라가지 않으므로, 컴퓨터를 옮길 때 기록을 이어 가려면 폴더째 따로 복사한다.
 
@@ -136,7 +136,7 @@ claude plugin install open-items@borry-claude-harness --scope local
 | `open-items` 목록(`OPEN_ITEMS/`) | 진행 중인 과정 — 계획의 단계, 사용자 결정 대기, 미룬 일, 묻고 답한 지난 기록. git에 올라가지 않는다 | PM (도구 `open_items`) |
 | `SPEC.md`·`TECH_SPEC.md` | 무엇을 정했고 왜 그랬는가(결정과 이유 한 줄), 알려진 한계 | spec-writer·tech-spec-writer (PM이 개정을 지시) |
 | `INCIDENTS.md` | 사고와 그 원인·해결. 사고 줄은 `python scripts/incidents.py add`로 덧붙이고, 원인과 해결은 운행이 끝난 뒤 분석해 `resolve`로 채운다(`incidents` 스킬) | PM |
-| `logs/` | 에이전트 호출·완료·비용과 반복 실패의 자동 기록 | 훅 |
+| `logs/` | 반복 실패와 훅이 막은 호출의 자동 기록 | 훅 |
 
 ### 흔한 실수
 
@@ -144,7 +144,7 @@ claude plugin install open-items@borry-claude-harness --scope local
   전부 꺼진다. 반드시 프로젝트 루트에 설치한다.
 - **하네스 폴더 안에 프로젝트를 만들기** — 다음 프로젝트에 재사용할 때 다시 정리해야 한다.
 - **python이 없거나 `settings.json`을 병합하지 않은 채 쓰기** — 훅이 전부 꺼진다(md 가드,
-  디스패치 검사, 호출 기록 등). python이 안 돌면 세션을 열 때 경고가 나오지만, 기존 `settings.json`에
+  디스패치 검사 등). python이 안 돌면 세션을 열 때 경고가 나오지만, 기존 `settings.json`에
   하네스의 `hooks` 블록을 병합하지 않았다면 경고하는 훅도 없다 — `settings.json`에 `harness-hook.py`가 있는지 직접 본다.
 - **하네스 업데이트**: 하네스 클론에서 `git pull` 뒤 같은 스크립트를 `--force`로 다시 실행한다.
   프로젝트 쪽 `settings.json`을 손봤다면 덮어쓰기 전에 병합한다.
@@ -232,7 +232,7 @@ claude plugin install open-items@borry-claude-harness --scope local
    구현자는 파일 단위 변경 요약으로 보고한다.
 4. **통합** — team-lead가 소유권 맵대로 스크래치에서 최종 경로로 조립하고 체크포인트 커밋을 남긴다.
    동작이 다른 중복 로직은 고르지 않고 PM에게 올린다.
-5. **검증** — tester 호출 단위는 기능 6개 이하의 그룹. PM이 매 호출에 `model`과 tier를 넘긴다(호출과 비용은 훅이 `logs/dispatch.tsv`에 남긴다). 구현자의 "됐다"는 검증이 아니다. 위험도가 높으면 독립 검증 모드(team-lead 맥락 차단)를 켠다.
+5. **검증** — tester 호출 단위는 기능 6개 이하의 그룹. PM이 매 호출에 `model`과 tier를 넘긴다. 구현자의 "됐다"는 검증이 아니다. 위험도가 높으면 독립 검증 모드(team-lead 맥락 차단)를 켠다.
 6. **마감** — `git status`와 시크릿 스캔, `.scratch/`·빌드 사본이 디스크에 남지 않았는지, 검증이 닿지 않은
    영역(브라우저·외부 서비스)의 수동 체크리스트, "완료"의 의미를 보고에 명시한다.
 
@@ -257,18 +257,16 @@ claude plugin install open-items@borry-claude-harness --scope local
 
 ### 2-6. 훅 — 언제 무엇을 하는가
 
-`.claude/settings.json`이 `scripts/harness-hook.py`의 모드 일곱 개를 연결한다. 훅 내부 오류는 작업을 막지 않는다(exit 0).
+`.claude/settings.json`이 `scripts/harness-hook.py`의 모드 다섯 개를 연결한다. 훅 내부 오류는 작업을 막지 않는다(exit 0).
 차단하는 훅의 문구가 곧 규칙이라 지시 문서에 옮겨 적지 않는다 — 정확한 동작은 `scripts/harness-hook.py` 머리 주석과 훅 메시지가 원본이다.
 
 | 언제 | 훅 | 하는 일 |
 |---|---|---|
 | 세션 시작 | `selfcheck` | `settings.json`에 훅 연결이 빠졌거나, python·훅 스크립트를 실행하지 못하거나, 하네스 플러그인(`open-items`)이 이 프로젝트의 설정에서 켜져 있지 않으면 문제마다 한 줄로 알린다. 읽지 않은 인수인계 쪽지(`HANDOFF.md`)는 본문을 맥락에 넣고 읽은 시각을 찍는다(쪽지를 쓴 세션이 `resume`·`compact`로 이어지는 중이면 넣지도 찍지도 않는다). 이미 읽힘·작성 시각 없음·옛 형식이면 상태마다 한 줄, 24줄을 넘으면 한 줄 더 알린다. 정상이면 아무것도 출력하지 않는다 |
 | 파일 쓰기 전(`Edit`·`Write`) | `md-guard` | 등록되지 않은 위치에 **새** md를 만들려 하면 멈추고 수정·생성·생략 중 고르게 한다. 이미 있는 파일의 수정은 막지 않는다 |
-| 에이전트 호출 전(`Agent`) | `dispatch-check` | 첫 줄이 `[구현 디스패치]`인 지시서에 `dispatch-implementer` 스킬의 여덟 블록 제목이 빠졌으면 멈춘다. 통과한 호출은 `logs/dispatch.tsv`에 적고, 같은 대상 4회차면 사용자 판단을 요청하라고 알린다(차단하지는 않는다) |
+| 에이전트 호출 전(`Agent`) | `dispatch-check` | 첫 줄이 `[구현 디스패치]`인 지시서에 `dispatch-implementer` 스킬의 여덟 블록 제목이 빠졌으면 멈춘다 |
 | 읽기·검색·셸 호출 전(`Read`·`Grep`·`Glob`·`Bash`) | `guard` | 하위 에이전트의 `INCIDENTS.md` 접근과 `scripts/handoff.py` 실행, 옛 `RUN_LOG.md` 읽기(PM 포함), 지시 문서를 쓰는 셸 명령(`>`·`>>`, `tee`, `sed -i`, `cp`·`mv` 등)과 인라인 스크립트(`python -c` 등), 같은 호출이 2회 연속 실패한 뒤의 세 번째 시도를 차단한다 |
-| 에이전트 호출 직후(`Agent`) | `agent-done` | `logs/dispatch.tsv`에 호출·완료 줄(토큰·시간·도구 수)을 적는다 |
 | 읽기·검색·셸 호출이 실패한 직후 | `tool-failure` | 같은 호출이 2회 연속 실패하면 알리고 `logs/tool-failures.tsv`에 적는다 |
-| 사용자 프롬프트 제출 | `agent-notify` | 프롬프트에 든 백그라운드 에이전트 완료 알림에서 토큰·시간을 읽어 `logs/dispatch.tsv`에 줄을 더한다 |
 
 하네스 저장소에서는 `python scripts/test-harness-hook.py`, `python scripts/test-incidents.py`, `python scripts/test-split-doc.py`, `python scripts/test-handoff.py`로 네 스크립트를,
 `python scripts/lint-harness.py`로 지시 문서를 점검한다(테스트 스크립트는 설치본에 복사되지 않는다).

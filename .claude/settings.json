@@ -54,21 +54,10 @@
         "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/scripts/harness-hook.py\" guard" }]
       }
     ],
-    "PostToolUse": [
-      {
-        "matcher": "Agent",
-        "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/scripts/harness-hook.py\" agent-done" }]
-      }
-    ],
     "PostToolUseFailure": [
       {
         "matcher": "Read|Grep|Glob|Bash",
         "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/scripts/harness-hook.py\" tool-failure" }]
-      }
-    ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/scripts/harness-hook.py\" agent-notify" }]
       }
     ]
   }

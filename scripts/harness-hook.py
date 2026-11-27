@@ -6,8 +6,6 @@
   python scripts/harness-hook.py selfcheck  (SessionStart)
   python scripts/harness-hook.py guard      (PreToolUse, matcher Read|Grep|Glob|Bash)
   python scripts/harness-hook.py tool-failure  (PostToolUseFailure, matcher Read|Grep|Glob|Bash)
-  python scripts/harness-hook.py agent-done (PostToolUse, matcher Agent)
-  python scripts/harness-hook.py agent-notify (UserPromptSubmit)
   python scripts/harness-hook.py block-report [--days N]  (by hand: summary of logs/guard-blocks.tsv and logs/tool-failures.tsv)
 
 md-guard stops the creation of a new markdown file outside the known places and asks for a
@@ -24,8 +22,6 @@ document, and a third identical attempt after two failures (state in a per-sessi
 into commands respecting quotes and heredocs, and each command is judged by what it does with the file (a count, a copy, a commit
 message or a grep pattern does not show it). The shell judgment does not resolve functions, case, eval or variables set by another
 command, and it cannot stop a bypass that redirects output to a file and then reads that file. A script file that is written and then run is not seen either, and the PowerShell tool is not wired to guard. Every block adds a row to logs/guard-blocks.tsv (rule id, role, command head).
-dispatch-check also appends to logs/dispatch.tsv; agent-done adds the completion rows;
-agent-notify adds tokens and duration of finished background agents from their task-notification.
 
 Exit code 2 blocks the tool call and sends stderr to the model. Any internal error exits 0:
 a broken hook must not stop work.
@@ -188,10 +184,7 @@ def dispatch_check(event):
 
 
 # ---- logs, per-session state, guard (F1-F3) ----
-DISPATCH_LOG = "logs/dispatch.tsv"
 FAILURE_LOG = "logs/tool-failures.tsv"
-# dispatch.tsv columns (no header row, append-only):
-# time, event, agent_id, subagent_type, model, description, attempt, background, tokens, duration_ms, tool_uses
 # tool-failures.tsv columns: time, caller, agent_type, tool, input, error_first_line
 GUARDED_TOOLS = ("Read", "Grep", "Glob", "Bash")
 # Instruction documents no script or shell command may write (matched case-insensitively, either slash, in a Bash command).
@@ -225,7 +218,6 @@ CONTENT_READERS = {"cat", "head", "tail", "less", "more", "type", "sed", "awk", 
 GIT_CONTENT_CMDS = {"diff", "show", "blame", "log"}
 GIT_NO_CONTENT_FLAGS = {"--stat", "--numstat", "--shortstat", "--name-only", "--name-status", "--check", "--summary", "-s", "--oneline"}
 MSG_PROTECTED = "지시 문서는 셸이나 스크립트로 고칠 수 없습니다 — Edit·Write 도구로 고치세요(사용자 승인 창이 뜹니다)"
-MSG_ATTEMPT = "같은 대상 %d회차 호출입니다 — 멈추고 사용자에게 판단을 요청하세요(하위 에이전트는 사용자에게 물을 수 없습니다)"
 
 
 def repeat_message(event):
@@ -1083,94 +1075,6 @@ def block_report(days):
     return 0
 
 
-# ---- dispatch log (F2) ----
-def attempt_number(agent_type, description):
-    n = 0
-    try:
-        with open(os.path.join(project_root(), DISPATCH_LOG), encoding="utf-8") as f:
-            for line in f:
-                c = line.rstrip("\n").split("\t")
-                if len(c) > 5 and c[1] == "dispatch" and c[3] == clean(agent_type) and c[5] == clean(description):
-                    n += 1
-    except OSError:
-        pass
-    return n + 1
-
-
-def log_dispatch(event):
-    inp = event.get("tool_input") or {}
-    agent_type, desc = inp.get("subagent_type") or "", inp.get("description") or ""
-    attempt = attempt_number(agent_type, desc)
-    append_row(DISPATCH_LOG, [now(), "dispatch", "", agent_type, inp.get("model") or "", desc, attempt,
-                              "true" if inp.get("run_in_background") else "false", "", "", ""])
-    if attempt >= 4:
-        say("PreToolUse", MSG_ATTEMPT % attempt)
-
-
-def agent_done(event):
-    inp = event.get("tool_input") or {}
-    resp = event.get("tool_response")
-    resp = resp if isinstance(resp, dict) else {}
-    launched = resp.get("isAsync") or resp.get("status") == "async_launched"
-    append_row(DISPATCH_LOG, [now(), "launched" if launched else "done", resp.get("agentId") or "",
-                              resp.get("agentType") or inp.get("subagent_type") or "", resp.get("resolvedModel") or "",
-                              inp.get("description") or resp.get("description") or "", "",
-                              "true" if launched else "false",
-                              "" if launched else resp.get("totalTokens", ""),
-                              "" if launched else resp.get("totalDurationMs", ""),
-                              "" if launched else resp.get("totalToolUseCount", "")])
-    return 0
-
-
-def tag(block, name):
-    import re
-    m = re.search(r"<%s>\s*(.*?)\s*</%s>" % (name, name), block, re.S)
-    return m.group(1) if m else ""
-
-
-def agent_notify(raw):
-    """UserPromptSubmit: one dispatch.tsv row per background-agent <task-notification> in the prompt, which is the
-    only hook-visible source of tokens and duration for background agents. Prints nothing (stdout would reach the model).
-    Event is "done" when <status> is completed, otherwise the status itself (failed, killed, ...) so that it is
-    visible in the log and never mistaken for a completion. A "done" row for an agent_id already in the log is skipped."""
-    import re
-    if b"<task-notification>" not in raw:
-        return 0
-    prompt = str(json.loads(raw.decode("utf-8")).get("prompt") or "")
-    if "<task-notification>" not in prompt:
-        return 0
-    try:
-        with open(os.path.join(project_root(), DISPATCH_LOG), encoding="utf-8") as f:
-            log = [l.rstrip("\n").split("\t") + [""] * 11 for l in f]
-    except OSError:
-        log = []
-    done_ids = {c[2] for c in log if c[1] == "done" and c[2]}
-    for block in re.findall(r"<task-notification>(.*?)</task-notification>", prompt, re.S):
-        try:
-            task_id = tag(block, "task-id")
-            if not task_id:
-                continue
-            status = re.sub(r"[^\w-]", "", tag(block, "status").lower()) or "unknown"
-            event = "done" if status == "completed" else status
-            if event == "done" and task_id in done_ids:
-                continue
-            m = re.search(r'Agent\s+"(.*)"\s+(?:finished|failed|was stopped|stopped)', tag(block, "summary"), re.S)
-            desc = m.group(1) if m else ""
-            known = [c for c in log if c[1] in ("launched", "dispatch") and
-                     (c[2] == task_id or (desc and c[5] == clean(desc)))]
-            by_id = [c for c in known if c[2] == task_id]
-            ref = by_id[-1] if by_id else (known[-1] if known else None)
-            usage = tag(block, "usage")
-            nums = [tag(usage, n) if re.fullmatch(r"\d+", tag(usage, n)) else "" for n in ("subagent_tokens", "duration_ms", "tool_uses")]
-            append_row(DISPATCH_LOG, [now(), event, task_id, ref[3] if ref else "", ref[4] if ref else "",
-                                      desc or (ref[5] if ref else ""), "", ref[7] if ref and ref[7] else "true"] + nums)
-            if event == "done":
-                done_ids.add(task_id)
-        except Exception:
-            continue
-    return 0
-
-
 # Plugins the harness ships (plugins/). (name, what is missing without it, how the installer turns it on, required)
 # open-items is enabled per project by the installer.
 PLUGINS = (
@@ -1312,9 +1216,7 @@ def selfcheck():
         hooks = None
     for event, mode, label in (("PreToolUse", "md-guard", "md 가드"), ("PreToolUse", "dispatch-check", "구현 지시서 검사"),
                                ("PreToolUse", "guard", "INCIDENTS·옛 RUN_LOG·지시 문서 보호와 반복 실패 차단"),
-                               ("PostToolUseFailure", "tool-failure", "반복 실패 알림"),
-                               ("PostToolUse", "agent-done", "에이전트 완료 기록"),
-                               ("UserPromptSubmit", "agent-notify", "백그라운드 에이전트 비용 기록")) if hooks is not None else ():
+                               ("PostToolUseFailure", "tool-failure", "반복 실패 알림")) if hooks is not None else ():
         commands = [h.get("command", "") for group in hooks.get(event, []) for h in group.get("hooks", [])]
         if not any("harness-hook.py" in c and c.rstrip().endswith(mode) for c in commands):
             print("하네스 훅 경고: .claude/settings.json의 %s에 %s 훅이 없습니다. %s 기능이 꺼져 있습니다 — 하네스의 settings.json과 병합하세요." % (event, mode, label))
@@ -1346,22 +1248,15 @@ def main():
                 return 0
         return block_report(days)
     try:
-        if mode == "agent-notify":  # runs on every user prompt: the task-notification substring test comes before any parsing
-            return agent_notify(sys.stdin.buffer.read())
         event = read_event()
         if mode == "md-guard":
             return md_guard(event)
         if mode == "dispatch-check":
-            code = dispatch_check(event)
-            if code == 0:
-                log_dispatch(event)
-            return code
+            return dispatch_check(event)
         if mode == "guard":
             return guard(event)
         if mode == "tool-failure":
             return tool_failure(event)
-        if mode == "agent-done":
-            return agent_done(event)
     except Exception as error:  # a hook failure must never block the tool call
         sys.stderr.write("harness-hook %s: %r\n" % (mode, error))
     return 0

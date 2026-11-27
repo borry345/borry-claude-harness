@@ -13,7 +13,7 @@
 
 | 카테고리 | 원본 위치 | 비고 |
 |---|---|---|
-| 기억과 연속성 | `HANDOFF.md`(사용자가 인수인계를 요청할 때 쓰는 쪽지) + `INCIDENTS.md`(사고 기록: 사고 → 원인 → 해결) + `logs/`(훅이 쓰는 호출·실패 기록) + `open-items` 플러그인(진행 중인 과정) | 세션 시작 알림이 인수인계 쪽지의 상태를 알려 주고, 결정은 프로젝트의 기획 문서에서, 진행 중인 과정은 `open-items`가 보여 준다. `INCIDENTS.md`는 시작할 때 읽지 않는다 |
+| 기억과 연속성 | `HANDOFF.md`(사용자가 인수인계를 요청할 때 쓰는 쪽지) + `INCIDENTS.md`(사고 기록: 사고 → 원인 → 해결) + `logs/`(훅이 쓰는 실패·차단 기록) + `open-items` 플러그인(진행 중인 과정) | 세션 시작 알림이 인수인계 쪽지의 상태를 알려 주고, 결정은 프로젝트의 기획 문서에서, 진행 중인 과정은 `open-items`가 보여 준다. `INCIDENTS.md`는 시작할 때 읽지 않는다 |
 | 변경 통제 | `.claude/settings.json`(permissions.ask) + [dispatch-implementer 스킬 "체크포인트와 의미 있는 커밋"](.claude/skills/dispatch-implementer/SKILL.md#체크포인트와-의미-있는-커밋) | `git commit/tag/push/reset`, `npm install` 등은 프롬프트가 아니라 실제 승인 게이트로 강제됨 |
 | 고위험 행동 차단 | `.claude/settings.json`(permissions.ask/allow) | 도구 권한 레벨의 기술적 강제 — 소프트 제약이 아님 |
 | 문서 생성 통제 | `.claude/settings.json`(hooks) + `scripts/harness-hook.py` | 등록되지 않은 위치에 새 md를 만들면 훅이 멈추고 수정·생성·생략 중 하나를 고르게 한다. 프로젝트 고유 문서는 `.claude/md-allowlist.txt`에 "경로  # 역할 한 줄"로 등록한다 |

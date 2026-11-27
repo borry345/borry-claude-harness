@@ -207,7 +207,7 @@ for entry in .scratch/ OPEN_ITEMS/ logs/; do
 done
 if [ -n "$MISSING_IGNORE" ]; then
   echo
-  echo "알림: 대상의 .gitignore에 아래 줄이 없습니다(.scratch/ = 에이전트의 임시 작업 폴더, OPEN_ITEMS/ = open-items의 세션별 진행 상태, logs/ = 훅이 쓰는 호출·실패 기록). 스크립트는 .gitignore를 고치지 않으니 직접 추가하세요:"
+  echo "알림: 대상의 .gitignore에 아래 줄이 없습니다(.scratch/ = 에이전트의 임시 작업 폴더, OPEN_ITEMS/ = open-items의 세션별 진행 상태, logs/ = 훅이 쓰는 실패·차단 기록). 스크립트는 .gitignore를 고치지 않으니 직접 추가하세요:"
   for entry in $MISSING_IGNORE; do
     echo "  $entry"
   done
