@@ -484,7 +484,7 @@ test('a decision answered with text moves to the record with the answer', async 
 test('dropped, person-removed and replaced-plan entries all reach the history file; the pane shows none', async ($, on) => {
   const w = agentsWorld(on, { ...markDone(setPlan(emptyDoc(), '가\n나\n다'), '1').doc, decisions: ['A?'], deferred: ['린트', '문서'] })
   tools(on)
-  await call($, { drop: '1' })
+  await call($, { undefer: '1' })
   await pressAndRedraw($, 'deferred:문서')
   await pressAndRedraw($, 'decision:A?')
   await call($, { plan: '나\n새것' })
@@ -997,4 +997,14 @@ test('report: a report that arrives while the judge runs is still caught by that
     return { value: { isAnswered: true, text: NO, usage: {} } }
   })
   expect((await stop($)).block).toBe(NOTE_BLOCK)
+})
+
+test('the tool takes remove and undefer; the old drop answers with a hint and changes nothing', async ($, on) => {
+  const w = agentsWorld(on, { ...setPlan(emptyDoc(), '가\n나\n다'), deferred: ['린트'] })
+  tools(on)
+  expect(textOf(await call($, { remove: '2' }))).toBe('진행 0/2 ▸ 1 가 | 결정 0 | 미룸 1')
+  expect(textOf(await call($, { drop: '1' }))).toContain('오류: drop은 이름이 바뀌었습니다 — 계획 단계는 remove, 미룬 일은 undefer')
+  expect(w.file().deferred).toEqual(['린트'])
+  expect(textOf(await call($, { undefer: '1' }))).toBe('진행 0/2 ▸ 1 가 | 결정 0 | 미룸 0')
+  expect(w.history().map(x => x.text)).toEqual(['빠진 단계: 나', '미룬 일 뺌: 린트'])
 })

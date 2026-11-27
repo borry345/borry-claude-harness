@@ -1160,8 +1160,8 @@ def plugin_warnings():
 
 HANDOFF_FILE = "HANDOFF.md"
 HANDOFF_MAX_LINES = 24
-MSG_HANDOFF_BLOCK = ("읽지 않은 인수인계 쪽지가 있습니다 — python scripts/handoff.py read 로 읽고, 쓴 세션 %s의 목록을 open_items의 adopt로 "
-                     "이어받거나 시작점을 plan에 올린 뒤 다시 시도하세요")
+MSG_HANDOFF_BLOCK = ("읽지 않은 인수인계 쪽지가 있어 막았습니다. python scripts/handoff.py read 를 실행해야 풀립니다. 읽은 뒤 쓴 세션 %s의 목록을 open_items의 adopt로 "
+                     "이어받고(목록이 없으면 시작점을 plan에 올리고) 다시 시도하세요")
 HANDOFF_NOTICES = {
     "unread": ("하네스 안내: 읽지 않은 인수인계 쪽지가 있습니다(작성 날짜 %(written)s). python scripts/handoff.py read 로 읽고, "
                "쓴 세션 %(session)s의 목록을 open_items의 adopt로 이어받아 시작점과 조심할 것을 계획에 올리세요. 그 전에는 편집과 에이전트 호출이 막힙니다."),

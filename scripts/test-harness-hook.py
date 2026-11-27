@@ -705,8 +705,8 @@ def main():
                     event["session_id"] = session
                 return run(mode, event, hproj)
 
-            MSG_GATE_BLOCK = ("읽지 않은 인수인계 쪽지가 있습니다 — python scripts/handoff.py read 로 읽고, 쓴 세션 9f0b4edb의 목록을 open_items의 adopt로 "
-                              "이어받거나 시작점을 plan에 올린 뒤 다시 시도하세요")
+            MSG_GATE_BLOCK = ("읽지 않은 인수인계 쪽지가 있어 막았습니다. python scripts/handoff.py read 를 실행해야 풀립니다. 읽은 뒤 쓴 세션 9f0b4edb의 목록을 open_items의 adopt로 "
+                              "이어받고(목록이 없으면 시작점을 plan에 올리고) 다시 시도하세요")
             target = os.path.join(hproj, "SPEC.md")
             put_note(written="2026-11-26", session=WRITER)
             for mode, tool, inp in (("md-guard", "Write", {"file_path": target}), ("md-guard", "Edit", {"file_path": target, "old_string": "a", "new_string": "b"}),

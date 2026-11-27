@@ -122,7 +122,7 @@ const agents = atom({ plugin: 'open-items', key: 'agents' } as const, {} as Open
 const mirror = atom({ plugin: 'open-items', key: 'mirror' } as const, { tasks: {} } as OpenItemsMirror)
 
 const DESCRIPTION = [
-  '필드 여러 개를 한 호출에. adopt=이전 목록 id. plan=2칸 들여쓴 개요(글머리표 없이: 앞의 -·+·*는 글자), done/answered("1: 답")/drop=번호(공백 구분), add="1: 항목"(1번 아래), defer=미룬 일, show=전체.',
+  '필드 여러 개를 한 호출에. adopt=이전 목록 id. plan=2칸 들여쓴 개요(글머리표 없이: 앞의 -·+·*는 글자), add="1: 항목"(1번 아래). 번호(공백 구분): done=끝낸 단계, remove=계획에서 뺄 단계, answered=답 받은 결정("1: 답"), undefer=미룬 일에서 뺄 것. defer=미룬 일 추가, show=전체.',
   '열린 단계가 없으면 Edit·Write·NotebookEdit·Agent는 거부됨. 여러 단계 일은 plan, 끝날 때마다 같은 턴에 done. 글로 사용자에게 물으면 ask, 답 받으면 answered(무응답≠동의). 딴 이야기 전 focus에 하던 일 기록, 끝나면 복귀.',
 ].join('\n')
 
@@ -136,7 +136,8 @@ const SCHEMA = {
     ask: { type: 'string' },
     answered: { type: 'string' },
     defer: { type: 'string' },
-    drop: { type: 'string' },
+    remove: { type: 'string' },
+    undefer: { type: 'string' },
     adopt: { type: 'string' },
     show: { type: 'boolean' },
   },
@@ -348,7 +349,7 @@ async function maybeAutoOpen($: Ctx, doc: Doc): Promise<void> {
   await openPane($)
 }
 
-const TEXT_FIELDS = ['focus', 'plan', 'add', 'done', 'ask', 'answered', 'defer', 'drop', 'adopt'] as const
+const TEXT_FIELDS = ['focus', 'plan', 'add', 'done', 'ask', 'answered', 'defer', 'remove', 'undefer', 'drop', 'adopt'] as const // drop: old name, kept only to answer with a hint
 
 // Models sometimes send a number or a list where a string is asked for.
 function coerce(raw: Record<string, unknown>): Input {

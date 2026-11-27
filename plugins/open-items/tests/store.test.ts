@@ -7,6 +7,7 @@ import {
   agentSummary,
   addReport,
   applyInput,
+  isWrite,
   judgeSystem,
   JUDGE_SYSTEM,
   reportLateLine,
@@ -148,7 +149,7 @@ test('one call can combine fields; the result is one line', async () => {
     answered: '1',
     focus: '요리 중',
     defer: '린트',
-    drop: '1',
+    undefer: '1',
     add: '1: 설거지',
   })
   expect(r.errors).toEqual([])
@@ -322,7 +323,7 @@ test('the person checks and unchecks a leaf and a parent', async () => {
   expect(parse(serialise(c.doc, '\n'))).toEqual(c.doc)
 })
 
-test('a press removes a decision or a deferred row, like answered / drop', async () => {
+test('a press removes a decision or a deferred row, like answered / undefer', async () => {
   const d = { ...base(), decisions: ['A?', 'B?'], deferred: ['린트', '문서'] }
   const r = resolveRow(d, 'decisions', 'A?')
   expect(r.doc.decisions).toEqual(['B?'])
@@ -331,7 +332,7 @@ test('a press removes a decision or a deferred row, like answered / drop', async
   expect(q.doc.deferred).toEqual(['린트'])
   expect(q.change).toEqual({ kind: 'dropped', text: '문서' })
   expect(applyInput(d, { answered: '1' }).doc.decisions).toEqual(r.doc.decisions)
-  expect(applyInput(d, { drop: '2' }).doc.deferred).toEqual(q.doc.deferred)
+  expect(applyInput(d, { undefer: '2' }).doc.deferred).toEqual(q.doc.deferred)
   expect(resolveRow(d, 'decisions', '없는 질문').change).toBeUndefined()
 })
 
@@ -478,7 +479,7 @@ test('the list file has no record section; the history file round-trips; an old 
   expect(isBlank({ ...emptyDoc(), history: [{ at: '', text: 'x' }] })).toBe(true) // a record alone is not a live item
 })
 
-test('answered takes numbers with or without an answer; drop and removeExact leave a record', async () => {
+test('answered takes numbers with or without an answer; undefer and removeExact leave a record', async () => {
   const start = { ...base(), decisions: ['첫 질문', '둘째 질문', '셋째 질문'], deferred: ['나중', '더 나중'] }
   const a = applyInput(start, { answered: '1: 예, 푸시 뒤\n3' }, 'T')
   expect(a.doc.decisions).toEqual(['둘째 질문'])
@@ -491,7 +492,7 @@ test('answered takes numbers with or without an answer; drop and removeExact lea
   expect(b.doc.history.map(h => h.text)).toEqual(['결정 답함: 첫 질문', '결정 답함: 둘째 질문'])
   expect(applyInput(start, { answered: '9: 없음' }, 'T').errors).toEqual(['answered 9번 없음'])
   expect(applyInput(start, { answered: '9: 없음' }, 'T').doc.history).toEqual([])
-  const c = applyInput(start, { drop: '2: 필요 없어짐' }, 'T')
+  const c = applyInput(start, { undefer: '2: 필요 없어짐' }, 'T')
   expect(c.doc.deferred).toEqual(['나중'])
   expect(c.doc.history).toEqual([{ at: 'T', text: '미룬 일 뺌: 더 나중 → 필요 없어짐' }])
   const e = removeExact(start, ['둘째 질문'], 'T', { '둘째 질문': '네' })
@@ -642,4 +643,38 @@ test('check: judgePrompt and judgeSystem with pending decisions', () => {
   expect(judgeSystem(['A?'])).toContain(JUDGE_SYSTEM)
   expect(judgeSystem(['A?'])).toContain('<pending_decisions>')
   expect(judgePrompt('답', ['A?', ' B\n?'])).toBe('<pending_decisions>\n- A?\n- B ?\n</pending_decisions>\n<assistant_message>\n답\n</assistant_message>')
+})
+
+test('remove takes plan steps by number, with their children, and leaves a record', async () => {
+  const start = markDone(base(), '1.1').doc
+  const a = applyInput(start, { remove: '1.2 3' }, 'T')
+  expect(a.errors).toEqual([])
+  expect(a.doc.plan.map(n => n.text)).toEqual(['요리하기', '컴퓨터로 놀기'])
+  expect(a.doc.plan[0]?.children.map(n => n.text)).toEqual(['재료 사기', '레시피 확인하기'])
+  expect(a.doc.history).toEqual([
+    { at: 'T', text: '빠진 단계: 요리하기 › 도구 준비하기' },
+    { at: 'T', text: '빠진 단계: 마무리 숙제하기' },
+    { at: 'T', text: '빠진 단계: 마무리 숙제하기 › 수학' },
+    { at: 'T', text: '빠진 단계: 마무리 숙제하기 › 영어' },
+  ])
+  // a finished step is recorded as finished; a missing number is one error, the rest goes on
+  const b = applyInput(start, { remove: '1.1 3.9 2' }, 'T')
+  expect(b.errors).toEqual(['remove 3.9번 없음'])
+  expect(b.doc.history.map(h => h.text.split(':')[0])).toEqual(['완료 단계', '빠진 단계'])
+  // a parent and its child together: recorded once
+  expect(applyInput(start, { remove: '3 3.1' }, 'T').doc.history.length).toBe(3)
+  // numbers are read before anything is removed, also next to done
+  const c = applyInput(start, { done: '1.2', remove: '1.1 1.2 1.3' }, 'T')
+  expect(c.errors).toEqual([])
+  expect(c.doc.plan.map(n => n.text)).toEqual(['요리하기', '컴퓨터로 놀기', '마무리 숙제하기'])
+  expect(c.doc.plan[0]?.children).toEqual([])
+  expect(c.doc.history.map(h => h.text)).toEqual(['완료 단계: 요리하기 › 재료 사기', '완료 단계: 요리하기 › 도구 준비하기', '빠진 단계: 요리하기 › 레시피 확인하기'])
+})
+
+test('the old drop field is not silently ignored', async () => {
+  const start = { ...base(), deferred: ['나중'] }
+  const r = applyInput(start, { drop: '1' } as never, 'T')
+  expect(r.errors).toEqual(['drop은 이름이 바뀌었습니다 — 계획 단계는 remove, 미룬 일은 undefer'])
+  expect(r.doc.deferred).toEqual(['나중'])
+  expect(isWrite({ drop: '1' } as never)).toBe(true)
 })

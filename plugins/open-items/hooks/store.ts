@@ -378,6 +378,33 @@ export function markDone(doc: Doc, ids: string): { doc: Doc; errors: string[] } 
   return { doc: { ...doc, plan: norm(plan) }, errors }
 }
 
+// Removes plan steps by id ("3.3 3.5"); a parent takes its whole subtree with it. Ids are read
+// against the plan as it is now, before anything is removed. Each removed step goes to the record.
+export function removeNodes(doc: Doc, ids: string, at = ''): { doc: Doc; errors: string[] } {
+  const errors: string[] = []
+  const plan = cloneTree(doc.plan)
+  const gone = new Set<Node>()
+  for (const id of tokens(ids)) {
+    const at2 = nodeAt(plan, id)
+    if (!at2) errors.push(`remove ${id}번 없음`)
+    else gone.add(at2.list[at2.index] as Node)
+  }
+  const lost: string[] = []
+  const walk = (nodes: readonly Node[], prefix: string[], isGone: boolean): void => {
+    for (const n of nodes) {
+      const p = [...prefix, n.text]
+      const g = isGone || gone.has(n)
+      if (g) lost.push(`${n.isDone ? '완료 단계' : '빠진 단계'}: ${p.join(SEP)}`)
+      walk(n.children, p, g)
+    }
+  }
+  walk(plan, [], false)
+  const keep = (nodes: readonly Node[]): Node[] => nodes.filter(n => !gone.has(n)).map(n => ({ ...n, children: keep(n.children) }))
+  const more = lost.length > 30 ? [`… 빠진 단계 ${lost.length - 30}개 더`] : []
+  const next = pushHistory({ ...doc, plan: norm(keep(plan)) }, [...lost.slice(0, 30), ...more], at)
+  return { doc: next, errors }
+}
+
 // Removes the 1-based entries named in `ids` from a list (indices as the model last saw them).
 // A line may carry a note after a colon ("1: 예, 푸시 뒤"); several lines or numbers are fine.
 function removeIndexes(
@@ -447,7 +474,7 @@ export function setDoneAt(doc: Doc, path: readonly string[], isDone: boolean): {
   return { doc: { ...doc, plan: norm(plan) }, change: { kind: isDone ? 'done' : 'undone', text: `${at.id} ${node.text}` } }
 }
 
-// The person's press on a decision or a deferred row: removes it (same as answered / drop).
+// The person's press on a decision or a deferred row: removes it (same as answered / undefer).
 export function resolveRow(doc: Doc, list: 'decisions' | 'deferred', text: string, at = ''): { doc: Doc; change?: Change } {
   if (!doc[list].includes(text)) return { doc }
   return {
@@ -500,18 +527,22 @@ export type Input = {
   ask?: string
   answered?: string
   defer?: string
-  drop?: string
+  remove?: string
+  undefer?: string
+  drop?: string // old name: answered with a hint, never applied
   adopt?: string
   show?: boolean
 }
 
+export const DROP_RENAMED = 'drop은 이름이 바뀌었습니다 — 계획 단계는 remove, 미룬 일은 undefer'
+
 export const isWrite = (i: Input): boolean =>
-  (['focus', 'plan', 'add', 'done', 'ask', 'answered', 'defer', 'drop'] as const).some(
+  (['focus', 'plan', 'add', 'done', 'remove', 'ask', 'answered', 'undefer', 'defer', 'drop'] as const).some(
     k => typeof i[k] === 'string',
   )
 
-// One combined call. Order: focus, plan, add, done, answered, drop, ask, defer.
-// answered/drop numbers are the indices the model saw before this call.
+// One combined call. Order: focus, plan, add, done, remove, answered, undefer, ask, defer.
+// done/remove numbers are the plan's after plan/add, before anything is removed; answered/undefer numbers are the indices the model saw before this call.
 export function applyInput(start: Doc, input: Input, at = ''): { doc: Doc; errors: string[] } {
   let doc = start
   const errors: string[] = []
@@ -527,16 +558,22 @@ export function applyInput(start: Doc, input: Input, at = ''): { doc: Doc; error
     doc = r.doc
     errors.push(...r.errors)
   }
+  if (typeof input.remove === 'string') {
+    const r = removeNodes(doc, input.remove, at)
+    doc = r.doc
+    errors.push(...r.errors)
+  }
   if (typeof input.answered === 'string') {
     const r = removeIndexes(doc.decisions, input.answered, 'answered')
     doc = pushHistory({ ...doc, decisions: r.list }, r.taken.map(t => decided(t.text, t.note)), at)
     errors.push(...r.errors)
   }
-  if (typeof input.drop === 'string') {
-    const r = removeIndexes(doc.deferred, input.drop, 'drop')
+  if (typeof input.undefer === 'string') {
+    const r = removeIndexes(doc.deferred, input.undefer, 'undefer')
     doc = pushHistory({ ...doc, deferred: r.list }, r.taken.map(t => `미룬 일 뺌: ${t.text}${t.note === '' ? '' : ` → ${t.note}`}`), at)
     errors.push(...r.errors)
   }
+  if (typeof input.drop === 'string') errors.push(DROP_RENAMED)
   if (typeof input.ask === 'string') for (const q of lines(input.ask)) doc = addDecision(doc, q).doc
   if (typeof input.defer === 'string') {
     for (const t of lines(input.defer)) if (!doc.deferred.includes(t)) doc = { ...doc, deferred: [...doc.deferred, t] }
