@@ -5,14 +5,7 @@
       "Read(**/.env.*)",
       "Read(**/env.js)",
       "Bash(git push --force:*)",
-      "Bash(git push -f:*)",
-      "Edit(CLAUDE.md)",
-      "Edit(HANDOFF.md)",
-      "Edit(ORCHESTRATION.md)",
-      "Edit(CODING_GUIDE.md)",
-      "Edit(.claude/settings.json)",
-      "Edit(.claude/agents/**)",
-      "Edit(.claude/skills/**)"
+      "Bash(git push -f:*)"
     ],
     "ask": [
       "Bash(git commit:*)",
@@ -26,7 +19,14 @@
       "Bash(git rm:*)",
       "Bash(git clean:*)",
       "Bash(rm -rf:*)",
-      "Edit(**/md-allowlist.txt)"
+      "Edit(**/md-allowlist.txt)",
+      "Edit(CLAUDE.md)",
+      "Edit(HANDOFF.md)",
+      "Edit(ORCHESTRATION.md)",
+      "Edit(CODING_GUIDE.md)",
+      "Edit(.claude/settings.json)",
+      "Edit(.claude/agents/**)",
+      "Edit(.claude/skills/**)"
     ],
     "allow": [
       "Bash(sh scripts/checkpoint-commit.sh:*)",

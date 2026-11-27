@@ -1,7 +1,7 @@
 # borry-claude-harness
 
 Claude Code 위에서 **PM 세션(사용자와 대화하는 세션)이 전문 서브에이전트들을 조율해 프로젝트를
-진행**하게 하는 하네스다. 코드가 아니라 문서·에이전트 정의·권한 설정·스킬·훅 스크립트(와 선택 플러그인 둘)로 이루어져 있고, 어떤
+진행**하게 하는 하네스다. 코드가 아니라 문서·에이전트 정의·권한 설정·스킬·훅 스크립트(와 플러그인 하나)로 이루어져 있고, 어떤
 프로젝트 루트에 설치해도 그대로 동작한다. 프로젝트 콘텐츠(코드, 프로젝트별 스펙)는 담지 않는다.
 
 - 가장 먼저 할 일 → [1. Quick start — 설치](#1-quick-start--설치)
@@ -90,26 +90,24 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 겸한다. 설치기는 마지막에 `open-items`를 **그 프로젝트에만** 켠다(`--scope local` — 프로젝트의
 `.claude/settings.local.json`에 기록되며 커밋되지 않는다). `claude`가 없거나 마켓플레이스가 이 컴퓨터에
 등록돼 있지 않아 실패하면 설치기는 멈추지 않고 직접 할 명령을 출력하며, 이때 `open-items`는 아직 켜지지 않은 것이다.
-켜지 않으려면 `--no-plugins`(또는 환경변수 `HARNESS_NO_PLUGINS=1`)를 준다. `doc-gate`는 자동으로 켜지 않는다.
+켜지 않으려면 `--no-plugins`(또는 환경변수 `HARNESS_NO_PLUGINS=1`)를 준다.
 
 ```sh
 claude plugin marketplace add <하네스 폴더>      # 컴퓨터에 한 번
 # 아래는 프로젝트 루트에서
 claude plugin install open-items@borry-claude-harness --scope local
-claude plugin install doc-gate@borry-claude-harness --scope local      # 선택
 ```
 
 | 플러그인 | 하는 일 |
 |---|---|
 | `open-items` | 계획(계층 목록)·사용자 결정 대기·미룬 일을 세션별 파일 `OPEN_ITEMS/<날짜>-<세션 id 앞 8자>.md`에 두고, 옆 패널과 입력창 위 한 줄로 사용자에게 보이며, 열린 항목이 있으면 프롬프트마다 짧게 PM에게 다시 알린다. PM은 도구 `open_items`로 쓴다 |
-| `doc-gate` | 지시 문서(`CLAUDE.md`·`HANDOFF.md`·`ORCHESTRATION.md`·`CODING_GUIDE.md`, `.claude/agents/`·`.claude/skills/`·`.claude/settings.json`)를 편집 도구로 직접 고치지 못하게 막고, PM이 도구 `doc_gate`로 **제안**하면 사람이 질문 창에서 건별로 승인·거절한다. 승인된 것만 파일에 쓴다 |
 
-- 패널과 질문 창은 **화면이 있어야** 그려진다. 화면이 없는 실행(`-p`, 백그라운드)에서도 도구는 호출된다 —
-  `doc-gate`는 이때 아무것도 적용하지 않고 이유 한 줄만 돌려준다. `doc-gate`는 `Bash`로 하는 편집은 막지 못한다.
-- 그 프로젝트의 설정에서 켜져 있지 않으면 세션을 열 때 `selfcheck`가 플러그인마다 한 줄을 낸다(2-6). `open-items`는 경고와 켜는 명령, `doc-gate`는 안내다. `--plugin-dir`로 연 세션은 설정에 흔적이 없어 같은 줄이 나오니 무시한다.
+- 그 프로젝트의 설정에서 켜져 있지 않으면 세션을 열 때 `selfcheck`가 경고와 켜는 명령을 한 줄로 낸다(2-6). `--plugin-dir`로 연 세션은 설정에 흔적이 없어 같은 줄이 나오니 무시한다.
 - 하네스를 설치하지 않은 프로젝트에서 `open-items`를 쓰려면: 한 세션만이면 `claude --plugin-dir <하네스 폴더>\plugins\open-items`로 연다. 그 프로젝트에서 계속 쓰려면 위 `install` 명령을 그 프로젝트 루트에서 실행한다.
 - `--scope user`로는 일부러 설치하지 않는다. 그러면 하네스와 무관한 모든 세션에도 `open-items`의 계획 관문(열린 단계가 없으면 `Edit`·`Write` 거부)이 걸린다.
-- 자세한 동작은 각 폴더의 `README.md`(`plugins/open-items/`, `plugins/doc-gate/`)에 있다.
+- 자세한 동작은 `plugins/open-items/README.md`에 있다.
+- 이미 설치한 프로젝트는 `.claude/settings.json`과 `scripts/harness-hook.py`가 갱신되지 않는다(`--force` 없이는 건너뛴다). 둘을 함께 하네스 것으로 맞춘다: `permissions.deny`에 남은 `Edit(CLAUDE.md)` 등 일곱 줄은 지우고 `permissions.ask`에 넣는다(deny가 남으면 편집 도구로도 고칠 수 없다). 훅이 옛 것이면 승인 규칙을 셸 명령(`echo >> CLAUDE.md`)이 지나간다.
+- `doc-gate`를 켜 둔 프로젝트는 그 프로젝트 루트에서 `claude plugin uninstall doc-gate@borry-claude-harness --scope local`로 끈다.
 
 ### 1-5. 프로젝트 루트에서 Claude Code를 열고 workspace trust를 수락한다
 
@@ -134,7 +132,7 @@ claude plugin install doc-gate@borry-claude-harness --scope local      # 선택
 
 | 파일 | 담는 것 | 쓰는 쪽 |
 |---|---|---|
-| `HANDOFF.md` | 큰 그림과 다음 세션의 시작점 — 어디까지 왔는가, 어디서 시작하는가, 먼저 읽을 문서, 조심할 것, 커밋 안 된 작업. 사용자가 인수인계를 요청할 때 통째로 고쳐 쓴다(쌓지 않는다). git에 올라간다 | PM (`doc_gate` 승인) |
+| `HANDOFF.md` | 큰 그림과 다음 세션의 시작점 — 어디까지 왔는가, 어디서 시작하는가, 먼저 읽을 문서, 조심할 것, 커밋 안 된 작업. 사용자가 인수인계를 요청할 때 통째로 고쳐 쓴다(쌓지 않는다). git에 올라간다 | PM (편집 도구, 승인 창) |
 | `open-items` 목록(`OPEN_ITEMS/`) | 진행 중인 과정 — 계획의 단계, 사용자 결정 대기, 미룬 일, 묻고 답한 지난 기록. git에 올라가지 않는다 | PM (도구 `open_items`) |
 | `SPEC.md`·`TECH_SPEC.md` | 무엇을 정했고 왜 그랬는가(결정과 이유 한 줄), 알려진 한계 | spec-writer·tech-spec-writer (PM이 개정을 지시) |
 | `INCIDENTS.md` | 사고와 그 원인·해결. 사고 줄은 `python scripts/incidents.py add`로 덧붙이고, 원인과 해결은 운행이 끝난 뒤 분석해 `resolve`로 채운다(`incidents` 스킬) | PM |
@@ -255,6 +253,7 @@ claude plugin install doc-gate@borry-claude-harness --scope local      # 선택
 | `git push --force`, `.env`·`env.js` 읽기 | `deny` | 차단 |
 | `scripts/checkpoint-commit.sh` | `allow` | 승인 없이 실행(trust 수락 후). 통합 직후 롤백 지점 전용 — 의미있는 커밋은 여기 쓰지 않는다 |
 | `.claude/md-allowlist.txt`(`Edit(**/md-allowlist.txt)`) | `ask` | 새 문서 종류의 등록은 사용자가 알도록 승인을 거친다 |
+| `CLAUDE.md`·`HANDOFF.md`·`ORCHESTRATION.md`·`CODING_GUIDE.md`·`.claude/settings.json`·`.claude/agents/**`·`.claude/skills/**`의 편집(`Edit(…)`) | `ask` | 편집 도구(`Edit`·`Write`)로 고치면 승인 창이 뜬다. 셸로 쓰는 길은 `guard` 훅이 막는다. 승인 창이 뜨지 않는 실행(`-p`)에서는 거부된다 |
 
 ### 2-6. 훅 — 언제 무엇을 하는가
 
@@ -263,10 +262,10 @@ claude plugin install doc-gate@borry-claude-harness --scope local      # 선택
 
 | 언제 | 훅 | 하는 일 |
 |---|---|---|
-| 세션 시작 | `selfcheck` | `settings.json`에 훅 연결이 빠졌거나, python·훅 스크립트를 실행하지 못하거나, 하네스 플러그인(`open-items`, `doc-gate`)이 이 프로젝트의 설정에서 켜져 있지 않으면 문제마다 한 줄로 알린다. 읽지 않은 인수인계 쪽지(`HANDOFF.md`)는 본문을 맥락에 넣고 읽은 날짜를 찍는다(쪽지를 쓴 세션이 `resume`·`compact`로 이어지는 중이면 넣지도 찍지도 않는다). 이미 읽힘·작성 날짜 없음·옛 형식이면 상태마다 한 줄, 24줄을 넘으면 한 줄 더 알린다. 정상이면 아무것도 출력하지 않는다 |
+| 세션 시작 | `selfcheck` | `settings.json`에 훅 연결이 빠졌거나, python·훅 스크립트를 실행하지 못하거나, 하네스 플러그인(`open-items`)이 이 프로젝트의 설정에서 켜져 있지 않으면 문제마다 한 줄로 알린다. 읽지 않은 인수인계 쪽지(`HANDOFF.md`)는 본문을 맥락에 넣고 읽은 날짜를 찍는다(쪽지를 쓴 세션이 `resume`·`compact`로 이어지는 중이면 넣지도 찍지도 않는다). 이미 읽힘·작성 날짜 없음·옛 형식이면 상태마다 한 줄, 24줄을 넘으면 한 줄 더 알린다. 정상이면 아무것도 출력하지 않는다 |
 | 파일 쓰기 전(`Edit`·`Write`) | `md-guard` | 등록되지 않은 위치에 **새** md를 만들려 하면 멈추고 수정·생성·생략 중 고르게 한다. 이미 있는 파일의 수정은 막지 않는다 |
 | 에이전트 호출 전(`Agent`) | `dispatch-check` | 첫 줄이 `[구현 디스패치]`인 지시서에 `dispatch-implementer` 스킬의 여덟 블록 제목이 빠졌으면 멈춘다. 통과한 호출은 `logs/dispatch.tsv`에 적고, 같은 대상 4회차면 사용자 판단을 요청하라고 알린다(차단하지는 않는다) |
-| 읽기·검색·셸 호출 전(`Read`·`Grep`·`Glob`·`Bash`) | `guard` | 하위 에이전트의 `INCIDENTS.md` 접근과 `scripts/handoff.py` 실행, 옛 `RUN_LOG.md` 읽기(PM 포함), 지시 문서를 쓰는 인라인 스크립트(`python -c` 등), 같은 호출이 2회 연속 실패한 뒤의 세 번째 시도를 차단한다 |
+| 읽기·검색·셸 호출 전(`Read`·`Grep`·`Glob`·`Bash`) | `guard` | 하위 에이전트의 `INCIDENTS.md` 접근과 `scripts/handoff.py` 실행, 옛 `RUN_LOG.md` 읽기(PM 포함), 지시 문서를 쓰는 셸 명령(`>`·`>>`, `tee`, `sed -i`, `cp`·`mv` 등)과 인라인 스크립트(`python -c` 등), 같은 호출이 2회 연속 실패한 뒤의 세 번째 시도를 차단한다 |
 | 에이전트 호출 직후(`Agent`) | `agent-done` | `logs/dispatch.tsv`에 호출·완료 줄(토큰·시간·도구 수)을 적는다 |
 | 읽기·검색·셸 호출이 실패한 직후 | `tool-failure` | 같은 호출이 2회 연속 실패하면 알리고 `logs/tool-failures.tsv`에 적는다 |
 | 사용자 프롬프트 제출 | `agent-notify` | 프롬프트에 든 백그라운드 에이전트 완료 알림에서 토큰·시간을 읽어 `logs/dispatch.tsv`에 줄을 더한다 |
@@ -305,4 +304,4 @@ claude plugin install doc-gate@borry-claude-harness --scope local      # 선택
 | `RUN_LOG.md` | 2026-11-21 이전의 실행 기록. 더 쓰지 않고, 훅이 읽기를 막는다 |
 | `DESIGN_NOTES.md` | 확정되지 않은 차기 설계 백로그 |
 | `reviews/` | 릴리스 교차검증 기록 |
-| `plugins/open-items/README.md`, `plugins/doc-gate/README.md` | 플러그인 둘의 동작과 한계 |
+| `plugins/open-items/README.md` | 플러그인의 동작과 한계 |

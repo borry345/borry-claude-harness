@@ -18,7 +18,7 @@
 | 고위험 행동 차단 | `.claude/settings.json`(permissions.ask/allow) | 도구 권한 레벨의 기술적 강제 — 소프트 제약이 아님 |
 | 문서 생성 통제 | `.claude/settings.json`(hooks) + `scripts/harness-hook.py` | 등록되지 않은 위치에 새 md를 만들면 훅이 멈추고 수정·생성·생략 중 하나를 고르게 한다. 프로젝트 고유 문서는 `.claude/md-allowlist.txt`에 "경로  # 역할 한 줄"로 등록한다 |
 | 줄바꿈 | `.gitattributes` | 저장소 안에서 LF로 통일한다. 훅이나 수작업으로 맞추지 않는다 |
-| 플러그인 | `plugins/open-items`, `plugins/doc-gate` | 진행 상태 패널과 지시 문서 수정의 승인 창구. 설치 명령은 `README.md` |
+| 플러그인 | `plugins/open-items` | 진행 상태 패널. 설치 명령은 `README.md` |
 | 개발 작업 안전 | [dispatch-implementer 스킬 "구현 에이전트 디스패치 원칙"](.claude/skills/dispatch-implementer/SKILL.md#구현-에이전트-디스패치-원칙-파일-소유권) + [ORCHESTRATION.md "루프/폭주 방지 정책"](ORCHESTRATION.md#루프폭주-방지-정책) | 파일 소유권, 스크래치 디렉터리 격리, 3-strikes 재시도 상한 |
 | 반복 절차 | `.claude/skills/*/SKILL.md` | **필수 읽기 아님** — 필요할 때 로드된다. 디스패치 골격(`dispatch-implementer`), 사고 기록 덧붙이기(`incidents`), 기준선 전달(`baseline-handoff`), 푸시 전 점검(`pre-push-check`), 기획 문서 교차 점검(`plan-review`), 수동 스모크 라운드(`smoke-round`), tester 단계 운영·독립 검증(`tester-round`), 릴리스 교차검증(`release-review`), 프로젝트 문서 이름·위치와 PRD 분기(`project-docs`), 기획 문서의 결정 이유·한계 양식(`spec-writing`), 세션 분리·종료 점검(`pm-session`), 인수인계 쪽지 쓰기(`handoff-writing`), Claude Code 동작 실측 기록(`claude-code-facts`), 화면 목업 먼저 보이기(`ui-mockup`). 절차를 `ORCHESTRATION.md`에 더 쌓지 말고 여기에 둔다 — 그 파일은 매 세션 전량 로드된다 |
 | 코드 스타일/아키텍처 | `CODING_GUIDE.md` | 최소 수정 원칙, 네이밍, 에러 처리, 로깅, 시크릿 관리 |

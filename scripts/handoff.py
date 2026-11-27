@@ -163,7 +163,7 @@ def cmd_written(note, args):
     if note.state in ("absent", "old-format"):
         return fail("HANDOFF.md가 없거나 옛 형식입니다 — 새 양식이 아니면 찍을 수 없습니다. 아무것도 쓰지 않았습니다.")
     if note.state == "none":
-        return fail("본문이 비어 있습니다 — 본문을 먼저 쓰세요(doc_gate). 아무것도 쓰지 않았습니다.")
+        return fail("본문이 비어 있습니다 — 본문을 먼저 쓰세요(편집 도구). 아무것도 쓰지 않았습니다.")
     if not args.session or not SESSION_RE.fullmatch(args.session):
         return fail("--session은 8자 16진수여야 합니다. 아무것도 쓰지 않았습니다.")
     if not write_cells(args.file, note, [args.today, "", args.session]):

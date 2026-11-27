@@ -19,11 +19,11 @@ the eight blocks of the dispatch-implementer skill is missing. selfcheck prints 
 when the hooks above are not wired up, and puts an unread HANDOFF.md note (body and a read date stamped today) into the session context; the shell command that calls it prints its own warning
 when python itself is missing, since in that case none of these hooks can run.
 
-guard is one spawn for three checks: a subagent reading INCIDENTS.md or anyone reading the old RUN_LOG.md, an interpreter writing an instruction
+guard is one spawn for three checks: a subagent reading INCIDENTS.md or anyone reading the old RUN_LOG.md, an interpreter or a shell command writing an instruction
 document, and a third identical attempt after two failures (state in a per-session file in the temp dir). A Bash command is split
 into commands respecting quotes and heredocs, and each command is judged by what it does with the file (a count, a copy, a commit
 message or a grep pattern does not show it). The shell judgment does not resolve functions, case, eval or variables set by another
-command, and it cannot stop a bypass that redirects output to a file and then reads that file. Every block adds a row to logs/guard-blocks.tsv (rule id, role, command head).
+command, and it cannot stop a bypass that redirects output to a file and then reads that file. A script file that is written and then run is not seen either, and the PowerShell tool is not wired to guard. Every block adds a row to logs/guard-blocks.tsv (rule id, role, command head).
 dispatch-check also appends to logs/dispatch.tsv; agent-done adds the completion rows;
 agent-notify adds tokens and duration of finished background agents from their task-notification.
 
@@ -34,6 +34,7 @@ import datetime
 import fnmatch
 import json
 import os
+import posixpath
 import re
 import sys
 import time
@@ -194,7 +195,7 @@ FAILURE_LOG = "logs/tool-failures.tsv"
 # time, event, agent_id, subagent_type, model, description, attempt, background, tokens, duration_ms, tool_uses
 # tool-failures.tsv columns: time, caller, agent_type, tool, input, error_first_line
 GUARDED_TOOLS = ("Read", "Grep", "Glob", "Bash")
-# Instruction documents no script may write (matched case-insensitively, either slash, in a Bash command).
+# Instruction documents no script or shell command may write (matched case-insensitively, either slash, in a Bash command).
 PROTECTED_PATTERNS = (
     r"(?<![\w.-])(?:claude|handoff|orchestration|coding_guide)\.md\b",
     r"\.claude/(?:agents|skills)/",
@@ -224,7 +225,7 @@ CONTENT_READERS = {"cat", "head", "tail", "less", "more", "type", "sed", "awk", 
 # git subcommands that print content, unless one of these flags limits the output to names or counts.
 GIT_CONTENT_CMDS = {"diff", "show", "blame", "log"}
 GIT_NO_CONTENT_FLAGS = {"--stat", "--numstat", "--shortstat", "--name-only", "--name-status", "--check", "--summary", "-s", "--oneline"}
-MSG_PROTECTED = "지시 문서는 스크립트로 고칠 수 없습니다 — doc_gate로 제안하세요"
+MSG_PROTECTED = "지시 문서는 셸이나 스크립트로 고칠 수 없습니다 — Edit·Write 도구로 고치세요(사용자 승인 창이 뜹니다)"
 MSG_ATTEMPT = "같은 대상 %d회차 호출입니다 — 멈추고 사용자에게 판단을 요청하세요(하위 에이전트는 사용자에게 물을 수 없습니다)"
 
 
@@ -372,11 +373,12 @@ def tool_failure(event):
 # ---- Bash command analysis: split respecting quotes and heredocs, judge each segment by what it does with a file ----
 class Seg:
     """One simple command. words: (text, quoted, is_output_redirect_target); bodies: heredoc bodies fed to it."""
-    __slots__ = ("words", "bodies")
+    __slots__ = ("words", "bodies", "ins")  # ins: the word tuples that are the target of an input redirect (`< file`)
 
     def __init__(self):
         self.words = []
         self.bodies = []
+        self.ins = []
 
 
 class Parser:
@@ -395,7 +397,7 @@ class Parser:
     def run(self, stop=None):
         s, n = self.s, len(self.s)
         outer, self.seg = self.seg, Seg()
-        buf, st, depth = [], {"has": False, "q": False, "out": False, "here": None}, 0
+        buf, st, depth = [], {"has": False, "q": False, "out": False, "here": None, "in": False}, 0
 
         def end_word():
             if st["has"]:
@@ -405,6 +407,9 @@ class Parser:
                     st["here"] = None
                 elif not (text.isdigit() and not st["q"] and st["out"] == "dup"):
                     self.seg.words.append((text, st["q"], st["out"]))
+                    if st["in"]:
+                        self.seg.ins.append(self.seg.words[-1])
+                        st["in"] = False
                     st["out"] = False
             buf.clear()
             st["has"] = st["q"] = False
@@ -492,12 +497,14 @@ class Parser:
                 end_word()
                 if s.startswith("<<<", self.i):
                     self.i += 3
+                    st["in"] = True
                 elif s.startswith("<<", self.i):
                     self.i += 2
                     st["here"] = s[self.i:self.i + 1] == "-"
                     self.i += st["here"]
                 else:
                     self.i += 1
+                    st["in"] = True
             elif c == "(" or (c == "$" and nxt == "("):
                 boundary()
                 self.i += 1 if c == "(" else 2
@@ -724,11 +731,15 @@ def expanded(seg, env):
         return seg
     new = Seg()
     new.bodies = seg.bodies
-    for text, quoted, out in seg.words:
+    for word in seg.words:
+        text, quoted, out = word
         replaced = re.sub(r"\$(\w+)|\$\{(\w+)[^}]*\}", lambda m: env.get(m.group(1) or m.group(2), m.group(0)), text)
         whole = out or re.match(r"[A-Za-z_]\w*=", text)  # a redirect target or an assignment stays one word
         pieces = replaced.split() if replaced != text and not whole else [replaced]
-        new.words.extend((piece, quoted, out) for piece in pieces)
+        for piece in pieces:
+            new.words.append((piece, quoted, out))
+            if any(word is x for x in seg.ins):
+                new.ins.append(new.words[-1])
     return new
 
 
@@ -818,7 +829,7 @@ def reads_old_log(tool, inp):
 def temp_vars(command):
     """Names of shell variables assigned a temp path or a mktemp result somewhere in the command."""
     found = {}
-    for var, value in re.findall(r"(?:^|[\s;&|(])(?:export\s+)?([A-Za-z_]\w*)=(\"[^\"]*\"|'[^']*'|[^\s;&|]*)", command):
+    for var, value in re.findall(r"(?:^|[\s;&|(])(?:export\s+)?([A-Za-z_]\w*)=(\"[^\"]*\"|'[^']*'|\$\([^()]*\)[^\s;&|]*|[^\s;&|]*)", command):
         found[var] = value.lower()
     names = set()
     for _ in range(3):
@@ -853,11 +864,73 @@ def names_protected(text, tvars, cwd_temp):
     return False
 
 
+PROTECTED_TARGET = (r"(?:^|/)(?:claude|handoff|orchestration|coding_guide)\.md$",
+                    r"(?:^|/)\.claude/settings\.json$",
+                    r"(?:^|/)\.claude/(?:agents|skills)(?:/|$)")
+
+
+def protected_target(text, tvars, cwd_temp):
+    """True when a word that is written to is exactly an instruction document (CLAUDE.md.bak is not) or lies under
+    .claude/agents|skills, and is not clearly a fixture in a temp folder. `..` is folded first: `.scratch/../CLAUDE.md` is no fixture."""
+    t = text.replace("\\", "/").lower()
+    if t.startswith("of="):  # dd
+        t = t[3:]
+    t = posixpath.normpath(re.sub(r"/+", "/", t)) if t else t
+    return any(re.search(p, t) for p in PROTECTED_TARGET) and not points_to_temp(t, tvars, cwd_temp)
+
+
+def git_write_operands(args):
+    """Files `git checkout -- <file>` / `git restore <file>` put an old content into (`restore --staged` only unstages)."""
+    ts = [a[0] for a in args if not a[2]]
+    i = 0
+    while i < len(ts) and ts[i].startswith("-"):
+        i += 2 if ts[i] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else 1
+    sub, rest = (ts[i].lower(), ts[i + 1:]) if i < len(ts) else ("", [])
+    if sub not in ("checkout", "restore"):
+        return []
+    if sub == "restore" and any(t in ("--staged", "-S") for t in rest) and not any(t in ("--worktree", "-W") for t in rest):
+        return []
+    return [t for t in rest if not (t.startswith("-") and len(t) > 1)]
+
+
+def shell_write_targets(cmd, args, seg):
+    """Words this command writes to: redirect targets, tee/truncate operands, the files of sed -i / perl -i / ruby -i,
+    the destination of cp/mv/install/ln (and the source of mv), dd of=, the files git checkout/restore overwrite."""
+    args = [a for a in args if not any(a is x for x in seg.ins)]  # `< file` is read, not written
+    ops = [a[0] for a in args if not a[2]]
+    plain = [o for o in ops if not (o.startswith("-") and len(o) > 1)]
+    targets = [w[0] for w in seg.words if w[2] and w[0] not in STDOUT_OPERANDS and w[0] != "/dev/null"]
+    if cmd in ("tee", "truncate"):
+        targets += plain
+    elif cmd == "sed":
+        files, in_place = pattern_reader_operands(cmd, args)
+        targets += files if in_place else []
+    elif cmd in ("perl", "ruby") and any(re.fullmatch(r"-[a-z]*i\S*", o) for o in ops):
+        targets += plain
+    elif cmd in ("cp", "mv", "install", "ln") and len(plain) >= 2:
+        dest = next((ops[k + 1] for k, o in enumerate(ops[:-1]) if o in ("-t", "--target-directory")), None)
+        dest = dest or next((o.split("=", 1)[1] for o in ops if o.startswith("--target-directory=")), plain[-1])
+        targets.append(dest)
+        if cmd == "mv":
+            targets += [p for p in plain if p != dest]  # moving a document away rewrites its place
+    elif cmd == "dd":
+        targets += [o for o in ops if o.lower().startswith("of=")]
+    elif cmd == "git":
+        targets += git_write_operands(args)
+    return targets
+
+
 def writes_protected(command):
     """An inline interpreter (-c/-e, heredoc, sh -c) in a command that names an instruction document, except where
-    the document is only a message/operand of a command that cannot rewrite it or lies in a temp folder."""
-    tvars, cwd_temp, interp, named = temp_vars(command), False, False, False
+    the document is only a message/operand of a command that cannot rewrite it or lies in a temp folder; or a shell
+    command whose write target (redirect, tee, sed -i, cp/mv destination...) is an instruction document."""
+    tvars, cwd_temp, interp, named, env = temp_vars(command), False, False, False, assignments(command)
     for seg in parse_bash(command):
+        xseg = expanded(seg, env)
+        xwords = lead(xseg.words)
+        if any(protected_target(t, tvars, cwd_temp)
+               for t in shell_write_targets(cmd_name(xwords[0][0]) if xwords else "", xwords[1:], xseg)):
+            return True
         words = lead(seg.words)
         if not words:
             continue
@@ -1100,10 +1173,9 @@ def agent_notify(raw):
 
 
 # Plugins the harness ships (plugins/). (name, what is missing without it, how the installer turns it on, required)
-# open-items is enabled per project by the installer; doc-gate is optional and never switched on automatically.
+# open-items is enabled per project by the installer.
 PLUGINS = (
     ("open-items", "진행 상태를 넘길 곳이 없습니다", "claude plugin install open-items@borry-claude-harness --scope local", True),
-    ("doc-gate", "지시 문서 수정 승인 창이 없습니다", "claude plugin install doc-gate@borry-claude-harness --scope local", False),
 )
 NOT_ON = "--plugin-dir로 시작했다면 설정에 흔적이 없으니 무시하세요"
 
@@ -1163,7 +1235,7 @@ HANDOFF_FILE = "HANDOFF.md"
 HANDOFF_MAX_LINES = 24
 HANDOFF_NOTICES = {
     "read": ("하네스 안내: 인수인계 쪽지가 %(read)s에 이미 읽혔습니다(작성 날짜 %(written)s) — 그 뒤 인수인계 없이 세션이 끝났습니다. "
-             "python scripts/handoff.py read 로 읽고 현재 진행과 비교해 사용자에게 알리세요. 맞지 않으면 사용자에게 물은 뒤 doc_gate로 본문을 비웁니다."),
+             "python scripts/handoff.py read 로 읽고 현재 진행과 비교해 사용자에게 알리세요. 맞지 않으면 사용자에게 물은 뒤 편집 도구로 본문을 비웁니다."),
     "unstamped": ("하네스 안내: HANDOFF.md에 본문이 있는데 작성 날짜가 없습니다 — 사용자에게 알리세요. "
                   "방금 쓴 쪽지라면 python scripts/handoff.py written --session <목록 id> 를 실행합니다."),
     "old-format": "하네스 안내: HANDOFF.md가 옛 형식입니다(작성 날짜·읽은 날짜·쓴 세션 줄이 없음). 새 양식으로 바꾸는 방법은 README의 설치 절에 있습니다.",

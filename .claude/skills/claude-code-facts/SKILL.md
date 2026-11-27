@@ -60,6 +60,11 @@ description: Claude Code 동작에 대한 실측·공식 문서 확인 기록. �
 - **셸 도구로 줄바꿈을 세면 틀린다**(Windows, Git Bash). `grep -c $'\r'`와 `tr -cd '\r' | wc -c`는 CR을 잘못 세고, `sed -i 's/\r$//'`는 조용히 실패하며, `sed -i` 자체가 파일을 LF로 바꾼다. 줄바꿈을 세야 하면 Python 바이트 모드(`open(p, "rb")`)로 센다. 줄바꿈은 `.gitattributes`가 저장소 안에서 통일하므로 평소에는 세거나 맞출 일이 없다.
 - **플러그인의 패널은 좁은 터미널에서 자리를 잡지 못한다**(2026-11-19, 2.1.325). 사용자가 요청하지 않은 패널(`$.ui.open`)은 터미널 폭이 144칸 이상일 때만 놓이고, 그렇지 않으면 `{ isPlaced: false }`가 온다. 화면이 없는 것(`$.session.surfaces()`가 빔)과 다른 상태다. 사용자가 명령으로 연 패널은 폭과 무관하게 놓인다. 근거: `INCIDENTS.md` #1.
 
+- **`ask` 규칙의 `Edit(경로)`는 `Edit`·`Write`와 하위 에이전트의 `Edit`를 승인 요청으로 넘기지만, 셸 리다이렉션은 덮지 않는다**(실측 2026-11-27, 2.1.332, `claude -p`, 시험 폴더). `echo 시험 >> CODING_GUIDE.md`는 `ask` 규칙을 그냥 지나가 파일이 바뀌었고, 같은 명령을 `deny`에 두면 `Permission to use Bash with command … has been denied.`로 막혔다. 공식도 리다이렉션 검사를 "your `Edit` allow and deny rules, protected paths, and the working directories"로 적고 `ask`를 넣지 않는다(permissions, Redirections). 그래서 셸로 지시 문서를 쓰는 길은 `guard` 훅이 막는다.
+- **`ask`는 `--allowedTools`·`acceptEdits`·`bypassPermissions`보다 앞선다**(실측 같은 날). 세 가지 어느 것도 `Edit`·`Write`의 승인 요청을 없애지 못했다. 공식: "Claude Code doesn't auto-approve … Tools matched by an explicit ask rule"(permission-modes), "a matching ask rule prompts even when a more specific allow rule also matches"(permissions).
+- **화면이 없는 실행에서 `ask`는 거부로 끝난다**(실측 같은 날, `-p`). 문구: `Claude requested permissions to write to <경로>, but you haven't granted it yet.` 쓰려면 사람이 답할 수 있는 세션이어야 한다.
+- **Windows에 Git Bash가 있으면 `Bash`에 `deny` 규칙이 하나라도 있을 때 PowerShell 도구가 꺼진다**(공식 tools-reference, 미실측). 하네스의 `deny`에는 `Bash(git push --force:*)`가 있다. `guard` 훅은 PowerShell 도구에 연결돼 있지 않으므로, 이 도구가 켜지면 `guard`의 규칙은 그 경로로 우회된다.
+
 ## 공식 문서 인용의 검증 방법
 
 - **받은 길이와 읽은 범위를 함께 적는다.** `WebFetch`는 긴 페이지를 자른다(한도 100,000자, sub-agents 페이지는 그보다 길다). 잘렸다는 사실과 `offset`은 결과에 표시된다.

@@ -7,6 +7,7 @@ Prints "N passed, M failed"; exit code 1 on any failure.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -67,7 +68,7 @@ MSG_REPEAT_SUB = "같은 호출이 2회 연속 실패했습니다 — 다시 시
 MSG_RUNLOG = "INCIDENTS.md는 PM 전용입니다 — 필요한 내용은 PM에게 요청하세요"
 MSG_OLDLOG = "RUN_LOG.md는 2026-11-21 이전의 실행 기록이라 읽지 않습니다 — 사고는 INCIDENTS.md, 결정은 기획 문서(하네스 자체는 커밋 메시지)를 보세요\n옛 항목이 꼭 필요하면 사용자에게 그 부분을 요청하세요"
 MSG_PMDOC = "이 문서는 PM용이라 하위 에이전트는 읽지 않습니다 — 호출한 쪽의 지시와 자기 정의 파일을 따르세요\n꼭 필요한 내용이 있으면 보고에 적어 PM에게 요청하세요"
-MSG_PROTECTED = "지시 문서는 스크립트로 고칠 수 없습니다 — doc_gate로 제안하세요"
+MSG_PROTECTED = "지시 문서는 셸이나 스크립트로 고칠 수 없습니다 — Edit·Write 도구로 고치세요(사용자 승인 창이 뜹니다)"
 
 FULL_PROMPT = "[구현 디스패치]\n" + "\n".join("## " + h for h in
               ["역할", "파일 소유권", "검증 재현성", "결정성", "기준선", "금지", "보고 형식", "읽기 범위"])
@@ -323,6 +324,34 @@ def main():
                   "cd /tmp/x && cd /proj && python -c \"open('CLAUDE.md','w')\"", "sed -i 's/a/b/' HANDOFF.md && python -c \"print(1)\"",
                   "python -c \"print(1)\" > CLAUDE.md", "bash -c 'echo hi > ./docs/x/.claude/settings.json'"]:
             blocked("protected-write still blocks: " + c[:50].replace("\n", " "), c)
+        # shell writes: the document must be the destination of the write (no inline interpreter needed)
+        for c in ["echo x >> CODING_GUIDE.md", "echo x > CLAUDE.md", "cat > ORCHESTRATION.md <<'EOF'\nnew\nEOF", "printf 'x' 1> HANDOFF.md",
+                  "echo x 2> .claude/settings.json", "echo x &> CLAUDE.md", "echo x | tee -a CLAUDE.md", "sed -i 's/a/b/' ORCHESTRATION.md",
+                  "sed -i.bak -e 's/a/b/' .claude/skills/x/SKILL.md", "perl -pi.bak fix.pl HANDOFF.md", "cp .scratch/new.md CLAUDE.md",
+                  "mv .scratch/new.md .claude/agents/tester.md", "install -m 644 .scratch/s.md .claude/skills/x/SKILL.md",
+                  "cp -t .claude/skills/x/ .scratch/SKILL.md", "truncate -s 0 CODING_GUIDE.md", "dd if=.scratch/a of=CLAUDE.md",
+                  "ln -sf .scratch/x CLAUDE.md", "F=CLAUDE.md; echo x > $F", "cd docs && echo x >> CLAUDE.md", "echo x > .scratch/../CLAUDE.md",
+                  "git checkout -- CLAUDE.md", "git restore --source=HEAD~1 ORCHESTRATION.md", "mv CLAUDE.md .scratch/old.md"]:
+            for who in ("main", "sub"):
+                code, err = verdict(c, who)
+                # a subagent may not even name HANDOFF.md / ORCHESTRATION.md (PM-only): that message is a block too
+                pm_only = who == "sub" and re.search(r"handoff|orchestration", c.lower())
+                check("shell write blocks (%s): %s" % (who, c[:45].replace("\n", " ")),
+                      code == 2 and (MSG_PROTECTED in err or (pm_only and MSG_PMDOC in err.replace("\r\n", "\n"))), err)
+        for c in ["cat CLAUDE.md", "head -20 HANDOFF.md", "grep -n x ORCHESTRATION.md > .scratch/hits.txt", "wc -l CODING_GUIDE.md",
+                  "diff CLAUDE.md .scratch/CLAUDE.md", "git diff .claude/settings.json", "git log --oneline -- CLAUDE.md",
+                  "cp CLAUDE.md .scratch/CLAUDE.md.bak", "cp CLAUDE.md CLAUDE.md.bak", "echo \"CLAUDE.md를 고쳤다\"", "git commit -m \"fix CLAUDE.md\"",
+                  "git add CLAUDE.md .claude/settings.json", "python scripts/handoff.py written --session 9f0b4edb --file HANDOFF.md",
+                  "git show HEAD:CLAUDE.md > .scratch/old.md", "sed -i 's/CLAUDE.md/x/' README.md", "printf x > /tmp/probe/CLAUDE.md",
+                  "P=$(mktemp -d); cd \"$P\" && echo x > CLAUDE.md", "echo x 2>&1 | tee .scratch/out.txt", "ls .claude/skills/",
+                  "cat a.md > .scratch/x.md 2>/dev/null", "python scripts/lint-harness.py CLAUDE.md > .scratch/lint.txt", "tee .scratch/a.txt < CLAUDE.md",
+                  "git status --short CLAUDE.md", "git checkout main", "git checkout -b feature", "git restore --staged CLAUDE.md",
+                  "P=$(cygpath -m \"$TEMP\")/probe; mkdir -p \"$P\" && cd \"$P\" && sed -i 's/a/b/' .claude/settings.json"]:
+            for who in ("main", "sub"):
+                if who == "sub" and re.search(r"handoff|orchestration", c.lower()):
+                    continue  # a subagent is blocked from naming PM-only documents by another rule
+                code, err = verdict(c, who)
+                check("shell write passes (%s): %s" % (who, c[:45]), code == 0, err)
 
         # --- guard-blocks.tsv: one row per block ---
         lp = tempfile.mkdtemp(prefix="hooklog-")
@@ -540,8 +569,6 @@ def main():
             local_settings = os.path.join(proj2, ".claude", "settings.local.json")
             MSG_OPEN = ("하네스 경고: open-items 플러그인이 이 프로젝트 설정에서 켜져 있지 않습니다 — 진행 상태를 넘길 곳이 없습니다. "
                         "프로젝트 루트에서: claude plugin install open-items@borry-claude-harness --scope local (--plugin-dir로 시작했다면 설정에 흔적이 없으니 무시하세요)")
-            MSG_GATE = ("하네스 안내: doc-gate 플러그인(선택)은 이 프로젝트 설정에서 켜져 있지 않습니다 — 지시 문서 수정 승인 창이 없습니다"
-                        "(--plugin-dir로 시작했다면 설정에 흔적이 없으니 무시하세요)")
 
             def write_json(path, data):
                 with open(path, "w", encoding="utf-8") as f:
@@ -562,51 +589,47 @@ def main():
 
             clear()
             code, lines, _ = self_check()
-            check("selfcheck: nothing enabled warns for both, open-items first", code == 0 and lines == [MSG_OPEN, MSG_GATE], str(lines))
-            write_json(user_settings, on("open-items", "doc-gate"))
+            check("selfcheck: nothing enabled warns for open-items", code == 0 and lines == [MSG_OPEN], str(lines))
+            write_json(user_settings, on("open-items"))
             code, lines, _ = self_check()
             check("selfcheck: enabled at user level is silent", code == 0 and lines == [], str(lines))
             clear()
             write_json(local_settings, on("open-items"))
             code, lines, _ = self_check()
-            check("selfcheck: open-items only in settings.local.json: only the optional doc-gate note", code == 0 and lines == [MSG_GATE], str(lines))
-            write_json(local_settings, on("open-items", "doc-gate"))
-            code, lines, _ = self_check()
-            check("selfcheck: both in settings.local.json is silent", code == 0 and lines == [], str(lines))
+            check("selfcheck: open-items in settings.local.json is silent", code == 0 and lines == [], str(lines))
             clear()
             with open(proj_settings, encoding="utf-8") as f:
                 proj = json.load(f)
             proj.update(on("open-items"))
             write_json(proj_settings, proj)
             code, lines, _ = self_check()
-            check("selfcheck: open-items only in project settings.json counts", code == 0 and lines == [MSG_GATE], str(lines))
+            check("selfcheck: open-items only in project settings.json counts", code == 0 and lines == [], str(lines))
             # the bug: an install record for some other project must not count as enabled here
             clear()
-            write_json(records, {"version": 2, "plugins": {"open-items@borry-claude-harness": [{"scope": "local", "projectPath": "C:\\other\\project"}],
-                                                          "doc-gate@borry-claude-harness": [{"scope": "user"}]}})
+            write_json(records, {"version": 2, "plugins": {"open-items@borry-claude-harness": [{"scope": "local", "projectPath": "C:\\other\\project"}]}})
             code, lines, _ = self_check()
-            check("selfcheck: installed elsewhere but off here warns", code == 0 and lines == [MSG_OPEN, MSG_GATE], str(lines))
+            check("selfcheck: installed elsewhere but off here warns", code == 0 and lines == [MSG_OPEN], str(lines))
             # explicit false: off, and the first file with an entry decides (local before project before user)
             clear()
-            write_json(user_settings, on("open-items", "doc-gate"))
+            write_json(user_settings, on("open-items"))
             write_json(local_settings, on("open-items", value=False))
             code, lines, _ = self_check()
             check("selfcheck: false in settings.local.json beats true at user level", code == 0 and lines == [MSG_OPEN], str(lines))
             clear()
-            write_json(user_settings, on("open-items", "doc-gate", value=False))
+            write_json(user_settings, on("open-items", value=False))
             code, lines, _ = self_check()
-            check("selfcheck: false at user level is off", code == 0 and lines == [MSG_OPEN, MSG_GATE], str(lines))
-            write_json(local_settings, on("open-items", "doc-gate"))
+            check("selfcheck: false at user level is off", code == 0 and lines == [MSG_OPEN], str(lines))
+            write_json(local_settings, on("open-items"))
             code, lines, _ = self_check()
             check("selfcheck: true in settings.local.json beats false at user level", code == 0 and lines == [], str(lines))
             # the marketplace suffix does not matter
             clear()
-            write_json(local_settings, on("open-items", "doc-gate", market="some-fork"))
+            write_json(local_settings, on("open-items", market="some-fork"))
             code, lines, _ = self_check()
             check("selfcheck: another marketplace name still counts", code == 0 and lines == [], str(lines))
             write_json(local_settings, {"enabledPlugins": {"open-items-extra@borry-claude-harness": True, "xopen-items": True}})
             code, lines, _ = self_check()
-            check("selfcheck: a different plugin name does not count", code == 0 and lines == [MSG_OPEN, MSG_GATE], str(lines))
+            check("selfcheck: a different plugin name does not count", code == 0 and lines == [MSG_OPEN], str(lines))
             # broken or odd files fail open: no warning caused by them
             for label, path in (("user settings", user_settings), ("settings.local.json", local_settings), ("project settings.json", proj_settings)):
                 clear()
@@ -622,18 +645,18 @@ def main():
             clear()
             write_json(user_settings, {"enabledPlugins": ["not", "a", "dict"]})
             code, lines, _ = self_check()
-            check("selfcheck: odd enabledPlugins shape means not enabled", code == 0 and lines == [MSG_OPEN, MSG_GATE], str(lines))
+            check("selfcheck: odd enabledPlugins shape means not enabled", code == 0 and lines == [MSG_OPEN], str(lines))
             clear()
             with open(user_settings, "w", encoding="utf-8") as f:
                 f.write("{broken")
-            write_json(local_settings, on("open-items", "doc-gate"))
+            write_json(local_settings, on("open-items"))
             code, lines, _ = self_check()
             check("selfcheck: a broken user file does not hide an enabling local file", code == 0 and lines == [], str(lines))
             # the hook warning comes first, and plugin lines still appear when settings.json is gone
             clear()
             os.remove(proj_settings)
             code, lines, _ = self_check()
-            check("selfcheck: hook warning first, plugin warnings after", code == 0 and len(lines) == 3 and lines[0].startswith("하네스 훅 경고") and lines[1:] == [MSG_OPEN, MSG_GATE], str(lines))
+            check("selfcheck: hook warning first, plugin warnings after", code == 0 and len(lines) == 2 and lines[0].startswith("하네스 훅 경고") and lines[1:] == [MSG_OPEN], str(lines))
         finally:
             shutil.rmtree(config, ignore_errors=True)
             shutil.rmtree(proj2, ignore_errors=True)
@@ -645,7 +668,7 @@ def main():
             os.makedirs(os.path.join(hproj, ".claude"))
             shutil.copyfile(os.path.join(os.path.dirname(HOOK), "..", ".claude", "settings.json"), os.path.join(hproj, ".claude", "settings.json"))
             with open(os.path.join(hproj, ".claude", "settings.local.json"), "w", encoding="utf-8") as f:
-                json.dump({"enabledPlugins": {"open-items@borry-claude-harness": True, "doc-gate@borry-claude-harness": True}}, f)
+                json.dump({"enabledPlugins": {"open-items@borry-claude-harness": True}}, f)
             note_path = os.path.join(hproj, "HANDOFF.md")
             WRITER = "9f0b4edb"
             BLANK_SENTENCE = "아직 인수인계가 없다. 쓰는 때와 양식은 `handoff-writing` 스킬에 있다."
@@ -687,7 +710,7 @@ def main():
                 return [HEAD_H, "- **어디까지 왔는가**: 기획 끝"] + ["- 줄"] * extra + [FOOT_H]
 
             MSG_H_READ = ("하네스 안내: 인수인계 쪽지가 2026-11-27에 이미 읽혔습니다(작성 날짜 2026-11-26) — 그 뒤 인수인계 없이 세션이 끝났습니다. "
-                          "python scripts/handoff.py read 로 읽고 현재 진행과 비교해 사용자에게 알리세요. 맞지 않으면 사용자에게 물은 뒤 doc_gate로 본문을 비웁니다.")
+                          "python scripts/handoff.py read 로 읽고 현재 진행과 비교해 사용자에게 알리세요. 맞지 않으면 사용자에게 물은 뒤 편집 도구로 본문을 비웁니다.")
             MSG_H_UNSTAMPED = ("하네스 안내: HANDOFF.md에 본문이 있는데 작성 날짜가 없습니다 — 사용자에게 알리세요. "
                                "방금 쓴 쪽지라면 python scripts/handoff.py written --session <목록 id> 를 실행합니다.")
             MSG_H_OLD = "하네스 안내: HANDOFF.md가 옛 형식입니다(작성 날짜·읽은 날짜·쓴 세션 줄이 없음). 새 양식으로 바꾸는 방법은 README의 설치 절에 있습니다."
@@ -814,7 +837,7 @@ def main():
             check("subagent may Read scripts/handoff.py", code == 0)
             # the instruction-document scripting rule must not catch the PM's handoff.py calls
             code, _, err = run("guard", ev("Bash", {"command": "python scripts/handoff.py written --session 9f0b4edb --file HANDOFF.md"}), hproj)
-            check("protected-write rule does not catch handoff.py", code == 0 and "doc_gate" not in err, err)
+            check("protected-write rule does not catch handoff.py", code == 0 and MSG_PROTECTED not in err, err)
         finally:
             shutil.rmtree(hconfig, ignore_errors=True)
             shutil.rmtree(hproj, ignore_errors=True)

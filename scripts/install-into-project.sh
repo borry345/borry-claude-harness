@@ -12,10 +12,10 @@
 # - HANDOFF.md(인수인계 쪽지)는 --force를 줘도 이미 있으면 덮어쓰지 않는다. 프로젝트의 상태이기 때문이다.
 # - 프로젝트 전용 파일(INCIDENTS.md, SPEC.md 등)과 하네스 자체 이력(INCIDENTS.md, RUN_LOG.md, .git)은 복사하지 않는다.
 # - .claude/settings.json은 사용자가 이미 자기 설정을 갖고 있을 수 있으므로 --force 없이는 절대 덮어쓰지 않는다.
-# - plugins/(open-items, doc-gate)는 복사하지 않는다. open-items는 끝에서 `claude plugin install ... --scope local`로
+# - plugins/(open-items)는 복사하지 않는다. open-items는 끝에서 `claude plugin install ... --scope local`로
 #   이 프로젝트에만 켠다(대상의 .claude/settings.local.json에 기록 — 커밋되지 않고 settings.json은 건드리지 않는다).
 #   claude가 없거나 마켓플레이스가 등록돼 있지 않거나 명령이 실패하면 설치기는 실패하지 않고 직접 할 명령을 출력한다.
-#   doc-gate는 자동으로 켜지 않는다(명령만 안내). --no-plugins 또는 환경변수 HARNESS_NO_PLUGINS=1이면 이 단계를 건너뛴다.
+#   --no-plugins 또는 환경변수 HARNESS_NO_PLUGINS=1이면 이 단계를 건너뛴다.
 # - 대상의 .gitignore는 고치지 않는다. .scratch/, OPEN_ITEMS/, logs/ 줄이 없으면 알리기만 한다.
 
 set -e
@@ -111,7 +111,7 @@ copy_one "scripts/checkpoint-commit.sh"
 
 # 훅 스크립트(md 가드 등) — settings.json의 hooks가 이 경로를 부른다. python이 PATH에 있어야 한다.
 copy_one "scripts/harness-hook.py"
-# 인수인계 쪽지 도우미 — 훅이 상태 판정을 이 파일에서 불러 쓴다(없으면 쪽지 알림과 관문이 조용히 꺼진다).
+# 인수인계 쪽지 도우미 — 훅이 상태 판정을 이 파일에서 불러 쓴다(없으면 쪽지 알림과 세션 시작 때 쪽지를 넣는 일이 조용히 꺼진다).
 copy_one "scripts/handoff.py"
 
 # 줄바꿈 통일(.gitattributes) — 대상에 이미 있으면 --force 없이는 건드리지 않는다.
@@ -153,14 +153,14 @@ fi
 if [ -e "$TARGET/.claude/settings.json" ] && [ "$SKIPPED" -gt 0 ]; then
   if ! cmp -s "$HARNESS/.claude/settings.json" "$TARGET/.claude/settings.json"; then
     echo
-    echo "주의: 대상의 .claude/settings.json이 하네스 것과 다릅니다. git commit/tag/push/reset, npm install 등의 승인 게이트(permissions.ask)가 그 파일에 있는지 직접 확인하고 필요하면 병합하세요."
+    echo "주의: 대상의 .claude/settings.json이 하네스 것과 다릅니다. git commit/tag/push/reset, npm install 등의 승인 게이트(permissions.ask)와 지시 문서 편집 승인(Edit(CLAUDE.md) 등 일곱 줄)이 그 파일에 있는지, 옛 permissions.deny에 같은 줄이 남아 있지 않은지 직접 확인하고 필요하면 병합하세요."
   fi
 fi
 echo
 echo "주의: 이 폴더의 workspace trust를 수락해야 permissions.allow(체크포인트 커밋 자동 실행), env 값, 서브에이전트 프런트매터 훅이 적용됩니다. 수락 전에는 체크포인트도 승인 프롬프트가 뜨고 훅은 조용히 건너뛰어집니다 (deny/ask는 즉시 적용)."
 # 플러그인은 프로젝트 파일이 아니라 claude 설정에 기록된다. open-items는 이 프로젝트에만 켠다(local 범위:
 # 대상의 .claude/settings.local.json — 커밋되지 않는다. project 범위는 claude가 settings.json을 통째로 다시 써서
-# 하네스 것과 달라지고 위의 비교 경고가 켜지므로 쓰지 않는다). doc-gate는 켜지 않고 명령만 알린다.
+# 하네스 것과 달라지고 위의 비교 경고가 켜지므로 쓰지 않는다).
 # 실패해도 설치기는 실패하지 않는다. (Windows에서는 claude가 읽을 수 있게 경로를 드라이브 형태로 바꿔 보여 준다.)
 HARNESS_SHOWN=$(cygpath -w "$HARNESS" 2>/dev/null || echo "$HARNESS")
 TARGET_SHOWN=$(cygpath -w "$TARGET" 2>/dev/null || echo "$TARGET")
@@ -188,8 +188,6 @@ if [ "$PLUGIN_STATE" != "ok" ]; then
   echo "    cd \"$TARGET_SHOWN\""
   echo "    claude plugin install open-items@borry-claude-harness --scope local"
 fi
-echo "  doc-gate(지시 문서 수정 승인 창)는 자동으로 켜지 않습니다. 필요하면 프로젝트 루트에서:"
-echo "    claude plugin install doc-gate@borry-claude-harness --scope local"
 
 # .gitignore에 있어야 할 줄. 스크립트는 대상의 .gitignore를 고치지 않고 빠진 줄만 알린다.
 MISSING_IGNORE=""

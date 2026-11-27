@@ -1,7 +1,0 @@
-{
-  "name": "doc-gate",
-  "version": "0.1.0",
-  "description": "Instruction documents cannot be edited directly: the agent proposes, the person approves each change in a pane, only approved changes are written.",
-  "author": { "name": "borry345" },
-  "types": "./types/index.d.ts"
-}

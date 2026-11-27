@@ -11,11 +11,6 @@
       "name": "open-items",
       "source": "./plugins/open-items",
       "description": "Plan progress, unanswered user decisions and deferred work, kept in OPEN_ITEMS.md and shown in a panel beside the chat."
-    },
-    {
-      "name": "doc-gate",
-      "source": "./plugins/doc-gate",
-      "description": "Instruction documents cannot be edited directly: the agent proposes changes, the person approves each one in a pane, only approved changes are written."
     }
   ]
 }
