@@ -447,6 +447,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'open-items',
       description: '미결 항목(하던 일 / 결정 대기 / 미룬 일) 전체 목록 보기',
+      argumentHint: '[history]',
     })
     try {
       await refresh($)

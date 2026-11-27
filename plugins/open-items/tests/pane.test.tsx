@@ -621,6 +621,22 @@ test('/open-items ends with the count and file, and "history" prints the last li
   expect(lines[20]).toBe('지난 기록 25건 → OPEN_ITEMS/history/2026-11-23-abcdef12.md')
 })
 
+test('/open-items is registered with the dim hint [history]', async ($, on) => {
+  agentsWorld(on, emptyDoc())
+  tools(on)
+  const o = on as (e: string, h: (...a: any[]) => unknown) => void
+  const seen: Record<string, unknown>[] = []
+  o('tool.register', () => ({ value: { tool: 'open_items' } }))
+  o('session.start', () => ({ cwd: '/proj' }))
+  o('command.register', (_: unknown, e: Record<string, unknown>) => {
+    seen.push(e)
+    return { value: { command: 'open-items' } }
+  })
+  await ($.session as any).start({ sessionId: 'abcdef12-0000', cwd: '/proj' })
+  const reg = seen.find(e => e.name === 'open-items')
+  expect(reg?.argumentHint).toBe('[history]')
+})
+
 // ---- Turn-end check ----
 
 type Judge = { calls: number; last?: Record<string, any>; below: Record<string, unknown> }
