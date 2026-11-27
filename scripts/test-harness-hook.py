@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import stat
 import uuid
 
 HOOK = os.environ.get("HARNESS_HOOK_UNDER_TEST") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness-hook.py")
@@ -659,12 +660,32 @@ def main():
                 if os.path.exists(note_path):
                     os.remove(note_path)
 
-            def notes_of():
-                code, out, _ = run("selfcheck", {}, hproj, extra_env={"CLAUDE_CONFIG_DIR": hconfig})
+            TODAY = "2026-11-28"
+
+            def notes_of(event=None, raw=None, today=TODAY):
+                code, out, _ = run("selfcheck", {} if event is None else event, hproj, raw=raw,
+                                   extra_env={"CLAUDE_CONFIG_DIR": hconfig, "HARNESS_TODAY": today})
                 return code, out.splitlines()
 
-            MSG_H_UNREAD = ("하네스 안내: 읽지 않은 인수인계 쪽지가 있습니다(작성 날짜 2026-11-26). python scripts/handoff.py read 로 읽고, "
-                            "쓴 세션 9f0b4edb의 목록을 open_items의 adopt로 이어받아 시작점과 조심할 것을 계획에 올리세요. 그 전에는 편집과 에이전트 호출이 막힙니다.")
+            def start(source, session):
+                event = {"hook_event_name": "SessionStart"}
+                if source is not None:
+                    event["source"] = source
+                if session is not None:
+                    event["session_id"] = session
+                return event
+
+            def raw_bytes():
+                with open(note_path, "rb") as f:
+                    return f.read()
+
+            HEAD_H = ("하네스 안내: 인수인계 쪽지입니다(작성 날짜 2026-11-26, 쓴 세션 9f0b4edb). 읽은 날짜를 2026-11-28로 찍었습니다. "
+                      "쓴 세션의 목록을 open_items의 adopt로 이어받아 시작점과 조심할 것을 계획에 올리세요.")
+            FOOT_H = "하네스 안내: 인수인계 쪽지 끝."
+
+            def unread_out(extra=0):
+                return [HEAD_H, "- **어디까지 왔는가**: 기획 끝"] + ["- 줄"] * extra + [FOOT_H]
+
             MSG_H_READ = ("하네스 안내: 인수인계 쪽지가 2026-11-27에 이미 읽혔습니다(작성 날짜 2026-11-26) — 그 뒤 인수인계 없이 세션이 끝났습니다. "
                           "python scripts/handoff.py read 로 읽고 현재 진행과 비교해 사용자에게 알리세요. 맞지 않으면 사용자에게 물은 뒤 doc_gate로 본문을 비웁니다.")
             MSG_H_UNSTAMPED = ("하네스 안내: HANDOFF.md에 본문이 있는데 작성 날짜가 없습니다 — 사용자에게 알리세요. "
@@ -674,96 +695,106 @@ def main():
             def msg_h_long(n):
                 return "하네스 안내: HANDOFF.md가 %d줄입니다(권장 24줄 안쪽). 다음 인수인계 때 통째로 고쳐 쓰고 지난 내용은 지우세요." % n
 
+            def stamped_only(before, after):
+                """Only the read-date line (index 3) differs; every other byte, line endings included, is kept."""
+                a, b = before.splitlines(keepends=True), after.splitlines(keepends=True)
+                return (len(a) == len(b) and [i for i in range(len(a)) if a[i] != b[i]] == [3]
+                        and b[3].startswith(("읽은 날짜: " + TODAY).encode("utf-8"))
+                        and b[3][len(b[3].rstrip(b"\r\n")):] == a[3][len(a[3].rstrip(b"\r\n")):])
+
             drop_note()
             check("handoff selfcheck: no file is silent", notes_of() == (0, []), str(notes_of()))
             put_note(body=(BLANK_SENTENCE,))
             check("handoff selfcheck: blank form is silent", notes_of() == (0, []), str(notes_of()))
             put_note(written="2026-11-01", read="2026-11-02", body=(BLANK_SENTENCE,))
             check("handoff selfcheck: reset body with date cells is silent", notes_of() == (0, []), str(notes_of()))
-            put_note(written="2026-11-26", session=WRITER)
-            check("handoff selfcheck: unread note", notes_of() == (0, [MSG_H_UNREAD]), str(notes_of()))
             put_note(written="2026-11-26", read="2026-11-27", session=WRITER)
-            check("handoff selfcheck: read note", notes_of() == (0, [MSG_H_READ]), str(notes_of()))
+            before = raw_bytes()
+            result = notes_of(start("startup", "other-1"))
+            check("handoff selfcheck: read note keeps the old wording and no body", result == (0, [MSG_H_READ]), str(result))
+            check("handoff selfcheck: read note file is untouched", raw_bytes() == before)
             put_note(read="2026-11-27", session=WRITER)
             check("handoff selfcheck: unstamped note", notes_of() == (0, [MSG_H_UNSTAMPED]), str(notes_of()))
             with open(note_path, "wb") as f:
                 f.write("# 점검표\r\n\r\n- 하나\r\n".encode("utf-8"))
             check("handoff selfcheck: old format", notes_of() == (0, [MSG_H_OLD]), str(notes_of()))
+
+            # unread: the hook puts the body into the context and stamps the read date
+            for eol in ("\n", "\r\n"):
+                put_note(written="2026-11-26", session=WRITER, eol=eol)
+                before = raw_bytes()
+                result = notes_of(start("startup", "a1b2c3d4-0000-1111"))
+                check("handoff selfcheck: unread + startup injects the body (%r)" % eol, result == (0, unread_out()), str(result))
+                check("handoff selfcheck: unread + startup stamps only the read date (%r)" % eol, stamped_only(before, raw_bytes()), str(raw_bytes()))
+                result = notes_of(start("startup", "a1b2c3d4"), today="2026-11-29")
+                check("handoff selfcheck: a second start finds the note read (%r)" % eol,
+                      result == (0, [MSG_H_READ.replace("2026-11-27", TODAY)]), str(result))
+            for source in ("compact", "resume"):
+                put_note(written="2026-11-26", session=WRITER)
+                before = raw_bytes()
+                result = notes_of(start(source, WRITER.upper() + "-1234-abcd"))
+                check("handoff selfcheck: writing session + %s is silent" % source, result == (0, []), str(result))
+                check("handoff selfcheck: writing session + %s leaves the file" % source, raw_bytes() == before)
+            for source, session, label in (("clear", WRITER + "-1234", "writing session + clear"), ("startup", WRITER + "-1234", "writing session + startup"),
+                                           (None, WRITER + "-1234", "writing session + no source"), ("compact", "other-1234", "another session + compact"),
+                                           ("resume", "other-1234", "another session + resume"), ("startup", None, "no session_id")):
+                put_note(written="2026-11-26", session=WRITER)
+                before = raw_bytes()
+                result = notes_of(start(source, session))
+                check("handoff selfcheck: unread + %s injects and stamps" % label, result == (0, unread_out()) and stamped_only(before, raw_bytes()), str(result))
+            for label, event, raw in (("empty stdin", None, b""), ("broken JSON", None, b"{not json"), ("JSON that is not an object", None, b"[1, 2]"),
+                                      ("empty object", {}, None), ("non-UTF-8 bytes", None, b"\xff\xfe\x00")):
+                put_note(written="2026-11-26", session=WRITER)
+                before = raw_bytes()
+                result = notes_of(event, raw=raw)
+                check("handoff selfcheck: unread + %s injects and stamps" % label, result == (0, unread_out()) and stamped_only(before, raw_bytes()), str(result))
+            # the stamp cannot be written: the body still comes, the first line says so, the exit code stays 0
+            put_note(written="2026-11-26", session=WRITER)
+            os.chmod(note_path, stat.S_IREAD)
+            try:
+                code, lines = notes_of(start("startup", "other-1"))
+            finally:
+                os.chmod(note_path, stat.S_IREAD | stat.S_IWRITE)
+            check("handoff selfcheck: a failed stamp still injects the body and says so",
+                  code == 0 and len(lines) == 3 and lines[0].startswith("하네스 안내: 인수인계 쪽지입니다(작성 날짜 2026-11-26, 쓴 세션 9f0b4edb). 읽은 날짜를 찍지 못했습니다(")
+                  and "). 쓴 세션의 목록을 open_items의 adopt로" in lines[0] and lines[1:] == unread_out()[1:], str((code, lines)))
+            check("handoff selfcheck: a failed stamp leaves the read date empty", "읽은 날짜:\n".encode("utf-8") in raw_bytes().replace(b"\r\n", b"\n"))
             put_note(written="2026-11-26", session=WRITER, extra_lines=24 - 7)
-            check("handoff selfcheck: 24 lines is quiet about length", notes_of() == (0, [MSG_H_UNREAD]), str(notes_of()))
+            result = notes_of(start("startup", "o"))
+            check("handoff selfcheck: 24 lines is quiet about length", result == (0, unread_out(24 - 7)), str(result))
             put_note(written="2026-11-26", session=WRITER, extra_lines=25 - 7)
-            check("handoff selfcheck: 25 lines adds the length line after the state line", notes_of() == (0, [MSG_H_UNREAD, msg_h_long(25)]), str(notes_of()))
+            result = notes_of(start("startup", "o"))
+            check("handoff selfcheck: 25 lines adds the length line after the note block", result == (0, unread_out(25 - 7) + [msg_h_long(25)]), str(result))
             put_note(body=(BLANK_SENTENCE,) + ("",) * 30)
             check("handoff selfcheck: length line even when the state is silent", notes_of() == (0, [msg_h_long(37)]), str(notes_of()))
 
-            # the gate: main session only, state unread, a different session than the writer
-            def gate(mode, tool, inp, session=sid, **extra):
-                event = ev(tool, inp, **extra)
-                if session is None:
-                    event.pop("session_id")
-                else:
-                    event["session_id"] = session
+            # no gate any more: an unread note from another session stops no edit and no agent call
+            def gate(mode, tool, inp):
+                event = ev(tool, inp)
+                event["session_id"] = sid
                 return run(mode, event, hproj)
 
-            MSG_GATE_BLOCK = ("읽지 않은 인수인계 쪽지가 있어 막았습니다. python scripts/handoff.py read 를 실행해야 풀립니다. 읽은 뒤 쓴 세션 9f0b4edb의 목록을 open_items의 adopt로 "
-                              "이어받고(목록이 없으면 시작점을 plan에 올리고) 다시 시도하세요")
             target = os.path.join(hproj, "SPEC.md")
             put_note(written="2026-11-26", session=WRITER)
+            before = raw_bytes()
             for mode, tool, inp in (("md-guard", "Write", {"file_path": target}), ("md-guard", "Edit", {"file_path": target, "old_string": "a", "new_string": "b"}),
-                                    ("dispatch-check", "Agent", {"prompt": "just research", "description": "r", "subagent_type": "Explore"})):
+                                    ("dispatch-check", "Agent", {"prompt": "just research", "description": "r", "subagent_type": "Explore"}),
+                                    ("md-guard", "NotebookEdit", {"notebook_path": os.path.join(hproj, "n.ipynb")})):
                 code, _, err = gate(mode, tool, inp)
-                check("handoff gate blocks %s from another session" % tool, code == 2 and MSG_GATE_BLOCK in err, err)
-            code, _, err = gate("md-guard", "NotebookEdit", {"notebook_path": os.path.join(hproj, "n.ipynb")})
-            check("handoff gate covers NotebookEdit when a hook reaches it", code == 2 and MSG_GATE_BLOCK in err, err)
-            check("handoff gate logs the block with its rule",
-                  [r[5] for r in rows(hproj, "guard-blocks.tsv")].count("handoff-unread") == 4 and rows(hproj, "guard-blocks.tsv")[-1][2] == "pm", str(rows(hproj, "guard-blocks.tsv")))
-            check("a gated Agent call is not logged as a dispatch", rows(hproj, "dispatch.tsv") == [])
-            code, _, _ = gate("md-guard", "Write", {"file_path": target}, session=WRITER + "-1234-abcd")
-            check("handoff gate lets the writing session through", code == 0)
-            code, _, _ = gate("dispatch-check", "Agent", {"prompt": "x", "description": "r", "subagent_type": "Explore"}, session=WRITER.upper() + "-1234")
-            check("handoff gate compares the session id ignoring case", code == 0)
-            code, _, _ = gate("md-guard", "Write", {"file_path": target}, session=None)
-            check("handoff gate lets a call without session_id through", code == 0)
-            code, _, _ = gate("md-guard", "Write", {"file_path": target}, agent_id="ag1", agent_type="general-purpose")
-            check("handoff gate does not block a subagent (Write)", code == 0)
-            code, _, _ = gate("dispatch-check", "Agent", {"prompt": "x", "description": "r", "subagent_type": "Explore"}, agent_id="ag1", agent_type="general-purpose")
-            check("handoff gate does not block a subagent (Agent)", code == 0)
-            n_rows = len(rows(hproj, "guard-blocks.tsv"))
-            code, _, _ = gate("guard", "Bash", {"command": "ls"})
-            check("handoff gate leaves other tools alone", code == 0 and len(rows(hproj, "guard-blocks.tsv")) == n_rows)
-            put_note(written="2026-11-26", read="2026-11-27", session=WRITER)
-            code, _, _ = gate("md-guard", "Write", {"file_path": target})
-            check("handoff gate passes once the note is read", code == 0)
-            put_note(read="2026-11-27", session=WRITER)
-            code, _, _ = gate("md-guard", "Write", {"file_path": target})
-            check("handoff gate passes an unstamped note", code == 0)
-            put_note(body=(BLANK_SENTENCE,))
-            code, _, _ = gate("md-guard", "Write", {"file_path": target})
-            check("handoff gate passes when there is no note (none)", code == 0)
-            drop_note()
-            code, _, _ = gate("md-guard", "Write", {"file_path": target})
-            check("handoff gate passes without a file", code == 0)
-            with open(note_path, "wb") as f:
-                f.write("# 점검표\n\n- 하나\n".encode("utf-8"))
-            code, _, _ = gate("md-guard", "Write", {"file_path": target})
-            check("handoff gate passes an old-format file", code == 0)
-            put_note(written="2026-11-26", session=WRITER)
-            code, _, _ = run("md-guard", ev("Write", {"file_path": target}), hproj, raw=b"not json")
-            check("handoff gate with bad stdin fails open", code == 0)
+                check("no handoff gate: %s passes with an unread note" % tool, code == 0, err)
+            check("no handoff gate: nothing is logged as handoff-unread", "handoff-unread" not in [r[5] for r in rows(hproj, "guard-blocks.tsv")])
+            check("no handoff gate: the note stays unread", raw_bytes() == before)
 
-            # fail open: the gate cannot load handoff.py -> nothing is blocked
+            # fail open: the hook cannot load handoff.py -> selfcheck is silent about the note
             alone = tempfile.mkdtemp(prefix="hookalone-")
             try:
                 lone_hook = os.path.join(alone, "harness-hook.py")
                 shutil.copyfile(HOOK, lone_hook)
-                event = ev("Write", {"file_path": target})
-                p = subprocess.run([sys.executable, lone_hook, "md-guard"], input=json.dumps(event).encode("utf-8"), capture_output=True,
-                                   env=dict(os.environ, CLAUDE_PROJECT_DIR=hproj), cwd=hproj)
-                check("handoff gate fails open when handoff.py cannot be loaded", p.returncode == 0, p.stderr.decode("utf-8", "replace"))
-                p = subprocess.run([sys.executable, lone_hook, "selfcheck"], capture_output=True,
+                p = subprocess.run([sys.executable, lone_hook, "selfcheck"], capture_output=True, input=b"",
                                    env=dict(os.environ, CLAUDE_PROJECT_DIR=hproj, CLAUDE_CONFIG_DIR=hconfig), cwd=hproj)
-                check("handoff selfcheck is silent when handoff.py cannot be loaded", p.returncode == 0 and MSG_H_UNREAD.encode("utf-8") not in p.stdout
+                check("handoff selfcheck is silent when handoff.py cannot be loaded", p.returncode == 0 and "인수인계 쪽지".encode("utf-8") not in p.stdout
                       and b"Traceback" not in p.stderr, p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace"))
+                check("handoff selfcheck without handoff.py leaves the note unread", raw_bytes() == before)
             finally:
                 shutil.rmtree(alone, ignore_errors=True)
 

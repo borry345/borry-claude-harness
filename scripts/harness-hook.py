@@ -16,7 +16,7 @@ a file that already exists. Line endings are not handled by a hook: .gitattribut
 inside the repository. dispatch-check reads the prompt of an
 Agent call that starts with the implementation-dispatch marker and stops the call when one of
 the eight blocks of the dispatch-implementer skill is missing. selfcheck prints a warning into the session
-when the hooks above are not wired up; the shell command that calls it prints its own warning
+when the hooks above are not wired up, and puts an unread HANDOFF.md note (body and a read date stamped today) into the session context; the shell command that calls it prints its own warning
 when python itself is missing, since in that case none of these hooks can run.
 
 guard is one spawn for three checks: a subagent reading INCIDENTS.md or anyone reading the old RUN_LOG.md, an interpreter writing an instruction
@@ -30,6 +30,7 @@ agent-notify adds tokens and duration of finished background agents from their t
 Exit code 2 blocks the tool call and sends stderr to the model. Any internal error exits 0:
 a broken hook must not stop work.
 """
+import datetime
 import fnmatch
 import json
 import os
@@ -1160,22 +1161,13 @@ def plugin_warnings():
 
 HANDOFF_FILE = "HANDOFF.md"
 HANDOFF_MAX_LINES = 24
-MSG_HANDOFF_BLOCK = ("읽지 않은 인수인계 쪽지가 있어 막았습니다. python scripts/handoff.py read 를 실행해야 풀립니다. 읽은 뒤 쓴 세션 %s의 목록을 open_items의 adopt로 "
-                     "이어받고(목록이 없으면 시작점을 plan에 올리고) 다시 시도하세요")
 HANDOFF_NOTICES = {
-    "unread": ("하네스 안내: 읽지 않은 인수인계 쪽지가 있습니다(작성 날짜 %(written)s). python scripts/handoff.py read 로 읽고, "
-               "쓴 세션 %(session)s의 목록을 open_items의 adopt로 이어받아 시작점과 조심할 것을 계획에 올리세요. 그 전에는 편집과 에이전트 호출이 막힙니다."),
     "read": ("하네스 안내: 인수인계 쪽지가 %(read)s에 이미 읽혔습니다(작성 날짜 %(written)s) — 그 뒤 인수인계 없이 세션이 끝났습니다. "
              "python scripts/handoff.py read 로 읽고 현재 진행과 비교해 사용자에게 알리세요. 맞지 않으면 사용자에게 물은 뒤 doc_gate로 본문을 비웁니다."),
     "unstamped": ("하네스 안내: HANDOFF.md에 본문이 있는데 작성 날짜가 없습니다 — 사용자에게 알리세요. "
                   "방금 쓴 쪽지라면 python scripts/handoff.py written --session <목록 id> 를 실행합니다."),
     "old-format": "하네스 안내: HANDOFF.md가 옛 형식입니다(작성 날짜·읽은 날짜·쓴 세션 줄이 없음). 새 양식으로 바꾸는 방법은 README의 설치 절에 있습니다.",
 }
-# Tools the unread-note gate stops (the main session only). Hook modes md-guard and dispatch-check reach Edit, Write and Agent;
-# NotebookEdit is listed so that it is stopped too if a hook is ever wired to it.
-HANDOFF_GATED_TOOLS = ("Edit", "Write", "NotebookEdit", "Agent")
-
-
 def load_handoff():
     """scripts/handoff.py next to this file, loaded by path (the state rules live there only). Raises when it cannot be loaded."""
     import importlib.util
@@ -1189,28 +1181,51 @@ def handoff_note(root):
     return load_handoff().parse(os.path.join(root, HANDOFF_FILE))
 
 
-def handoff_gate(event):
-    """Exit code 2 for a main-session Edit/Write/NotebookEdit/Agent call while an unread note written by another session exists.
-    Anything unclear (no session_id, a subagent, handoff.py missing or broken) lets the call through."""
+def stdin_event():
+    """The SessionStart payload from stdin; {} when stdin is empty, not UTF-8, not JSON or not an object. Never raises."""
     try:
-        if event.get("agent_id") or event.get("tool_name") not in HANDOFF_GATED_TOOLS:
-            return 0
-        sid = str(event.get("session_id") or "")[:8].lower()
-        if not sid:
-            return 0
-        note = handoff_note(project_root())
-        if note.state != "unread" or sid == note.session.lower():
-            return 0
-        return block_logged(event, "handoff-unread", MSG_HANDOFF_BLOCK % note.session)
+        if sys.stdin is None or sys.stdin.isatty():
+            return {}
+        event = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+        return event if isinstance(event, dict) else {}
     except Exception:
-        return 0
+        return {}
 
 
-def handoff_notices(root):
-    """One line for the note's state (nothing for none and absent), then a length line when the file is over the advised size."""
-    note = handoff_note(root)
+def today_string():
+    """HARNESS_TODAY (YYYY-MM-DD) when set and valid (tests inject the date), else the local date."""
+    value = os.environ.get("HARNESS_TODAY", "")
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            datetime.date.fromisoformat(value)
+            return value
+    except ValueError:
+        pass
+    return datetime.date.today().isoformat()
+
+
+def handoff_notices(root, start_event):
+    """Lines for the note: for an unread note the body between two announcement lines, with the read date stamped now (skipped when the
+    writing session itself resumes or continues after compaction); one state line for read, unstamped and old-format; then a length line
+    when the file is over the advised size."""
+    module = load_handoff()
+    path = os.path.join(root, HANDOFF_FILE)
+    note = module.parse(path)
     lines = []
-    if note.state in HANDOFF_NOTICES:
+    if note.state == "unread":
+        same = str(start_event.get("session_id") or "")[:8].lower() == note.session.lower()
+        if not (same and start_event.get("source") in ("resume", "compact")):
+            today = today_string()
+            try:
+                reason = "" if module.write_cells(path, note, [None, today, None]) else "개행·범위 검증 실패, 원본을 복구했습니다"
+            except Exception as error:
+                reason = type(error).__name__
+            stamped = "읽은 날짜를 %s로 찍었습니다." % today if not reason else "읽은 날짜를 찍지 못했습니다(%s)." % reason
+            lines.append("하네스 안내: 인수인계 쪽지입니다(작성 날짜 %s, 쓴 세션 %s). %s 쓴 세션의 목록을 open_items의 adopt로 이어받아 "
+                         "시작점과 조심할 것을 계획에 올리세요." % (note.written, note.session, stamped))
+            lines.append(note.body)
+            lines.append("하네스 안내: 인수인계 쪽지 끝.")
+    elif note.state in HANDOFF_NOTICES:
         lines.append(HANDOFF_NOTICES[note.state] % {"written": note.written, "read": note.read, "session": note.session})
     if note.line_count > HANDOFF_MAX_LINES:
         lines.append("하네스 안내: %s가 %d줄입니다(권장 %d줄 안쪽). 다음 인수인계 때 통째로 고쳐 쓰고 지난 내용은 지우세요."
@@ -1221,6 +1236,7 @@ def handoff_notices(root):
 def selfcheck():
     """Print one line per problem; print nothing when the hooks are in place and the plugins are installed."""
     sys.stdout.reconfigure(encoding="utf-8")
+    start_event = stdin_event()
     root = project_root()
     try:
         with open(os.path.join(root, ".claude", "settings.json"), encoding="utf-8") as f:
@@ -1242,7 +1258,7 @@ def selfcheck():
     except Exception:  # an unreadable record is not a problem to report
         pass
     try:
-        for line in handoff_notices(root):
+        for line in handoff_notices(root, start_event):
             print(line)
     except Exception:  # handoff.py missing or broken: stay silent
         pass
@@ -1267,10 +1283,6 @@ def main():
         if mode == "agent-notify":  # runs on every user prompt: the task-notification substring test comes before any parsing
             return agent_notify(sys.stdin.buffer.read())
         event = read_event()
-        if mode in ("md-guard", "dispatch-check"):  # the unread-note gate comes first
-            code = handoff_gate(event)
-            if code:
-                return code
         if mode == "md-guard":
             return md_guard(event)
         if mode == "dispatch-check":

@@ -113,7 +113,7 @@ claude plugin install doc-gate@borry-claude-harness --scope local      # 선택
 
 ### 1-5. 프로젝트 루트에서 Claude Code를 열고 workspace trust를 수락한다
 
-- `CLAUDE.md`가 자동 로드되면 PM은 `ORCHESTRATION.md` → `CODING_GUIDE.md` 순으로 읽고 시작한다. 인수인계 쪽지(`HANDOFF.md`)는 직접 열지 않는다 — 세션 시작 알림이 쪽지의 상태를 알려 준다.
+- `CLAUDE.md`가 자동 로드되면 PM은 `ORCHESTRATION.md` → `CODING_GUIDE.md` 순으로 읽고 시작한다. 인수인계 쪽지(`HANDOFF.md`)는 직접 열지 않는다 — 읽지 않은 쪽지는 세션 시작 때 본문이 맥락에 들어오고, 그 밖의 상태는 세션 시작 알림이 알려 준다.
 - `permissions.deny`·`ask`(차단·승인 게이트)는 즉시 적용되지만, **`permissions.allow`(체크포인트 커밋
   자동 실행)와 `env`는 폴더 trust를 수락한 뒤에만 적용된다.** 수락 전에는 체크포인트도 승인 프롬프트가 뜬다.
 - PM 세션 모델은 fable(가능하면), 아니면 opus로 연다. 하위 에이전트 모델은 PM이 호출할 때 `model` 인자로 넘긴다.
@@ -263,9 +263,9 @@ claude plugin install doc-gate@borry-claude-harness --scope local      # 선택
 
 | 언제 | 훅 | 하는 일 |
 |---|---|---|
-| 세션 시작 | `selfcheck` | `settings.json`에 훅 연결이 빠졌거나, python·훅 스크립트를 실행하지 못하거나, 하네스 플러그인(`open-items`, `doc-gate`)이 이 프로젝트의 설정에서 켜져 있지 않으면 문제마다 한 줄로 알린다. 인수인계 쪽지(`HANDOFF.md`)가 읽지 않음·이미 읽힘·작성 날짜 없음·옛 형식이면 상태마다 한 줄, 24줄을 넘으면 한 줄 더 알린다. 정상이면 아무것도 출력하지 않는다 |
-| 파일 쓰기 전(`Edit`·`Write`) | `md-guard` | 읽지 않은 인수인계 쪽지가 있으면 메인 세션의 호출을 먼저 막는다(쪽지를 쓴 세션 자신과 하위 에이전트는 제외). 등록되지 않은 위치에 **새** md를 만들려 하면 멈추고 수정·생성·생략 중 고르게 한다. 이미 있는 파일의 수정은 막지 않는다 |
-| 에이전트 호출 전(`Agent`) | `dispatch-check` | 읽지 않은 인수인계 쪽지가 있으면 메인 세션의 호출을 먼저 막는다(같은 예외). 첫 줄이 `[구현 디스패치]`인 지시서에 `dispatch-implementer` 스킬의 여덟 블록 제목이 빠졌으면 멈춘다. 통과한 호출은 `logs/dispatch.tsv`에 적고, 같은 대상 4회차면 사용자 판단을 요청하라고 알린다(차단하지는 않는다) |
+| 세션 시작 | `selfcheck` | `settings.json`에 훅 연결이 빠졌거나, python·훅 스크립트를 실행하지 못하거나, 하네스 플러그인(`open-items`, `doc-gate`)이 이 프로젝트의 설정에서 켜져 있지 않으면 문제마다 한 줄로 알린다. 읽지 않은 인수인계 쪽지(`HANDOFF.md`)는 본문을 맥락에 넣고 읽은 날짜를 찍는다(쪽지를 쓴 세션이 `resume`·`compact`로 이어지는 중이면 넣지도 찍지도 않는다). 이미 읽힘·작성 날짜 없음·옛 형식이면 상태마다 한 줄, 24줄을 넘으면 한 줄 더 알린다. 정상이면 아무것도 출력하지 않는다 |
+| 파일 쓰기 전(`Edit`·`Write`) | `md-guard` | 등록되지 않은 위치에 **새** md를 만들려 하면 멈추고 수정·생성·생략 중 고르게 한다. 이미 있는 파일의 수정은 막지 않는다 |
+| 에이전트 호출 전(`Agent`) | `dispatch-check` | 첫 줄이 `[구현 디스패치]`인 지시서에 `dispatch-implementer` 스킬의 여덟 블록 제목이 빠졌으면 멈춘다. 통과한 호출은 `logs/dispatch.tsv`에 적고, 같은 대상 4회차면 사용자 판단을 요청하라고 알린다(차단하지는 않는다) |
 | 읽기·검색·셸 호출 전(`Read`·`Grep`·`Glob`·`Bash`) | `guard` | 하위 에이전트의 `INCIDENTS.md` 접근과 `scripts/handoff.py` 실행, 옛 `RUN_LOG.md` 읽기(PM 포함), 지시 문서를 쓰는 인라인 스크립트(`python -c` 등), 같은 호출이 2회 연속 실패한 뒤의 세 번째 시도를 차단한다 |
 | 에이전트 호출 직후(`Agent`) | `agent-done` | `logs/dispatch.tsv`에 호출·완료 줄(토큰·시간·도구 수)을 적는다 |
 | 읽기·검색·셸 호출이 실패한 직후 | `tool-failure` | 같은 호출이 2회 연속 실패하면 알리고 `logs/tool-failures.tsv`에 적는다 |

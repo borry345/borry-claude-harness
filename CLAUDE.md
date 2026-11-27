@@ -5,7 +5,7 @@
 
 ## 필수 선행 읽기 (순서대로)
 
-1. `HANDOFF.md` — 직접 열지 않는다. 세션 시작 알림이 읽지 않은 인수인계 쪽지가 있다고 하면 `python scripts/handoff.py read`로 읽는다.
+1. `HANDOFF.md` — 직접 열지 않는다. 읽지 않은 인수인계 쪽지가 있으면 세션 시작 때 본문이 맥락에 들어온다.
 2. `ORCHESTRATION.md` — 항상 읽는다 (팀 구조, 권한 경계, 정책).
 3. `CODING_GUIDE.md` — 항상 읽는다 (코드 스타일 규칙).
 
