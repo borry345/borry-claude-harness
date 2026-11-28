@@ -111,6 +111,8 @@ copy_one "scripts/checkpoint-commit.sh"
 
 # 훅 스크립트(md 가드 등) — settings.json의 hooks가 이 경로를 부른다. python이 PATH에 있어야 한다.
 copy_one "scripts/harness-hook.py"
+# 훅 문구 — 훅이 모델과 사용자에게 내보내는 말이 여기 있다(없으면 막을 때 이유 대신 짧은 기본 문구만 나오고, 세션 시작 때 알린다).
+copy_one ".claude/hook-messages.md"
 # 인수인계 쪽지 도우미 — 훅이 상태 판정을 이 파일에서 불러 쓴다(없으면 쪽지 알림과 세션 시작 때 쪽지를 넣는 일이 조용히 꺼진다).
 copy_one "scripts/handoff.py"
 
@@ -153,7 +155,7 @@ fi
 if [ -e "$TARGET/.claude/settings.json" ] && [ "$SKIPPED" -gt 0 ]; then
   if ! cmp -s "$HARNESS/.claude/settings.json" "$TARGET/.claude/settings.json"; then
     echo
-    echo "주의: 대상의 .claude/settings.json이 하네스 것과 다릅니다. git commit/tag/push/reset, npm install 등의 승인 게이트(permissions.ask)와 지시 문서 편집 승인(Edit(CLAUDE.md) 등 일곱 줄)이 그 파일에 있는지, 옛 permissions.deny에 같은 줄이 남아 있지 않은지 직접 확인하고 필요하면 병합하세요."
+    echo "주의: 대상의 .claude/settings.json이 하네스 것과 다릅니다. git commit/tag/push/reset, npm install 등의 승인 게이트(permissions.ask)와 지시 문서 편집 승인(Edit(CLAUDE.md) 등 여덟 줄)이 그 파일에 있는지, 옛 permissions.deny에 같은 줄이 남아 있지 않은지 직접 확인하고 필요하면 병합하세요."
   fi
 fi
 echo

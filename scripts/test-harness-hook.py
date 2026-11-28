@@ -17,10 +17,22 @@ import stat
 import uuid
 
 HOOK = os.environ.get("HARNESS_HOOK_UNDER_TEST") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness-hook.py")
+MESSAGES_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".claude", "hook-messages.md")
+MESSAGES_REL = os.path.join(".claude", "hook-messages.md")
 PASSED = FAILED = 0
 
 
-def run(mode, event, project, raw=None, extra_env=None):
+def put_messages(project):
+    """The one place that gives a temp project the real message file (every test project needs it; a test about its absence skips it)."""
+    path = os.path.join(project, MESSAGES_REL)
+    if not os.path.exists(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        shutil.copyfile(MESSAGES_SRC, path)
+
+
+def run(mode, event, project, raw=None, extra_env=None, messages=True):
+    if messages:
+        put_messages(project)
     env = dict(os.environ, CLAUDE_PROJECT_DIR=project, **(extra_env or {}))
     data = raw if raw is not None else json.dumps(event, ensure_ascii=False).encode("utf-8")
     p = subprocess.run([sys.executable, HOOK, mode], input=data, capture_output=True, env=env, cwd=project)
@@ -99,6 +111,7 @@ def main():
         newmd = os.path.join(project, "NOTES.md")
         code, _, err = run("md-guard", ev("Write", {"file_path": newmd}), project)
         check("md-guard blocks unregistered md", code == 2 and "md 가드" in err)
+        check("md-guard message points plans to open_items", "open_items의 계획으로" in err and "만들지 않거나 .scratch/" not in err)
         code, _, _ = run("md-guard", ev("Write", {"file_path": os.path.join(project, "SPEC.md")}), project)
         check("md-guard allows root doc", code == 0)
         code, _, _ = run("md-guard", ev("Write", {"file_path": os.path.join(project, "INCIDENTS.md")}), project)
@@ -847,6 +860,7 @@ def main():
             try:
                 os.makedirs(os.path.join(iproj, ".claude"))
                 os.makedirs(os.path.join(iproj, "scripts"))
+                put_messages(iproj)
                 shutil.copyfile(os.path.join(os.path.dirname(HOOK), "..", ".claude", "settings.json"), os.path.join(iproj, ".claude", "settings.json"))
                 with open(os.path.join(iproj, ".claude", "settings.local.json"), "w", encoding="utf-8") as f:
                     json.dump({"enabledPlugins": {"open-items@borry-claude-harness": True}}, f)
@@ -1000,6 +1014,173 @@ def main():
         finally:
             shutil.rmtree(hconfig, ignore_errors=True)
             shutil.rmtree(hproj, ignore_errors=True)
+
+        # --- .claude/hook-messages.md: lookup, default text, description lines, line endings, protection, selfcheck, lint ---
+        def default_block(name):
+            return '하네스 훅이 막았습니다(문구 파일 .claude/hook-messages.md에서 "%s"을 찾지 못했습니다).' % name
+
+        def default_notice(name):
+            return '하네스 안내(문구 파일 .claude/hook-messages.md에서 "%s"을 찾지 못했습니다).' % name
+
+        mproj = tempfile.mkdtemp(prefix="hookmsg-")
+        mconfig = tempfile.mkdtemp(prefix="hookmsgcfg-")
+        rsids = []
+        SUBAG = {"agent_id": "ag1", "agent_type": "Explore"}
+        try:
+            msg_path = os.path.join(mproj, MESSAGES_REL)
+
+            def put_text(text, eol="\n"):
+                os.makedirs(os.path.dirname(msg_path), exist_ok=True)
+                with open(msg_path, "wb") as f:
+                    f.write(text.replace("\n", eol).encode("utf-8"))
+
+            def drop_messages():
+                if os.path.exists(msg_path):
+                    os.remove(msg_path)
+
+            def md_stop(messages=True):
+                code, _, err = run("md-guard", ev("Write", {"file_path": os.path.join(mproj, "NOTES.md")}), mproj, messages=messages)
+                return code, err.replace("\r\n", "\n")
+
+            # (가) a missing file, a missing name and a failing fill keep the verdict and give the short default text
+            drop_messages()
+            check("messages: no file, md-guard still blocks with the default text", md_stop(False) == (2, default_block("doc-guard") + "\n"), str(md_stop(False)))
+            code, _, err = run("dispatch-check", ev("Agent", {"prompt": "[구현 디스패치]\n## 역할"}), mproj, messages=False)
+            check("messages: no file, dispatch-check still blocks with the default text", code == 2 and err.replace("\r\n", "\n") == default_block("dispatch-missing") + "\n", err)
+            for label, tool, inp, extra, name in (
+                    ("incidents", "Read", {"file_path": "INCIDENTS.md"}, SUBAG, "incidents"),
+                    ("old-log", "Read", {"file_path": "RUN_LOG.md"}, {}, "old-log"),
+                    ("pm-doc", "Read", {"file_path": "HANDOFF.md"}, SUBAG, "pm-doc"),
+                    ("incidents-write", "Bash", {"command": "python scripts/incidents.py close 3"}, SUBAG, "incidents-write"),
+                    ("protected-write", "Bash", {"command": "echo hi > CLAUDE.md"}, {}, "protected-write")):
+                code, _, err = run("guard", ev(tool, inp, **extra), mproj, messages=False)
+                check("messages: no file, guard %s still blocks with the default text" % label,
+                      code == 2 and err.replace("\r\n", "\n") == default_block(name) + "\n", err)
+            check("messages: the block rows are still logged without the file",
+                  {"incidents", "old-log", "pm-doc", "incidents-write", "protected-write"} <= {r[5] for r in rows(mproj, "guard-blocks.tsv")})
+            for who, extra, name in (("main", {}, "repeat-main"), ("sub", {"agent_id": "ag9", "agent_type": "Explore"}, "repeat-sub")):
+                rsid = "m-" + uuid.uuid4().hex
+                rsids.append(rsid)
+                call = {"command": "ls /no-such-dir-zz"}
+                for k in (1, 2):
+                    code, out, _ = run("tool-failure", ev("Bash", call, session_id=rsid, error="x", **extra), mproj, messages=False)
+                check("messages: no file, the repeat notice is the short notice (%s)" % who, code == 0 and context_of(out) == default_notice(name), out)
+                code, _, err = run("guard", ev("Bash", call, session_id=rsid, **extra), mproj, messages=False)
+                check("messages: no file, the third identical call is still blocked (%s)" % who, code == 2 and err.replace("\r\n", "\n") == default_block(name) + "\n", err)
+            put_text("# 훅 문구\n\n## other\n> 다른 것\n\nx\n")
+            check("messages: a missing name gives the default text", md_stop() == (2, default_block("doc-guard") + "\n"), str(md_stop()))
+            for broken in ("{nope} {rel}", "{} {rel}", "{0}", "열린 { 중괄호 {rel}", "{rel.x}", "{rel[3]}x{allowlist!z}"):
+                put_text("## doc-guard\n> 설명\n\n" + broken + "\n")
+                check("messages: a fill that fails gives the default text and the verdict stays (%s)" % broken, md_stop() == (2, default_block("doc-guard") + "\n"), str(md_stop()))
+            put_text("## doc-guard\n> 설명\n")
+            check("messages: an empty body still blocks", md_stop()[0] == 2, str(md_stop()))
+            put_text("## incidents\n> 설명\n\n{x} 중괄호\n")
+            code, _, err = run("guard", ev("Read", {"file_path": "INCIDENTS.md"}, **SUBAG), mproj)
+            check("messages: a message called without blanks is not filled (braces stay as written)", code == 2 and err.replace("\r\n", "\n") == "{x} 중괄호\n", err)
+
+            # (나) the description line never reaches the model; blank lines around the body go, inner lines stay as written
+            body = "md 가드: {rel}\n  들여쓴 줄\n\n세 번째 {allowlist}"
+            text = "# 훅 문구\n\n설명 문단\n\n## doc-guard\n> 이 설명은 모델에게 가지 않는다\n\n\n" + body + "\n\n\n## next\n> 다음\n\n다음 본문\n"
+            put_text(text)
+            LF_OUT = md_stop()
+            check("messages: description line is dropped, header and next section are not included",
+                  LF_OUT == (2, "md 가드: NOTES.md\n  들여쓴 줄\n\n세 번째 .claude/md-allowlist.txt\n"), str(LF_OUT))
+            # (다) CRLF and LF files read the same
+            put_text(text, eol="\r\n")
+            crlf = md_stop()
+            check("messages: a CRLF file gives the same text as an LF file", crlf == LF_OUT and "\r" not in crlf[1], str(crlf))
+            with open(msg_path, "wb") as f:
+                f.write("## doc-guard\n> 설명\n\n본문 {rel}".encode("utf-8"))
+            check("messages: a file without a final newline reads", md_stop() == (2, "본문 NOTES.md\n"), str(md_stop()))
+            with open(MESSAGES_SRC, encoding="utf-8", newline="") as f:
+                real_text = f.read().replace("\r\n", "\n")
+            descriptions = [l[2:].strip() for l in real_text.split("\n") if l.startswith("> ")]
+            shutil.copyfile(MESSAGES_SRC, msg_path)
+            real = md_stop()
+            check("messages: the real doc-guard text carries no description line", real[0] == 2 and bool(descriptions) and not any(d in real[1] for d in descriptions), str(real))
+            check("messages: the real file has a description under every section",
+                  len(descriptions) == len(re.findall(r"^## ", real_text, re.M)) and len(descriptions) > 10, str(len(descriptions)))
+
+            # (라) a shell may not rewrite the file; reading it is fine
+            for command in ("echo x > .claude/hook-messages.md", "sed -i 's/a/b/' .claude/hook-messages.md", "cp /tmp/x .claude/hook-messages.md",
+                            "python -c \"open('.claude/hook-messages.md','w').write('x')\"", "echo x | tee -a .claude/hook-messages.md",
+                            "mv /tmp/x .claude/hook-messages.md", "python - <<'EOF'\nopen('.claude/hook-messages.md','w')\nEOF"):
+                code, _, err = run("guard", ev("Bash", {"command": command}), mproj)
+                check("messages: shell write blocked: %s" % command.splitlines()[0], code == 2 and "지시 문서는 셸이나 스크립트로" in err, err)
+            for command in ("cat .claude/hook-messages.md", "grep -n doc-guard .claude/hook-messages.md", "git diff .claude/hook-messages.md",
+                            "git add .claude/hook-messages.md", "git commit -m 'edit .claude/hook-messages.md'", "wc -l .claude/hook-messages.md"):
+                code, _, err = run("guard", ev("Bash", {"command": command}), mproj)
+                check("messages: shell read passes: %s" % command, code == 0, err)
+            ask = load_json_file(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".claude", "settings.json")).get("permissions", {}).get("ask", [])
+            check("messages: settings.json asks before an Edit of the file", "Edit(.claude/hook-messages.md)" in ask, str(ask))
+
+            # (마) selfcheck says so when the file is missing, and is silent when it is there
+            sproj = tempfile.mkdtemp(prefix="hookmsgself-")
+            try:
+                os.makedirs(os.path.join(sproj, ".claude"))
+                shutil.copyfile(os.path.join(os.path.dirname(HOOK), "..", ".claude", "settings.json"), os.path.join(sproj, ".claude", "settings.json"))
+                with open(os.path.join(sproj, ".claude", "settings.local.json"), "w", encoding="utf-8") as f:
+                    json.dump({"enabledPlugins": {"open-items@borry-claude-harness": True}}, f)
+                env = {"CLAUDE_CONFIG_DIR": mconfig}
+                code, out, err = run("selfcheck", {}, sproj, extra_env=env, messages=False)
+                lines = out.splitlines()
+                check("messages: selfcheck without the file prints one warning line", code == 0 and len(lines) == 1 and lines[0].startswith("하네스 훅 경고")
+                      and ".claude/hook-messages.md" in lines[0], out + err)
+                code, out, err = run("selfcheck", {}, sproj, extra_env=env)
+                check("messages: selfcheck with the file is silent", code == 0 and out == "", out + err)
+                # the notices degrade to the short notice when a name is missing; the rest of the session start stays
+                with open(os.path.join(sproj, "HANDOFF.md"), "wb") as f:
+                    f.write("# 세션 인수인계\n\n작성 시각: 2026-11-26\n읽은 시각: 2026-11-27\n쓴 세션: 9f0b4edb\n\n- 본문\n".encode("utf-8"))
+                os.remove(os.path.join(sproj, MESSAGES_REL))
+                code, out, err = run("selfcheck", {}, sproj, extra_env=env, messages=False)
+                lines = out.splitlines()
+                check("messages: without the file the session notices still come, as short notices",
+                      code == 0 and len(lines) == 2 and lines[1] == default_notice("session-handoff-read"), out + err)
+            finally:
+                shutil.rmtree(sproj, ignore_errors=True)
+
+            # (바) lint: a name the code uses but the file lacks, a name the file has but the code does not use, a section without a description
+            lroot = tempfile.mkdtemp(prefix="hooklint-")
+            try:
+                lint = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lint-harness.py")
+                os.makedirs(os.path.join(lroot, "scripts"))
+                os.makedirs(os.path.join(lroot, ".claude"))
+                shutil.copyfile(HOOK, os.path.join(lroot, "scripts", "harness-hook.py"))
+                lint_path = os.path.join(lroot, MESSAGES_REL)
+
+                def lint_lines(text):
+                    if text is None:
+                        if os.path.exists(lint_path):
+                            os.remove(lint_path)
+                    else:
+                        with open(lint_path, "wb") as f:
+                            f.write(text.encode("utf-8"))
+                    p = subprocess.run([sys.executable, lint, lroot], capture_output=True, cwd=lroot)
+                    return [l for l in p.stdout.decode("utf-8").splitlines() if "hook-messages" in l]
+
+                good = lint_lines(real_text)
+                check("lint: the real message file passes the new check", good == [], str(good))
+                no_doc = re.sub(r"^## doc-guard\n.*?(?=^## )", "", real_text, count=1, flags=re.M | re.S)
+                found = lint_lines(no_doc)
+                check("lint: a name the code uses but the file lacks is an error", any("doc-guard" in l for l in found), str(found))
+                found = lint_lines(real_text + "\n## unused-name\n> 아무 데서도 안 씀\n\n문구\n")
+                check("lint: a name the file has but the code does not use is an error", any("unused-name" in l for l in found), str(found))
+                found = lint_lines(real_text.replace("## repeat-main\n> ", "## repeat-main\n", 1))
+                check("lint: a section without a description line is an error", any("repeat-main" in l and "설명" in l for l in found), str(found))
+                found = lint_lines(real_text + "\n## repeat-main\n> 겹침\n\n문구\n")
+                check("lint: a duplicated name is an error", any("repeat-main" in l for l in found), str(found))
+                found = lint_lines(None)
+                check("lint: a missing file is an error while the hook exists", len(found) >= 1, str(found))
+            finally:
+                shutil.rmtree(lroot, ignore_errors=True)
+        finally:
+            shutil.rmtree(mproj, ignore_errors=True)
+            shutil.rmtree(mconfig, ignore_errors=True)
+            for rsid in rsids:
+                try:
+                    os.remove(os.path.join(tempfile.gettempdir(), "harness-hook-%s.json" % rsid))
+                except OSError:
+                    pass
 
     finally:
         shutil.rmtree(project, ignore_errors=True)

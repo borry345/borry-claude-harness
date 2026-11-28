@@ -42,6 +42,7 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 | `.claude/agents/*.md` | 전문 에이전트 7종 정의 (spec-writer, tech-spec-writer, team-lead, tester, doc-writer, agent-builder, incidents-summarizer) |
 | `.claude/skills/*/SKILL.md` | 반복 절차·참조 스킬 (필요할 때만 로드) |
 | `.claude/settings.json` | 권한 설정 — `git commit/tag/push/reset`, `npm install` 등 **승인 게이트**, `.env` 읽기·강제 푸시 **차단** — 과 훅 다섯 개의 연결 |
+| `.claude/hook-messages.md` | 훅이 모델과 사용자에게 내보내는 문구 전부. 절 하나가 문구 하나이고, 훅이 이름으로 찾아 그대로 내보낸다. 2-6 |
 | `.gitattributes` | 줄바꿈 — `* text=auto`로 저장소 안은 LF로 통일하고, `*.sh`·`*.py`는 어느 컴퓨터에서든 LF로 꺼낸다. 대상에 이미 있으면 건드리지 않는다 |
 | `scripts/checkpoint-commit.sh` | team-lead가 통합 직후 남기는 체크포인트 커밋 스크립트 |
 | `scripts/harness-hook.py` | `settings.json`의 훅이 부르는 스크립트(`python` 필요). 무엇을 하는지는 2-6 |
@@ -72,6 +73,7 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 ├── .claude/
 │   ├── agents/      (7개 .md)
 │   ├── skills/      (스킬마다 폴더 1개)
+│   ├── hook-messages.md
 │   └── settings.json
 └── scripts/
     ├── checkpoint-commit.sh
@@ -106,7 +108,7 @@ claude plugin install open-items@borry-claude-harness --scope local
 - 하네스를 설치하지 않은 프로젝트에서 `open-items`를 쓰려면: 한 세션만이면 `claude --plugin-dir <하네스 폴더>\plugins\open-items`로 연다. 그 프로젝트에서 계속 쓰려면 위 `install` 명령을 그 프로젝트 루트에서 실행한다.
 - `--scope user`로는 일부러 설치하지 않는다. 그러면 하네스와 무관한 모든 세션에도 `open-items`의 계획 관문(열린 단계가 없으면 `Edit`·`Write` 거부)이 걸린다.
 - 자세한 동작은 `plugins/open-items/README.md`에 있다.
-- 이미 설치한 프로젝트는 `.claude/settings.json`과 `scripts/harness-hook.py`가 갱신되지 않는다(`--force` 없이는 건너뛴다). 둘을 함께 하네스 것으로 맞춘다: `permissions.deny`에 남은 `Edit(CLAUDE.md)` 등 일곱 줄은 지우고 `permissions.ask`에 넣는다(deny가 남으면 편집 도구로도 고칠 수 없다). 훅이 옛 것이면 승인 규칙을 셸 명령(`echo >> CLAUDE.md`)이 지나간다.
+- 이미 설치한 프로젝트는 `.claude/settings.json`과 `scripts/harness-hook.py`가 갱신되지 않는다(`--force` 없이는 건너뛴다). 둘을 함께 하네스 것으로 맞춘다: `permissions.deny`에 남은 `Edit(CLAUDE.md)` 등 여덟 줄은 지우고 `permissions.ask`에 넣는다(deny가 남으면 편집 도구로도 고칠 수 없다). 훅이 옛 것이면 승인 규칙을 셸 명령(`echo >> CLAUDE.md`)이 지나간다.
 - `doc-gate`를 켜 둔 프로젝트는 그 프로젝트 루트에서 `claude plugin uninstall doc-gate@borry-claude-harness --scope local`로 끈다.
 
 ### 1-5. 프로젝트 루트에서 Claude Code를 열고 workspace trust를 수락한다
@@ -255,12 +257,13 @@ claude plugin install open-items@borry-claude-harness --scope local
 | `git push --force`, `.env`·`env.js` 읽기 | `deny` | 차단 |
 | `scripts/checkpoint-commit.sh` | `allow` | 승인 없이 실행(trust 수락 후). 통합 직후 롤백 지점 전용 — 의미있는 커밋은 여기 쓰지 않는다 |
 | `.claude/md-allowlist.txt`(`Edit(**/md-allowlist.txt)`) | `ask` | 새 문서 종류의 등록은 사용자가 알도록 승인을 거친다 |
-| `CLAUDE.md`·`HANDOFF.md`·`ORCHESTRATION.md`·`CODING_GUIDE.md`·`.claude/settings.json`·`.claude/agents/**`·`.claude/skills/**`의 편집(`Edit(…)`) | `ask` | 편집 도구(`Edit`·`Write`)로 고치면 승인 창이 뜬다. 셸로 쓰는 길은 `guard` 훅이 막는다. 승인 창이 뜨지 않는 실행(`-p`)에서는 거부된다 |
+| `CLAUDE.md`·`HANDOFF.md`·`ORCHESTRATION.md`·`CODING_GUIDE.md`·`.claude/settings.json`·`.claude/hook-messages.md`·`.claude/agents/**`·`.claude/skills/**`의 편집(`Edit(…)`) | `ask` | 편집 도구(`Edit`·`Write`)로 고치면 승인 창이 뜬다. 셸로 쓰는 길은 `guard` 훅이 막는다. 승인 창이 뜨지 않는 실행(`-p`)에서는 거부된다 |
 
 ### 2-6. 훅 — 언제 무엇을 하는가
 
 `.claude/settings.json`이 `scripts/harness-hook.py`의 모드 다섯 개를 연결한다. 훅 내부 오류는 작업을 막지 않는다(exit 0).
 차단하는 훅의 문구가 곧 규칙이라 지시 문서에 옮겨 적지 않는다 — 정확한 동작은 `scripts/harness-hook.py` 머리 주석과 훅 메시지가 원본이다.
+훅이 내보내는 문구는 `.claude/hook-messages.md`에 모여 있다 — `## 이름` 절 하나가 문구 하나이고, 절 제목 아래 `> ` 한 줄은 "언제 나오는가" 설명(모델에게는 가지 않는다)이며, `{이름}` 꼴은 훅이 채우는 빈칸이다. 문구를 바꾸려면 이 파일을 고친다(코드는 이름으로 찾기만 한다). 파일이나 이름이 없거나 빈칸 채우기가 실패해도 막는 판정은 그대로이고 문구만 짧은 기본 문구로 나온다. 파일이 없으면 세션 시작 때 `selfcheck`가 알린다. `python scripts/lint-harness.py`가 코드가 쓰는 이름과 파일의 이름이 맞는지 검사한다.
 
 | 언제 | 훅 | 하는 일 |
 |---|---|---|
@@ -285,7 +288,6 @@ claude plugin install open-items@borry-claude-harness --scope local
 | `incidents` | 사고 대기열에 적고, 횟수를 올리고, 장치로 옮긴 뒤 지울 때 |
 | `incidents-summary` | 사고 정리 표의 양식과 주의사항 |
 | `pre-push-check` | 푸시·의미있는 커밋 전 시크릿·산출물·원격 상태 점검 |
-| `smoke-round` | SW 기준이 끝나고 실기기·실제 브라우저·외부 서비스 기준만 남았을 때, 사용자가 확인하는 수동 스모크 라운드 |
 | `project-docs` | 프로젝트 문서의 이름·위치·소유자, 기획 문서를 폴더로 나누는 기준, PRD 단계를 거칠지의 판단 |
 | `spec-writing` | 기획 문서에 결정의 이유 한 줄·알려진 한계·참조 링크를 적는 양식 |
 | `pm-session` | 세션을 나눌지의 판단, 끊기 전 점검, 새 세션의 시작 순서, 완료 보고 전 종료 점검 |

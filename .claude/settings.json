@@ -25,6 +25,7 @@
       "Edit(ORCHESTRATION.md)",
       "Edit(CODING_GUIDE.md)",
       "Edit(.claude/settings.json)",
+      "Edit(.claude/hook-messages.md)",
       "Edit(.claude/agents/**)",
       "Edit(.claude/skills/**)"
     ],

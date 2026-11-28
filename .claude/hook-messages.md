@@ -1,0 +1,196 @@
+# 훅 문구
+
+하네스 훅(`scripts/harness-hook.py`)이 모델과 사용자에게 내보내는 문구다. 훅은 이 파일에서 이름으로 찾아 그대로 내보낸다. `{이름}` 꼴은 훅이 채우는 빈칸이다. 절 제목(이름)은 코드와 짝이므로 바꾸지 않는다.
+
+## doc-guard
+> 등록되지 않은 위치에 새 md를 만들려 할 때 (md-guard). 빈칸: 만들려는 경로, 등록 파일 경로, 아래 역할 목록
+
+md 가드: 등록되지 않은 위치에 새 md 파일을 만들려고 했습니다: {rel}
+만들기 전에 셋 중 하나를 고르세요.
+ 1) 수정 — 이 내용의 역할을 이미 맡은 문서가 있으면 그 문서를 고칩니다(새 파일을 만들지 않습니다).
+ 2) 생성 — 어느 기존 문서도 맡지 않은 새 역할이고 다음 세션에도 읽힐 문서라면, {allowlist}에
+    "경로  # 이 문서의 역할 한 줄"을 추가한 뒤 다시 만듭니다. 역할을 한 줄로 쓸 수 없으면 1)이나 3)입니다.
+ 3) 생략 — 이번 작업에서만 쓰는 계획·체크리스트는 파일로 만들지 않고 open_items의 계획으로 올립니다. 그 밖의 임시 파일은 .scratch/ 아래에 둡니다.
+하위 에이전트라면 직접 등록하지 말고, 무엇을 왜 만들려 했는지 PM에게 보고하세요.
+등록 파일의 수정은 사용자 승인을 거칩니다.
+
+지금 있는 문서와 역할 — 1)에 해당하는지 여기서 먼저 찾으세요:
+{roles}
+
+## doc-guard-row
+> doc-guard의 역할 목록에서 문서·폴더·등록 항목 하나를 적는 줄의 틀
+
+  {name} — {role}
+
+## doc-guard-row-norole
+> 등록 파일의 항목에 역할(# 뒤 글)이 없을 때 doc-guard-row의 {role} 자리에 들어가는 말
+
+(역할이 적혀 있지 않음)
+
+## doc-guard-none
+> doc-guard의 역할 목록이 비었을 때 목록 자리에 들어가는 줄
+
+  (아직 없음)
+
+## dispatch-missing
+> [구현 디스패치] 지시서에 여덟 블록 중 제목이 빠진 것이 있을 때 (dispatch-check). 빈칸: 빠진 블록 이름들
+
+디스패치 검사: 구현 지시서에 다음 블록의 제목(## …)이 없습니다: {missing}
+dispatch-implementer 스킬의 여덟 블록을 전부 넣으세요. 해당이 없는 블록도 제목은 두고 '해당 없음 — 이유'를 적습니다.
+
+## repeat-main
+> 같은 호출이 두 번 연속 실패한 뒤 PM이 세 번째를 시도할 때 막는 문구(guard), 두 번째 실패 직후 알리는 문구(tool-failure)
+
+같은 호출이 2회 연속 실패했습니다 — 다시 시도하지 말고 원인을 사용자에게 보고하세요
+
+## repeat-sub
+> repeat-main과 같은 상황에서 하위 에이전트에게 가는 문구
+
+같은 호출이 2회 연속 실패했습니다 — 다시 시도하거나 명령을 바꿔 우회하지 말고, 두 실패의 출력을 근거로 BLOCKED로 보고하세요
+
+## incidents
+> 하위 에이전트가 INCIDENTS.md를 읽으려 할 때 (guard, 규칙 incidents)
+
+INCIDENTS.md는 PM 전용입니다 — 필요한 내용은 PM에게 요청하세요
+
+## old-log
+> 누구든 옛 RUN_LOG.md의 내용을 보려 할 때 (guard, 규칙 old-log)
+
+RUN_LOG.md는 2026-11-21 이전의 실행 기록이라 읽지 않습니다 — 사고는 INCIDENTS.md, 결정은 기획 문서(하네스 자체는 커밋 메시지)를 보세요
+옛 항목이 꼭 필요하면 사용자에게 그 부분을 요청하세요
+
+## incidents-write
+> 하위 에이전트가 scripts/incidents.py로 사고 기록을 고치려 할 때 (guard, 규칙 incidents-write)
+
+사고 기록은 PM만 고칩니다 — 필요한 내용은 보고에 적어 PM에게 요청하세요
+
+## pm-doc
+> 하위 에이전트가 PM 전용 문서(HANDOFF.md, ORCHESTRATION.md)를 읽거나 scripts/handoff.py를 돌리려 할 때 (guard, 규칙 pm-doc)
+
+이 문서는 PM용이라 하위 에이전트는 읽지 않습니다 — 호출한 쪽의 지시와 자기 정의 파일을 따르세요
+꼭 필요한 내용이 있으면 보고에 적어 PM에게 요청하세요
+
+## protected-write
+> 셸이나 스크립트로 지시 문서(CLAUDE.md 등, .claude/settings.json·agents·skills, .claude/hook-messages.md)를 고치려 할 때 (guard, 규칙 protected-write)
+
+지시 문서는 셸이나 스크립트로 고칠 수 없습니다 — Edit·Write 도구로 고치세요(사용자 승인 창이 뜹니다)
+
+## session-settings-unreadable
+> 세션 시작 때 .claude/settings.json을 읽지 못했을 때 (selfcheck). 빈칸: 오류 내용
+
+하네스 훅 경고: .claude/settings.json을 읽지 못했습니다 ({error}). md 가드가 꺼져 있습니다.
+
+## session-hook-missing
+> 세션 시작 때 settings.json에 하네스 훅 하나가 연결돼 있지 않을 때 (selfcheck). 빈칸: 이벤트, 훅 모드, 꺼지는 기능 이름(아래 session-label-*)
+
+하네스 훅 경고: .claude/settings.json의 {event}에 {mode} 훅이 없습니다. {label} 기능이 꺼져 있습니다 — 하네스의 settings.json과 병합하세요.
+
+## session-label-md-guard
+> session-hook-missing의 {label} 자리: md-guard 훅이 없을 때 꺼지는 기능
+
+md 가드
+
+## session-label-dispatch-check
+> session-hook-missing의 {label} 자리: dispatch-check 훅이 없을 때 꺼지는 기능
+
+구현 지시서 검사
+
+## session-label-guard
+> session-hook-missing의 {label} 자리: guard 훅이 없을 때 꺼지는 기능
+
+INCIDENTS·옛 RUN_LOG·지시 문서 보호와 반복 실패 차단
+
+## session-label-tool-failure
+> session-hook-missing의 {label} 자리: tool-failure 훅이 없을 때 꺼지는 기능
+
+반복 실패 알림
+
+## session-plugin-off-required
+> 세션 시작 때 꼭 필요한 하네스 플러그인이 이 프로젝트에서 꺼져 있을 때 (selfcheck). 빈칸: 플러그인 이름, 없으면 안 되는 이유, 켜는 명령, 아래 session-plugin-note
+
+하네스 경고: {name} 플러그인이 이 프로젝트 설정에서 켜져 있지 않습니다 — {missing}. 프로젝트 루트에서: {command} ({note})
+
+## session-plugin-off-optional
+> 세션 시작 때 선택 플러그인이 꺼져 있을 때 (selfcheck). 지금 선택 플러그인은 없어 나오지 않는다
+
+하네스 안내: {name} 플러그인(선택)은 이 프로젝트 설정에서 켜져 있지 않습니다 — {missing}({note})
+
+## session-plugin-note
+> 플러그인 꺼짐 알림 끝에 붙는 말
+
+--plugin-dir로 시작했다면 설정에 흔적이 없으니 무시하세요
+
+## session-plugin-open-items-missing
+> open-items 플러그인이 꺼져 있을 때 "없으면 안 되는 이유" 자리에 들어가는 말
+
+진행 상태를 넘길 곳이 없습니다
+
+## session-handoff-unread
+> 세션 시작 때 읽지 않은 인수인계 쪽지가 있을 때 본문 앞에 붙는 안내 (selfcheck). 빈칸: 작성 시각, 쓴 세션, 읽은 시각 도장 결과(아래 두 문구 중 하나)
+
+하네스 안내: 인수인계 쪽지입니다(작성 시각 {written}, 쓴 세션 {session}). {stamped} 쓴 세션의 목록을 open_items의 adopt로 이어받아 시작점과 조심할 것을 계획에 올리세요.
+
+## session-handoff-stamped
+> session-handoff-unread의 {stamped} 자리: 읽은 시각을 찍었을 때
+
+읽은 시각을 {today}로 찍었습니다.
+
+## session-handoff-stamp-failed
+> session-handoff-unread의 {stamped} 자리: 읽은 시각을 찍지 못했을 때. 빈칸: 이유
+
+읽은 시각을 찍지 못했습니다({reason}).
+
+## session-handoff-stamp-restored
+> 읽은 시각을 찍지 못한 이유 중, 쓴 결과가 검증에 어긋나 원본을 되돌렸을 때의 말
+
+개행·범위 검증 실패, 원본을 복구했습니다
+
+## session-handoff-end
+> 읽지 않은 인수인계 쪽지 본문 뒤에 붙는 끝 표시
+
+하네스 안내: 인수인계 쪽지 끝.
+
+## session-handoff-read
+> 인수인계 쪽지가 이미 읽힌 채 세션이 끝났을 때 (selfcheck). 빈칸: 읽은 시각, 작성 시각, 쓴 세션
+
+하네스 안내: 인수인계 쪽지가 {read}에 이미 읽혔습니다(작성 시각 {written}) — 그 뒤 인수인계 없이 세션이 끝났습니다. python scripts/handoff.py read 로 읽고 현재 진행과 비교해 사용자에게 알리세요. 맞지 않으면 사용자에게 물은 뒤 편집 도구로 본문을 비웁니다.
+
+## session-handoff-unstamped
+> 인수인계 쪽지에 본문은 있는데 작성 시각이 없을 때 (selfcheck)
+
+하네스 안내: HANDOFF.md에 본문이 있는데 작성 시각이 없습니다 — 사용자에게 알리세요. 방금 쓴 쪽지라면 python scripts/handoff.py written --session <목록 id> 를 실행합니다.
+
+## session-handoff-old-format
+> HANDOFF.md가 옛 형식일 때 (selfcheck)
+
+하네스 안내: HANDOFF.md가 옛 형식입니다(작성 시각·읽은 시각·쓴 세션 줄이 없음). 새 양식으로 바꾸는 방법은 README의 설치 절에 있습니다.
+
+## session-handoff-long
+> HANDOFF.md가 권장 줄 수를 넘을 때 (selfcheck). 빈칸: 파일 이름, 줄 수, 권장 줄 수
+
+하네스 안내: {file}가 {count}줄입니다(권장 {max}줄 안쪽). 다음 인수인계 때 통째로 고쳐 쓰고 지난 내용은 지우세요.
+
+## session-incidents-count
+> 세션 시작 때 INCIDENTS.md에 새 양식의 열린 사고가 있을 때 첫 줄 (selfcheck). 빈칸: 건수, session-incidents-again
+
+하네스 안내: 아직 장치로 옮기지 못한 사고가 {count}건 있습니다{again}. 전문: python scripts/incidents.py list --full
+
+## session-incidents-again
+> session-incidents-count의 {again} 자리: 2회 이상 반복된 사고가 있을 때. 빈칸: 건수
+
+(2회 이상 {n}건은 옮길 차례)
+
+## session-incidents-row
+> 열린 사고 하나를 적는 줄의 틀. 빈칸: 번호, 제목, 횟수
+
+#{num} {title} — {times}회
+
+## session-incidents-more
+> 열린 사고가 여덟 건을 넘어 나머지를 줄일 때. 빈칸: 나머지 건수
+
+… 외 {rest}건
+
+## session-incidents-old
+> INCIDENTS.md에 옛 양식 항목이 있을 때 (selfcheck). 빈칸: 건수
+
+하네스 안내: INCIDENTS.md에 옛 양식 항목이 {count}건 있습니다. close로 지우세요.

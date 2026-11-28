@@ -421,6 +421,7 @@ def check_placement(skills):
                 or (len(parts) == 4 and parts[:2] == [".claude", "skills"] and name == "SKILL.md")
                 or (len(parts) == 2 and parts[0] == "reviews" and REVIEW_NAME.match(name))
                 or (len(parts) == 3 and parts[0] == "plugins" and name == "README.md")
+                or parts == [".claude", "hook-messages.md"]
             )
             if not allowed:
                 errors.append("%s: 허용 목록 밖의 md 파일이다" % rel)
@@ -467,6 +468,52 @@ def check_hooks():
         errors.append(".gitattributes: `* text=auto` 줄이 없다 — 줄바꿈 통일은 이 파일 하나가 맡는다")
 
 
+MESSAGES_FILE = ".claude/hook-messages.md"
+HOOK_FILE = "scripts/harness-hook.py"
+MESSAGE_CALL = re.compile(r"(?<![\w.])message\((\s*\"[^\"]*\")?")
+MESSAGE_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+def check_messages():
+    """The hook texts: every name the hook code asks for (a literal first argument of message(...)) has a "## name" section in
+    .claude/hook-messages.md, no section is unused, each has a "> " description line right under its heading, and names are not repeated."""
+    if not os.path.isfile(HOOK_FILE):
+        return
+    code = read(HOOK_FILE)[1]
+    used, nonliteral = set(), 0
+    for m in MESSAGE_CALL.finditer(code):
+        if m.group(1):
+            used.add(m.group(1).strip().strip('"'))
+        elif not code[:m.start()].endswith("def "):
+            nonliteral += 1
+    if nonliteral:
+        errors.append("%s: message(...)의 첫 인자가 문자열 리터럴이 아닌 호출이 %d곳 있다 — 문구 이름은 리터럴로만 쓴다(%s와 짝을 검사할 수 없다)" % (HOOK_FILE, nonliteral, MESSAGES_FILE))
+    if not os.path.isfile(MESSAGES_FILE):
+        errors.append("%s: 없다 — 훅이 내보내는 문구는 이 파일 하나가 맡는다" % MESSAGES_FILE)
+        return
+    lines = read(MESSAGES_FILE)[1].replace("\r\n", "\n").split("\n")
+    names, seen = [], set()
+    for i, line in enumerate(lines):
+        if not line.startswith("## "):
+            continue
+        name = line[3:].strip()
+        names.append(name)
+        if not MESSAGE_NAME.fullmatch(name):
+            errors.append("%s:%d: 절 이름 `%s`은 소문자·숫자·하이픈이어야 한다" % (MESSAGES_FILE, i + 1, name))
+        if name in seen:
+            errors.append("%s:%d: 절 이름 `%s`이 두 번 있다" % (MESSAGES_FILE, i + 1, name))
+        seen.add(name)
+        rest = [l for l in lines[i + 1:] if l.strip()][:1]
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        if not nxt.startswith("> ") or not rest:
+            errors.append("%s:%d: `%s` 절 제목 바로 아래에 `> ` 설명 줄(언제 나오는가)이 없다" % (MESSAGES_FILE, i + 1, name))
+    for name in sorted(used - seen):
+        errors.append("%s: 코드(%s)가 쓰는 문구 `%s`의 절이 없다" % (MESSAGES_FILE, HOOK_FILE, name))
+    for name in sorted(seen - used):
+        errors.append("%s: `%s` 절을 코드(%s)가 쓰지 않는다 — 지우거나 코드에 쓴다" % (MESSAGES_FILE, name, HOOK_FILE))
+    notes.append("훅 문구 %d절 검사 (코드가 쓰는 이름 %d개)" % (len(names), len(used)))
+
+
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--slugs":
         print_slugs(sys.argv[2])
@@ -491,6 +538,7 @@ def main():
     notes.append("링크 %d개 검사 (%s)" % (sum(counts.values()), ", ".join("%s %d" % (k, v) for k, v in sorted(counts.items()))))
     check_shared_markers(scanned)
     check_single_language(scanned)
+    check_messages()
     if is_harness_repo:
         check_placement(skills)
         check_hooks()

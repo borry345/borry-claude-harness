@@ -25,6 +25,9 @@ command, and it cannot stop a bypass that redirects output to a file and then re
 
 Exit code 2 blocks the tool call and sends stderr to the model. Any internal error exits 0:
 a broken hook must not stop work.
+
+The words a hook says to the model or the user live in .claude/hook-messages.md, one "## name" section each; the code only asks for a
+name and fills the blanks. A missing file, name or failing fill gives a short default text and never changes the verdict.
 """
 import fnmatch
 import json
@@ -62,17 +65,49 @@ OPEN_DIRS = ("spec/", "tech/", "reviews/", ".claude/", ".scratch/", "plugins/")
 # Project-specific additions: one glob per line, "#" starts a comment that states the document's role.
 ALLOWLIST = ".claude/md-allowlist.txt"
 
-MD_MESSAGE = """md 가드: 등록되지 않은 위치에 새 md 파일을 만들려고 했습니다: {rel}
-만들기 전에 셋 중 하나를 고르세요.
- 1) 수정 — 이 내용의 역할을 이미 맡은 문서가 있으면 그 문서를 고칩니다(새 파일을 만들지 않습니다).
- 2) 생성 — 어느 기존 문서도 맡지 않은 새 역할이고 다음 세션에도 읽힐 문서라면, {allowlist}에
-    "경로  # 이 문서의 역할 한 줄"을 추가한 뒤 다시 만듭니다. 역할을 한 줄로 쓸 수 없으면 1)이나 3)입니다.
- 3) 생략 — 이번 작업에서만 쓰는 메모·계획·체크리스트라면 만들지 않거나 .scratch/ 아래에 둡니다.
-하위 에이전트라면 직접 등록하지 말고, 무엇을 왜 만들려 했는지 PM에게 보고하세요.
-등록 파일의 수정은 사용자 승인을 거칩니다.
+# The hook texts: .claude/hook-messages.md in the project (a section "## name"; its "> " line is a note for people and is dropped).
+MESSAGES = ".claude/hook-messages.md"
 
-지금 있는 문서와 역할 — 1)에 해당하는지 여기서 먼저 찾으세요:
-{roles}"""
+
+def parse_messages(text):
+    """{name: text} from the message file: "## name" starts a section, a first "> " line is dropped, blank lines around the body go,
+    inner lines (and a line's own leading spaces) stay as written. The first section of a name wins."""
+    sections, name, lines = {}, None, []
+
+    def close():
+        if name is not None and name not in sections:
+            body = list(lines)
+            while body and not body[0].strip():
+                body.pop(0)
+            if body and (body[0].startswith("> ") or body[0] == ">"):
+                body.pop(0)
+            while body and not body[0].strip():
+                body.pop(0)
+            while body and not body[-1].strip():
+                body.pop()
+            sections[name] = "\n".join(body)
+
+    for line in text.replace("\r\n", "\n").split("\n"):
+        if line.startswith("## "):
+            close()
+            name, lines = line[3:].strip(), []
+        else:
+            lines.append(line)
+    close()
+    return sections
+
+
+def message(key, notice=False, **blanks):
+    """The text called `key` in the message file, filled with `blanks` (str.format) when any are given. A missing file, name or empty
+    text, or a fill that fails, gives a short default text instead: the caller's verdict never depends on this file."""
+    try:
+        with open(os.path.join(project_root(), MESSAGES), encoding="utf-8-sig") as f:
+            text = parse_messages(f.read()).get(key)
+        if not text:
+            raise KeyError(key)
+        return text.format(**blanks) if blanks else text
+    except Exception:
+        return '%s(문구 파일 %s에서 "%s"을 찾지 못했습니다).' % ("하네스 안내" if notice else "하네스 훅이 막았습니다", MESSAGES, key)
 
 
 def read_event():
@@ -114,10 +149,10 @@ def allowlisted(rel, root):
 
 
 def existing_roles(root):
-    rows = ["  %s — %s" % (name, role) for name, role in ROOT_DOCS.items() if os.path.isfile(os.path.join(root, name))]
-    rows += ["  %s — %s" % (name, role) for name, role in DIR_ROLES.items() if os.path.isdir(os.path.join(root, name))]
-    rows += ["  %s — %s" % (pattern, role or "(역할이 적혀 있지 않음)") for pattern, role in allowlist_entries(root)]
-    return "\n".join(rows) if rows else "  (아직 없음)"
+    rows = [message("doc-guard-row", name=name, role=role) for name, role in ROOT_DOCS.items() if os.path.isfile(os.path.join(root, name))]
+    rows += [message("doc-guard-row", name=name, role=role) for name, role in DIR_ROLES.items() if os.path.isdir(os.path.join(root, name))]
+    rows += [message("doc-guard-row", name=pattern, role=role or message("doc-guard-row-norole")) for pattern, role in allowlist_entries(root)]
+    return "\n".join(rows) if rows else message("doc-guard-none")
 
 
 def md_guard(event):
@@ -131,7 +166,7 @@ def md_guard(event):
     if ("/" not in rel and rel in ROOT_DOCS) or rel.startswith(OPEN_DIRS) or allowlisted(rel, root):
         return 0
     sys.stderr.reconfigure(encoding="utf-8")
-    sys.stderr.write(MD_MESSAGE.format(rel=rel, allowlist=ALLOWLIST, roles=existing_roles(root)) + "\n")
+    sys.stderr.write(message("doc-guard", rel=rel, allowlist=ALLOWLIST, roles=existing_roles(root)) + "\n")
     return 2
 
 
@@ -178,9 +213,7 @@ def dispatch_check(event):
     if not missing:
         return 0
     sys.stderr.reconfigure(encoding="utf-8")
-    sys.stderr.write(
-        "디스패치 검사: 구현 지시서에 다음 블록의 제목(## …)이 없습니다: %s" % ", ".join(missing) + "\n"
-        "dispatch-implementer 스킬의 여덟 블록을 전부 넣으세요. 해당이 없는 블록도 제목은 두고 '해당 없음 — 이유'를 적습니다.\n")
+    sys.stderr.write(message("dispatch-missing", missing=", ".join(missing)) + "\n")
     return 2
 
 
@@ -193,6 +226,7 @@ PROTECTED_PATTERNS = (
     r"(?<![\w.-])(?:claude|handoff|orchestration|coding_guide)\.md\b",
     r"\.claude/(?:agents|skills)/",
     r"\.claude/settings\.json\b",
+    r"\.claude/hook-messages\.md\b",
 )
 # An interpreter running inline code (-c/-e/-Command) or a heredoc, or a shell with -c.
 INTERPRETER_PATTERNS = (
@@ -200,18 +234,9 @@ INTERPRETER_PATTERNS = (
     r"(?<![\w.-])(?:python3?|py|node|perl|ruby|powershell|pwsh)(?:\.exe)?\b[^\n;&|]*<<",
     r"(?<![\w.-])(?:sh|bash)(?:\.exe)?\s+(?:-\w+\s+)*-c\b",
 )
-# The hook message is the rule: these sentences are not repeated in the documents.
-MSG_REPEAT_MAIN = "같은 호출이 2회 연속 실패했습니다 — 다시 시도하지 말고 원인을 사용자에게 보고하세요"
-MSG_REPEAT_SUB = "같은 호출이 2회 연속 실패했습니다 — 다시 시도하거나 명령을 바꿔 우회하지 말고, 두 실패의 출력을 근거로 BLOCKED로 보고하세요"
-MSG_RUNLOG = "INCIDENTS.md는 PM 전용입니다 — 필요한 내용은 PM에게 요청하세요"
-MSG_OLDLOG = "RUN_LOG.md는 2026-11-21 이전의 실행 기록이라 읽지 않습니다 — 사고는 INCIDENTS.md, 결정은 기획 문서(하네스 자체는 커밋 메시지)를 보세요\n옛 항목이 꼭 필요하면 사용자에게 그 부분을 요청하세요"
-MSG_INCWRITE = "사고 기록은 PM만 고칩니다 — 필요한 내용은 보고에 적어 PM에게 요청하세요"
-MSG_PMDOC = "이 문서는 PM용이라 하위 에이전트는 읽지 않습니다 — 호출한 쪽의 지시와 자기 정의 파일을 따르세요\n꼭 필요한 내용이 있으면 보고에 적어 PM에게 요청하세요"
-# Documents a subagent may not read (lowercase name -> block message); the PM may. The old log is listed too
-# (a subagent is blocked by the broad name match); the PM is blocked from it by reads_old_log below.
-# Value: (rule id in logs/guard-blocks.tsv, message).
-PM_ONLY_DOCS = {"incidents.md": ("incidents", MSG_RUNLOG), "run_log.md": ("old-log", MSG_OLDLOG),
-                "handoff.md": ("pm-doc", MSG_PMDOC), "orchestration.md": ("pm-doc", MSG_PMDOC)}
+# Documents a subagent may not read (lowercase name -> rule id in logs/guard-blocks.tsv, which is also the message name); the PM may.
+# The old log is listed too (a subagent is blocked by the broad name match); the PM is blocked from it by reads_old_log below.
+PM_ONLY_DOCS = {"incidents.md": "incidents", "run_log.md": "old-log", "handoff.md": "pm-doc", "orchestration.md": "pm-doc"}
 # The old log is closed to everyone: lowercase name, and the commands that print file content.
 OLD_LOG = "run_log.md"
 CONTENT_READERS = {"cat", "head", "tail", "less", "more", "type", "sed", "awk", "grep", "egrep", "fgrep", "rg", "findstr",
@@ -219,11 +244,10 @@ CONTENT_READERS = {"cat", "head", "tail", "less", "more", "type", "sed", "awk", 
 # git subcommands that print content, unless one of these flags limits the output to names or counts.
 GIT_CONTENT_CMDS = {"diff", "show", "blame", "log"}
 GIT_NO_CONTENT_FLAGS = {"--stat", "--numstat", "--shortstat", "--name-only", "--name-status", "--check", "--summary", "-s", "--oneline"}
-MSG_PROTECTED = "지시 문서는 셸이나 스크립트로 고칠 수 없습니다 — Edit·Write 도구로 고치세요(사용자 승인 창이 뜹니다)"
 
 
-def repeat_message(event):
-    return MSG_REPEAT_SUB if event.get("agent_id") else MSG_REPEAT_MAIN
+def repeat_message(event, notice=False):
+    return message("repeat-sub", notice=notice) if event.get("agent_id") else message("repeat-main", notice=notice)
 
 
 def clean(value, limit=200):
@@ -359,7 +383,7 @@ def tool_failure(event):
         append_row(FAILURE_LOG, [now(), caller, event.get("agent_type") or "", event.get("tool_name"),
                                  json.dumps(event.get("tool_input"), ensure_ascii=False),
                                  str(event.get("error") or "").split("\n")[0]])
-        say("PostToolUseFailure", repeat_message(event))
+        say("PostToolUseFailure", repeat_message(event, notice=True))
     return 0
 
 
@@ -801,10 +825,10 @@ def pm_only_hit(tool, inp, name):
 
 
 def pm_only_rule(tool, inp):
-    """(rule id, message) for the first PM-only document the call names, else None."""
-    for name, (rule, msg) in PM_ONLY_DOCS.items():
+    """Rule id for the first PM-only document the call names, else None."""
+    for name, rule in PM_ONLY_DOCS.items():
         if pm_only_hit(tool, inp, name):
-            return rule, msg
+            return rule
     return None
 
 
@@ -859,6 +883,7 @@ def names_protected(text, tvars, cwd_temp):
 
 PROTECTED_TARGET = (r"(?:^|/)(?:claude|handoff|orchestration|coding_guide)\.md$",
                     r"(?:^|/)\.claude/settings\.json$",
+                    r"(?:^|/)\.claude/hook-messages\.md$",
                     r"(?:^|/)\.claude/(?:agents|skills)(?:/|$)")
 
 
@@ -1016,17 +1041,21 @@ def guard(event):
     if tool not in GUARDED_TOOLS:
         return 0
     if reads_old_log(tool, inp):
-        return block_logged(event, "old-log", MSG_OLDLOG)
+        return block_logged(event, "old-log", message("old-log"))
     if event.get("agent_id"):
-        hit = pm_only_rule(tool, inp)
-        if hit:
-            return block_logged(event, hit[0], hit[1])
+        rule = pm_only_rule(tool, inp)
+        if rule == "incidents":
+            return block_logged(event, rule, message("incidents"))
+        if rule == "old-log":
+            return block_logged(event, rule, message("old-log"))
+        if rule:
+            return block_logged(event, rule, message("pm-doc"))
     if event.get("agent_id") and tool == "Bash" and runs_handoff_script(str(inp.get("command") or "")):
-        return block_logged(event, "pm-doc", MSG_PMDOC)
+        return block_logged(event, "pm-doc", message("pm-doc"))
     if event.get("agent_id") and tool == "Bash" and runs_incidents_write(str(inp.get("command") or "")):
-        return block_logged(event, "incidents-write", MSG_INCWRITE)
+        return block_logged(event, "incidents-write", message("incidents-write"))
     if tool == "Bash" and writes_protected(str(inp.get("command") or "")):
-        return block_logged(event, "protected-write", MSG_PROTECTED)
+        return block_logged(event, "protected-write", message("protected-write"))
     return guard_repeat(event)
 
 
@@ -1115,9 +1144,8 @@ def block_report(days):
 # Plugins the harness ships (plugins/). (name, what is missing without it, how the installer turns it on, required)
 # open-items is enabled per project by the installer.
 PLUGINS = (
-    ("open-items", "진행 상태를 넘길 곳이 없습니다", "claude plugin install open-items@borry-claude-harness --scope local", True),
+    ("open-items", lambda: message("session-plugin-open-items-missing", notice=True), "claude plugin install open-items@borry-claude-harness --scope local", True),
 )
-NOT_ON = "--plugin-dir로 시작했다면 설정에 흔적이 없으니 무시하세요"
 
 
 def read_json_object(path):
@@ -1163,23 +1191,17 @@ def plugin_warnings():
     for name, missing, command, required in PLUGINS:
         if plugin_state(name, files) is not False:
             continue
+        note = message("session-plugin-note", notice=True)
         if required:
-            lines.append("하네스 경고: %s 플러그인이 이 프로젝트 설정에서 켜져 있지 않습니다 — %s. 프로젝트 루트에서: %s (%s)"
-                         % (name, missing, command, NOT_ON))
+            lines.append(message("session-plugin-off-required", notice=True, name=name, missing=missing(), command=command, note=note))
         else:
-            lines.append("하네스 안내: %s 플러그인(선택)은 이 프로젝트 설정에서 켜져 있지 않습니다 — %s(%s)" % (name, missing, NOT_ON))
+            lines.append(message("session-plugin-off-optional", notice=True, name=name, missing=missing(), note=note))
     return lines
 
 
 HANDOFF_FILE = "HANDOFF.md"
 HANDOFF_MAX_LINES = 24
-HANDOFF_NOTICES = {
-    "read": ("하네스 안내: 인수인계 쪽지가 %(read)s에 이미 읽혔습니다(작성 시각 %(written)s) — 그 뒤 인수인계 없이 세션이 끝났습니다. "
-             "python scripts/handoff.py read 로 읽고 현재 진행과 비교해 사용자에게 알리세요. 맞지 않으면 사용자에게 물은 뒤 편집 도구로 본문을 비웁니다."),
-    "unstamped": ("하네스 안내: HANDOFF.md에 본문이 있는데 작성 시각이 없습니다 — 사용자에게 알리세요. "
-                  "방금 쓴 쪽지라면 python scripts/handoff.py written --session <목록 id> 를 실행합니다."),
-    "old-format": "하네스 안내: HANDOFF.md가 옛 형식입니다(작성 시각·읽은 시각·쓴 세션 줄이 없음). 새 양식으로 바꾸는 방법은 README의 설치 절에 있습니다.",
-}
+
 def load_handoff():
     """scripts/handoff.py next to this file, loaded by path (the state rules live there only). Raises when it cannot be loaded."""
     import importlib.util
@@ -1216,13 +1238,13 @@ def incidents_notices(root):
     if new:
         new.sort(key=lambda e: (-e[2], e[0]))
         again = sum(1 for e in new if e[2] >= 2)
-        lines.append("하네스 안내: 아직 장치로 옮기지 못한 사고가 %d건 있습니다%s. 전문: python scripts/incidents.py list --full"
-                     % (len(new), "(2회 이상 %d건은 옮길 차례)" % again if again else ""))
-        lines += ["#%d %s — %d회" % e for e in new[:INCIDENTS_SHOWN]]
+        lines.append(message("session-incidents-count", notice=True, count=len(new),
+                             again=message("session-incidents-again", notice=True, n=again) if again else ""))
+        lines += [message("session-incidents-row", notice=True, num=num, title=title, times=times) for num, title, times in new[:INCIDENTS_SHOWN]]
         if len(new) > INCIDENTS_SHOWN:
-            lines.append("… 외 %d건" % (len(new) - INCIDENTS_SHOWN))
+            lines.append(message("session-incidents-more", notice=True, rest=len(new) - INCIDENTS_SHOWN))
     if old:
-        lines.append("하네스 안내: INCIDENTS.md에 옛 양식 항목이 %d건 있습니다. close로 지우세요." % len(old))
+        lines.append(message("session-incidents-old", notice=True, count=len(old)))
     return lines
 
 
@@ -1257,19 +1279,22 @@ def handoff_notices(root, start_event):
         if not (same and start_event.get("source") in ("resume", "compact")):
             today = today_string(module)
             try:
-                reason = "" if module.write_cells(path, note, [None, today, None]) else "개행·범위 검증 실패, 원본을 복구했습니다"
+                reason = "" if module.write_cells(path, note, [None, today, None]) else message("session-handoff-stamp-restored", notice=True)
             except Exception as error:
                 reason = type(error).__name__
-            stamped = "읽은 시각을 %s로 찍었습니다." % today if not reason else "읽은 시각을 찍지 못했습니다(%s)." % reason
-            lines.append("하네스 안내: 인수인계 쪽지입니다(작성 시각 %s, 쓴 세션 %s). %s 쓴 세션의 목록을 open_items의 adopt로 이어받아 "
-                         "시작점과 조심할 것을 계획에 올리세요." % (note.written, note.session, stamped))
+            stamped = (message("session-handoff-stamped", notice=True, today=today) if not reason
+                       else message("session-handoff-stamp-failed", notice=True, reason=reason))
+            lines.append(message("session-handoff-unread", notice=True, written=note.written, session=note.session, stamped=stamped))
             lines.append(note.body)
-            lines.append("하네스 안내: 인수인계 쪽지 끝.")
-    elif note.state in HANDOFF_NOTICES:
-        lines.append(HANDOFF_NOTICES[note.state] % {"written": note.written, "read": note.read, "session": note.session})
+            lines.append(message("session-handoff-end", notice=True))
+    elif note.state == "read":
+        lines.append(message("session-handoff-read", notice=True, written=note.written, read=note.read, session=note.session))
+    elif note.state == "unstamped":
+        lines.append(message("session-handoff-unstamped", notice=True))
+    elif note.state == "old-format":
+        lines.append(message("session-handoff-old-format", notice=True))
     if note.line_count > HANDOFF_MAX_LINES:
-        lines.append("하네스 안내: %s가 %d줄입니다(권장 %d줄 안쪽). 다음 인수인계 때 통째로 고쳐 쓰고 지난 내용은 지우세요."
-                     % (HANDOFF_FILE, note.line_count, HANDOFF_MAX_LINES))
+        lines.append(message("session-handoff-long", notice=True, file=HANDOFF_FILE, count=note.line_count, max=HANDOFF_MAX_LINES))
     return lines
 
 
@@ -1282,14 +1307,17 @@ def selfcheck():
         with open(os.path.join(root, ".claude", "settings.json"), encoding="utf-8") as f:
             hooks = json.load(f).get("hooks", {})
     except (OSError, ValueError) as error:
-        print("하네스 훅 경고: .claude/settings.json을 읽지 못했습니다 (%s). md 가드가 꺼져 있습니다." % error)
+        print(message("session-settings-unreadable", notice=True, error=error))
         hooks = None
-    for event, mode, label in (("PreToolUse", "md-guard", "md 가드"), ("PreToolUse", "dispatch-check", "구현 지시서 검사"),
-                               ("PreToolUse", "guard", "INCIDENTS·옛 RUN_LOG·지시 문서 보호와 반복 실패 차단"),
-                               ("PostToolUseFailure", "tool-failure", "반복 실패 알림")) if hooks is not None else ():
+    for event, mode, label in (("PreToolUse", "md-guard", message("session-label-md-guard", notice=True)),
+                               ("PreToolUse", "dispatch-check", message("session-label-dispatch-check", notice=True)),
+                               ("PreToolUse", "guard", message("session-label-guard", notice=True)),
+                               ("PostToolUseFailure", "tool-failure", message("session-label-tool-failure", notice=True))) if hooks is not None else ():
         commands = [h.get("command", "") for group in hooks.get(event, []) for h in group.get("hooks", [])]
         if not any("harness-hook.py" in c and c.rstrip().endswith(mode) for c in commands):
-            print("하네스 훅 경고: .claude/settings.json의 %s에 %s 훅이 없습니다. %s 기능이 꺼져 있습니다 — 하네스의 settings.json과 병합하세요." % (event, mode, label))
+            print(message("session-hook-missing", notice=True, event=event, mode=mode, label=label))
+    if not os.path.isfile(os.path.join(root, MESSAGES)):  # the one text kept in code: it must show when the file is missing
+        print("하네스 훅 경고: %s가 없습니다 — 훅이 막을 때 이유 대신 짧은 기본 문구만 나옵니다. 하네스 저장소의 같은 파일을 복사해 두세요." % MESSAGES)
     try:
         for line in plugin_warnings():
             print(line)
