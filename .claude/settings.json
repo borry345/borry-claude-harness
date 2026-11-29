@@ -5,7 +5,9 @@
       "Read(**/.env.*)",
       "Read(**/env.js)",
       "Bash(git push --force:*)",
-      "Bash(git push -f:*)"
+      "Bash(git push -f:*)",
+      "Agent(general-purpose)",
+      "Agent(claude)"
     ],
     "ask": [
       "Bash(git commit:*)",
@@ -21,8 +23,8 @@
       "Bash(rm -rf:*)",
       "Edit(**/md-allowlist.txt)",
       "Edit(CLAUDE.md)",
+      "Read(HANDOFF.md)",
       "Edit(HANDOFF.md)",
-      "Edit(CODING_GUIDE.md)",
       "Edit(.claude/settings.json)",
       "Edit(.claude/hook-messages.md)",
       "Edit(.claude/agents/**)",

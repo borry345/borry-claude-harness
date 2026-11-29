@@ -6,7 +6,7 @@ Claude Code 위에서 **PM 세션(사용자와 대화하는 세션)이 전문 �
 
 - 가장 먼저 할 일 → [1. Quick start — 설치](#1-quick-start--설치)
 - 설치 뒤 어떻게 굴러가는지 → [2. 사용 가이드 — 워크플로우](#2-사용-가이드--워크플로우)
-- 규칙의 원본은 `CLAUDE.md`(PM의 규칙, 자동으로 실림)와 `CODING_GUIDE.md`(`CLAUDE.md`가 `@`로 가져온다)다. 이 README는
+- 규칙의 원본은 `CLAUDE.md`(PM의 규칙, 자동으로 실림)와 `coding-guide` 스킬(만들어지는 코드의 규칙, 구현자·team-lead·tester의 정의가 싣는다)이다. 이 README는
   진입용 요약이며 규칙을 새로 정하지 않는다 — 둘이 다르면 원본 문서가 맞다.
 
 ## 1. Quick start — 설치
@@ -36,11 +36,10 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 
 | 복사되는 것 | 역할 |
 |---|---|
-| `CLAUDE.md` | PM(주 세션)의 규칙 — Claude Code가 자동 로드하고, `CODING_GUIDE.md`를 `@`로 가져온다. 반드시 프로젝트 **최상위** 루트에 있어야 한다 |
+| `CLAUDE.md` | PM(주 세션)의 규칙 — Claude Code가 자동 로드한다. 반드시 프로젝트 **최상위** 루트에 있어야 한다 |
 | `HANDOFF.md` | 빈 인수인계 쪽지. 사용자가 인수인계를 요청할 때 PM이 채운다. 이미 있으면 `--force`로도 덮어쓰지 않는다 |
-| `CODING_GUIDE.md` | 만들어지는 코드가 지킬 규칙 (`CLAUDE.md`가 `@`로 가져온다) |
 | `DESIGN_NOTES.md` | 하네스 다음 버전 후보(확정 아님) |
-| `.claude/agents/*.md` | 전문 에이전트 7종 정의 (spec-writer, tech-spec-writer, team-lead, tester, doc-writer, agent-builder, incidents-summarizer) |
+| `.claude/agents/*.md` | 전문 에이전트 9종 정의 (spec-writer, tech-spec-writer, implementer, team-lead, tester, doc-writer, agent-builder, plan-reviewer, incidents-summarizer) |
 | `.claude/skills/*/SKILL.md` | 반복 절차·참조 스킬 (필요할 때만 로드) |
 | `.claude/settings.json` | 권한 설정 — `git commit/tag/push/reset`, `npm install` 등 **승인 게이트**, `.env` 읽기·강제 푸시 **차단** — 과 훅 다섯 개의 연결 |
 | `.claude/hook-messages.md` | 훅이 모델과 사용자에게 내보내는 문구 전부. 절 하나가 문구 하나이고, 훅이 이름으로 찾아 그대로 내보낸다. 2-6 |
@@ -70,9 +69,9 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 ```text
 <프로젝트 루트>/
 ├── CLAUDE.md
-├── HANDOFF.md  CODING_GUIDE.md  DESIGN_NOTES.md
+├── HANDOFF.md  DESIGN_NOTES.md
 ├── .claude/
-│   ├── agents/      (7개 .md)
+│   ├── agents/      (9개 .md)
 │   ├── skills/      (스킬마다 폴더 1개)
 │   ├── hook-messages.md
 │   └── settings.json
@@ -109,13 +108,13 @@ claude plugin install open-items@borry-claude-harness --scope local
 - 하네스를 설치하지 않은 프로젝트에서 `open-items`를 쓰려면: 한 세션만이면 `claude --plugin-dir <하네스 폴더>\plugins\open-items`로 연다. 그 프로젝트에서 계속 쓰려면 위 `install` 명령을 그 프로젝트 루트에서 실행한다.
 - `--scope user`로는 일부러 설치하지 않는다. 그러면 하네스와 무관한 모든 세션에도 `open-items`의 계획 관문(열린 단계가 없으면 `Edit`·`Write` 거부)이 걸린다.
 - 자세한 동작은 `plugins/open-items/README.md`에 있다.
-- 이미 설치한 프로젝트는 `.claude/settings.json`과 `scripts/harness-hook.py`가 갱신되지 않는다(`--force` 없이는 건너뛴다). 둘을 함께 하네스 것으로 맞춘다: `permissions.deny`에 남은 `Edit(CLAUDE.md)` 등 여덟 줄은 지우고 `permissions.ask`에 넣는다(deny가 남으면 편집 도구로도 고칠 수 없다). 훅이 옛 것이면 승인 규칙을 셸 명령(`echo >> CLAUDE.md`)이 지나간다.
-- 이미 설치한 프로젝트의 옛 `CLAUDE.md`는 `--force` 없이는 갱신되지 않는다. 옛 `ORCHESTRATION.md`는 설치 때 지워지지 않으니(설치 스크립트가 안내를 출력한다) 새 `CLAUDE.md`로 바꾼 뒤 직접 지운다.
+- 이미 설치한 프로젝트는 `.claude/settings.json`과 `scripts/harness-hook.py`가 갱신되지 않는다(`--force` 없이는 건너뛴다). 둘을 함께 하네스 것으로 맞춘다: `permissions.deny`에 남은 `Edit(CLAUDE.md)` 등 여덟 줄은 지우고 `permissions.ask`에 넣는다(deny가 남으면 편집 도구로도 고칠 수 없다). 훅이 옛 것이면 승인 규칙을 셸 명령(`echo >> CLAUDE.md`)이 지나간다. `permissions.deny`에는 `Agent(general-purpose)`·`Agent(claude)`도 더한다 — 빠지면 정의가 없는 범용 에이전트가 `CLAUDE.md`를 받고 일할 수 있고, 세션 시작 때 `selfcheck`가 한 줄로 알린다.
+- 이미 설치한 프로젝트의 옛 `CLAUDE.md`는 `--force` 없이는 갱신되지 않는다. 옛 `ORCHESTRATION.md`는 설치 때 지워지지 않으니(설치 스크립트가 안내를 출력한다) 새 `CLAUDE.md`로 바꾼 뒤 직접 지운다. 옛 `CODING_GUIDE.md`도 같다 — 코드 규칙은 `coding-guide` 스킬로 옮겼으니, 옛 `CLAUDE.md`의 `@CODING_GUIDE.md` 줄과 함께 직접 지운다.
 - `doc-gate`를 켜 둔 프로젝트는 그 프로젝트 루트에서 `claude plugin uninstall doc-gate@borry-claude-harness --scope local`로 끈다.
 
 ### 1-5. 프로젝트 루트에서 Claude Code를 열고 workspace trust를 수락한다
 
-- `CLAUDE.md`가 자동 로드되면 PM의 규칙이 맥락에 들어오고 `CODING_GUIDE.md`가 함께 실린다. 인수인계 쪽지(`HANDOFF.md`)는 직접 열지 않는다 — 읽지 않은 쪽지는 세션 시작 때 본문이 맥락에 들어오고, 그 밖의 상태는 세션 시작 알림이 알려 준다.
+- `CLAUDE.md`가 자동 로드되면 PM의 규칙이 맥락에 들어온다. 인수인계 쪽지(`HANDOFF.md`)는 직접 열지 않는다 — 읽지 않은 쪽지는 세션 시작 때 본문이 맥락에 들어오고, 그 밖의 상태는 세션 시작 알림이 알려 준다.
 - `permissions.deny`·`ask`(차단·승인 게이트)는 즉시 적용되지만, **`permissions.allow`(체크포인트 커밋
   자동 실행)와 `env`는 폴더 trust를 수락한 뒤에만 적용된다.** 수락 전에는 체크포인트도 승인 프롬프트가 뜬다.
 - PM 세션 모델은 fable(가능하면), 아니면 opus로 연다. 하위 에이전트 모델은 PM이 호출할 때 `model` 인자로 넘긴다.
@@ -166,7 +165,7 @@ claude plugin install open-items@borry-claude-harness --scope local
 
 | 단계 | 사용자가 하는 것 | PM과 에이전트가 하는 것 | 나오는 것 |
 |---|---|---|---|
-| **⓪ 설치** | 1장대로 프로젝트 루트에 설치하고, 그 루트에서 Claude Code를 연다 | PM의 규칙인 `CLAUDE.md`와 그것이 가져온 `CODING_GUIDE.md`가 실린다 | 설치본 |
+| **⓪ 설치** | 1장대로 프로젝트 루트에 설치하고, 그 루트에서 Claude Code를 연다 | PM의 규칙인 `CLAUDE.md`가 실린다 | 설치본 |
 | **① 자연어 명세** | 만들고 싶은 것을 말로 설명한다. 완벽할 필요 없다. README 같은 문서를 직접 쓸지 이때 정한다 | PM이 되묻고, 규모가 크거나 목표가 흐리면 PRD 단계를 제안한다 | (대화) |
 | **② 명세화** | PM이 하나씩 묻는 미확정 사항에 답한다. 답하지 않은 항목은 확정되지 않는다. 화면이 걸린 결정은 PM이 먼저 "목업을 만들까요?"를 묻고, 승인하면 목업을 보고 정한다 | 화면이 걸리면 sonnet 서브에이전트가 정적 HTML 목업을 먼저 만들고(`ui-mockup` 스킬), spec-writer가 `SPEC.md`(필요하면 `PRD.md` 먼저), 기존 코드·외부 프로토콜이 핵심이면 tech-spec-writer가 `TECH_SPEC.md`를 쓴다. 확정된 결정은 바로 문서에 반영한다 | `SPEC.md`, `TECH_SPEC.md` |
 | **③ 기획 문서 독립 검토** (규모가 크면) | 검토 결과 중 결정이 필요한 것만 답한다. 프로젝트가 크면 PM의 제안에 따라 구현을 **새 세션**에서 이어갈지 정한다 | 맥락 없는 독립 에이전트가 PRD·SPEC·TECH_SPEC을 서로 대조하고, PM이 선별해 소유 에이전트에게 개정시킨다. 2라운드가 상한 | 확정된 명세 |
@@ -191,7 +190,8 @@ claude plugin install open-items@borry-claude-harness --scope local
 | **PM** (사용자 대화 세션) | 에이전트 선택·호출, 사용자 결정 수집, 인터페이스 계약 작성, 사고 대기열 기록, 완료 보고 | 소스 코드 직접 작성, 빌드·테스트 직접 실행, 큰 파일 통째로 읽기 |
 | spec-writer | 자연어 요구 → `SPEC.md` (기능별 요구사항·수용 기준·미확정 사항). 규모가 크면 먼저 PRD 모드로 `PRD.md` | 모호한 요구를 추측해 확정 |
 | tech-spec-writer | 기존 코드·외부 문서를 읽고 `TECH_SPEC.md` (설계, 소유권 맵·계약 초안) | 기능 범위 결정, 코드 수정·실행 |
-| 구현 에이전트 | 기능별로 자기 스크래치 디렉터리 안에서 구현 | 공유 경로에 직접 쓰기 |
+| implementer | 기능별로 자기 스크래치 디렉터리 안에서 구현(화면 목업도 이 정의로 부른다) | 공유 경로에 직접 쓰기 |
+| plan-reviewer | 기획 문서 독립 검토, 보고만 | 파일 수정, 개정 결정 |
 | team-lead | 구현물 조립·통합, 체크포인트 커밋, 병합 품질 체크리스트, **PM이 전달한** tester 판정으로 SPEC 체크 | 스스로 완료 판정, tester 호출, 스펙 밖 기능 추가 |
 | tester | 수용 기준별 테스트 작성·실행, pass/fail과 원인 보고 (Tier 1 기본, 독립 검증 모드 선택) | 로직 버그 수정 |
 | doc-writer | 정리된 내용을 사용자용 문서로 포맷팅 | 스스로 조사 |
@@ -234,7 +234,7 @@ claude plugin install open-items@borry-claude-harness --scope local
 2. **독립 검토** — 기능 10개 이상, 수용 기준 100개 이상, SPEC 개정 2회 이상, 또는 확정된 결정 중
    아직 문서에 반영되지 않은 것이 있으면 맥락 없는 독립 에이전트가 PRD·SPEC·TECH_SPEC을 교차 점검한다. 2라운드가 상한.
 3. **구현 디스패치** — PM이 각 구현자에게 배타적 경로, 스크래치 디렉터리, 인터페이스 계약(시그니처·필드명·
-   공통 규칙의 단일 소유자), `SPEC.md`와 `CODING_GUIDE.md`, 기준선(baseline-handoff 스킬)을 함께 준다.
+   공통 규칙의 단일 소유자), `SPEC.md`, 기준선(baseline-handoff 스킬)을 함께 준다. 코드 규칙은 정의가 싣는다.
    구현자는 파일 단위 변경 요약으로 보고한다.
 4. **통합** — team-lead가 소유권 맵대로 스크래치에서 최종 경로로 조립하고 체크포인트 커밋을 남긴다.
    동작이 다른 중복 로직은 고르지 않고 PM에게 올린다.
@@ -245,9 +245,7 @@ claude plugin install open-items@borry-claude-harness --scope local
 ### 2-4. 매 세션 시작 때 확인할 것
 
 - 세션 맨 앞에 "하네스 훅 경고"나 "하네스 경고"(플러그인 미설치)가 있으면 그것부터 해결한다.
-- Agent 도구의 `subagent_type` 목록에 커스텀 이름(`spec-writer`, `team-lead` …)이 **보이면 그대로 쓴다.**
-  안 보이면 `general-purpose` + "`.claude/agents/<이름>.md` 정의를 따르라"로 우회한다 — 이때 정의 파일의
-  `model:`·`tools:`는 적용되지 않으므로 모델은 호출 인자로, 도구 제한은 소프트 제약으로 본다.
+- Agent 도구의 `subagent_type` 목록에 정의한 이름(`spec-writer`, `team-lead` …)이 보이는지 본다. `general-purpose`와 `claude`는 설정이 막으므로 쓰지 않는다. 이름이 안 보이면 세션을 다시 열고, 그래도 안 보이면 사용자에게 알린다.
 - Agent 도구에 `run_in_background` 파라미터가 있는지 본다. 없으면 포그라운드를 요청할 수 없는 세션이다.
 - 현재 세션 모델이 PM 기준(fable/opus)에 맞는지 본다. 아니면 사용자에게 알린다.
 
@@ -257,9 +255,11 @@ claude plugin install open-items@borry-claude-harness --scope local
 |---|---|---|
 | `git commit`, `git tag`, `git push`, `git reset`, `git rm`, `git clean`, `rm -rf`, `npm install` 등 | `ask` | 매번 사용자 승인. "PM도 임의로 커밋하지 않는다"의 기술적 구현 |
 | `git push --force`, `.env`·`env.js` 읽기 | `deny` | 차단 |
+| 이름 없는 하위 에이전트 호출(`Agent(general-purpose)`·`Agent(claude)`) | `deny` | `CLAUDE.md`를 받는 범용 에이전트로 일하지 못하게 막는다. 정의가 있는 에이전트만 부른다 |
 | `scripts/checkpoint-commit.sh` | `allow` | 승인 없이 실행(trust 수락 후). 통합 직후 롤백 지점 전용 — 의미있는 커밋은 여기 쓰지 않는다 |
 | `.claude/md-allowlist.txt`(`Edit(**/md-allowlist.txt)`) | `ask` | 새 문서 종류의 등록은 사용자가 알도록 승인을 거친다 |
-| `CLAUDE.md`·`HANDOFF.md`·`CODING_GUIDE.md`·`.claude/settings.json`·`.claude/hook-messages.md`·`.claude/agents/**`·`.claude/skills/**`의 편집(`Edit(…)`) | `ask` | 편집 도구(`Edit`·`Write`)로 고치면 승인 창이 뜬다. 셸로 쓰는 길은 `guard` 훅이 막는다. 승인 창이 뜨지 않는 실행(`-p`)에서는 거부된다 |
+| `HANDOFF.md` 읽기(`Read(HANDOFF.md)`) | `ask` | 낡은 인수인계를 사용자 모르게 읽지 않게 한다. 읽지 않은 새 쪽지는 세션 시작 훅이 넣어 준다 |
+| `CLAUDE.md`·`HANDOFF.md`·`.claude/settings.json`·`.claude/hook-messages.md`·`.claude/agents/**`·`.claude/skills/**`의 편집(`Edit(…)`) | `ask` | 편집 도구(`Edit`·`Write`)로 고치면 승인 창이 뜬다. 셸로 쓰는 길은 `guard` 훅이 막는다. 승인 창이 뜨지 않는 실행(`-p`)에서는 거부된다 |
 
 ### 2-6. 훅 — 언제 무엇을 하는가
 
@@ -269,7 +269,7 @@ claude plugin install open-items@borry-claude-harness --scope local
 
 | 언제 | 훅 | 하는 일 |
 |---|---|---|
-| 세션 시작 | `selfcheck` | `settings.json`에 훅 연결이 빠졌거나, python·훅 스크립트를 실행하지 못하거나, 하네스 플러그인(`open-items`)이 이 프로젝트의 설정에서 켜져 있지 않으면 문제마다 한 줄로 알린다. 읽지 않은 인수인계 쪽지(`HANDOFF.md`)는 본문을 맥락에 넣고 읽은 시각을 찍는다(쪽지를 쓴 세션이 `resume`·`compact`로 이어지는 중이면 넣지도 찍지도 않는다). 이미 읽힘·작성 시각 없음·옛 형식이면 상태마다 한 줄, 24줄을 넘으면 한 줄 더 알린다. 열린 사고가 있으면 건수와 항목을 한 줄씩 알린다(없으면 조용). 정상이면 아무것도 출력하지 않는다 |
+| 세션 시작 | `selfcheck` | `settings.json`에 훅 연결이 빠졌거나, `permissions.deny`에 에이전트 거부 규칙 두 줄(`Agent(general-purpose)`·`Agent(claude)`)이 없거나, python·훅 스크립트를 실행하지 못하거나, 하네스 플러그인(`open-items`)이 이 프로젝트의 설정에서 켜져 있지 않으면 문제마다 한 줄로 알린다. 읽지 않은 인수인계 쪽지(`HANDOFF.md`)는 본문을 맥락에 넣고 읽은 시각을 찍는다(쪽지를 쓴 세션이 `resume`·`compact`로 이어지는 중이면 넣지도 찍지도 않는다). 이미 읽힘·작성 시각 없음·옛 형식이면 상태마다 한 줄, 24줄을 넘으면 한 줄 더 알린다. 열린 사고가 있으면 건수와 항목을 한 줄씩 알린다(없으면 조용). 정상이면 아무것도 출력하지 않는다 |
 | 파일 쓰기 전(`Edit`·`Write`) | `md-guard` | 등록되지 않은 위치에 **새** md를 만들려 하면 멈추고 수정·생성·생략 중 고르게 한다. 이미 있는 파일의 수정은 막지 않는다 |
 | 에이전트 호출 전(`Agent`) | `dispatch-check` | 첫 줄이 `[구현 디스패치]`인 지시서에 `dispatch-implementer` 스킬의 여덟 블록 제목이 빠졌으면 멈춘다 |
 | 읽기·검색·셸 호출 전(`Read`·`Grep`·`Glob`·`Bash`) | `guard` | 하위 에이전트의 `INCIDENTS.md` 접근과 `scripts/handoff.py` 실행, 옛 `RUN_LOG.md` 읽기(PM 포함), 지시 문서를 쓰는 셸 명령(`>`·`>>`, `tee`, `sed -i`, `cp`·`mv` 등)과 인라인 스크립트(`python -c` 등), 같은 호출이 2회 연속 실패한 뒤의 세 번째 시도를 차단한다 |
@@ -284,6 +284,7 @@ claude plugin install open-items@borry-claude-harness --scope local
 |---|---|
 | `dispatch-implementer` | 구현·수정·테스트 작성을 에이전트에 맡길 때의 프롬프트 골격 |
 | `baseline-handoff` | "정상인데 결함으로 보이기 쉬운 것"을 에이전트에 넘길 때 |
+| `coding-guide` | 만들어지는 코드의 규칙. implementer·team-lead·tester의 정의가 `skills:`로 시작 때 싣는다 |
 | `plan-review` | SPEC·TECH_SPEC 확정 직후 독립 검토 절차 |
 | `ui-mockup` | 화면 배치·모양·메뉴 구성처럼 눈으로 보고 정할 안건을 정적 HTML 목업으로 먼저 보일 때 |
 | `tester-round` | PM이 tester를 호출하는 단계 — tier, 호출 단위, 독립 검증 모드 |
@@ -301,9 +302,8 @@ claude plugin install open-items@borry-claude-harness --scope local
 
 | 문서 | 내용 |
 |---|---|
-| `CLAUDE.md` | PM이 매번 지킬 판단 규칙 — 호출 구조, 모델 지정, PM 행동 규칙, 루프 방지, 검증, 디스패치 원칙, 세션 운영. 절차는 `.claude/skills/`에 있다. `CODING_GUIDE.md`를 `@`로 가져온다 (자동 로드) |
+| `CLAUDE.md` | PM이 매번 지킬 판단 규칙 — 호출 구조, 모델 지정, PM 행동 규칙, 루프 방지, 검증, 디스패치 원칙, 세션 운영. 절차는 `.claude/skills/`에 있다 (자동 로드) |
 | `HANDOFF.md` | 사용자가 인수인계를 요청할 때 PM이 쓰는 쪽지. 하네스 저장소에는 빈 양식만 있다 |
-| `CODING_GUIDE.md` | 만들어지는 코드의 규칙 — 최소 수정, 네이밍, 에러 처리, 로깅, 시크릿, 파일 형식 보존 |
 | `INCIDENTS.md` | 하네스 자체에서 아직 장치로 옮기지 못한 실수의 대기열 (프로젝트 쪽 `INCIDENTS.md`와 별개) |
 | `INCIDENTS_SUMMARY.md` | 하네스 검토 때 `incidents-summarizer`가 덮어쓰는 사고 정리 표 |
 | `RUN_LOG.md` | 2026-11-21 이전의 실행 기록. 더 쓰지 않고, 훅이 읽기를 막는다 |

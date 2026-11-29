@@ -673,6 +673,39 @@ def main():
             os.remove(proj_settings)
             code, lines, _ = self_check()
             check("selfcheck: hook warning first, plugin warnings after", code == 0 and len(lines) == 2 and lines[0].startswith("하네스 훅 경고") and lines[1:] == [MSG_OPEN], str(lines))
+            # the agent deny rules: both present is silent, a missing one is one line naming that rule
+            RULES = ("Agent(general-purpose)", "Agent(claude)")
+
+            def deny_case(drop, whole_permissions=False):
+                clear()
+                write_json(user_settings, on("open-items"))
+                data = load_json_file(proj_settings)
+                if whole_permissions:
+                    data.pop("permissions", None)
+                else:
+                    data["permissions"]["deny"] = [r for r in data["permissions"]["deny"] if r not in drop]
+                write_json(proj_settings, data)
+                return self_check()
+
+            check("selfcheck: the real settings.json denies both agent rules", all(r in load_json_file(real_settings)["permissions"]["deny"] for r in RULES))
+            code, lines, _ = deny_case(())
+            check("selfcheck: both deny rules present is silent", code == 0 and lines == [], str(lines))
+            for rule in RULES:
+                code, lines, _ = deny_case((rule,))
+                other = [r for r in RULES if r != rule][0]
+                check("selfcheck: missing %s gives one line naming it" % rule,
+                      code == 0 and len(lines) == 1 and lines[0].startswith("하네스 훅 경고") and rule in lines[0] and other not in lines[0], str(lines))
+            code, lines, _ = deny_case(RULES)
+            check("selfcheck: both deny rules missing give two lines", code == 0 and len(lines) == 2 and RULES[0] in lines[0] and RULES[1] in lines[1], str(lines))
+            code, lines, _ = deny_case((), whole_permissions=True)
+            check("selfcheck: no permissions block at all gives both lines", code == 0 and len(lines) == 2 and RULES[0] in lines[0] and RULES[1] in lines[1], str(lines))
+            clear()
+            write_json(user_settings, on("open-items"))
+            data = load_json_file(proj_settings)
+            data["permissions"]["deny"] = "not a list"
+            write_json(proj_settings, data)
+            code, lines, err = self_check()
+            check("selfcheck: an odd deny shape means the rules are missing, without a traceback", code == 0 and len(lines) == 2 and "Traceback" not in err, str(lines) + err)
         finally:
             shutil.rmtree(config, ignore_errors=True)
             shutil.rmtree(proj2, ignore_errors=True)
@@ -1173,6 +1206,18 @@ def main():
                       and ".claude/hook-messages.md" in lines[0], out + err)
                 code, out, err = run("selfcheck", {}, sproj, extra_env=env)
                 check("messages: selfcheck with the file is silent", code == 0 and out == "", out + err)
+                # a missing deny rule with no message file: the short notice stands in for the text, and the file warning still comes
+                data = load_json_file(os.path.join(sproj, ".claude", "settings.json"))
+                data["permissions"]["deny"] = [r for r in data["permissions"]["deny"] if r != "Agent(claude)"]
+                with open(os.path.join(sproj, ".claude", "settings.json"), "w", encoding="utf-8") as f:
+                    json.dump(data, f)
+                os.remove(os.path.join(sproj, MESSAGES_REL))
+                code, out, err = run("selfcheck", {}, sproj, extra_env=env, messages=False)
+                lines = out.splitlines()
+                put_messages(sproj)
+                check("messages: without the file a missing deny rule gives the short notice, then the file warning",
+                      code == 0 and lines[:1] == [default_notice("session-deny-missing")] and len(lines) == 2 and ".claude/hook-messages.md" in lines[1], out + err)
+                shutil.copyfile(os.path.join(os.path.dirname(HOOK), "..", ".claude", "settings.json"), os.path.join(sproj, ".claude", "settings.json"))
                 # the notices degrade to the short notice when a name is missing; the rest of the session start stays
                 with open(os.path.join(sproj, "HANDOFF.md"), "wb") as f:
                     f.write("# 세션 인수인계\n\n작성 시각: 2026-11-26\n읽은 시각: 2026-11-27\n쓴 세션: 9f0b4edb\n\n- 본문\n".encode("utf-8"))
@@ -1218,6 +1263,48 @@ def main():
                 check("lint: a missing file is an error while the hook exists", len(found) >= 1, str(found))
             finally:
                 shutil.rmtree(lroot, ignore_errors=True)
+
+            # (사) lint on a copy of the harness: the two agent deny rules must be in settings.json, every agent must keep omitClaudeMd: true
+            repo = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+            croot = tempfile.mkdtemp(prefix="hooklintcopy-")
+            try:
+                copy = os.path.join(croot, "repo")
+                shutil.copytree(repo, copy, ignore=shutil.ignore_patterns(".git", "__pycache__", "logs", ".scratch"))
+                copy_lint = os.path.join(copy, "scripts", "lint-harness.py")
+                copy_settings = os.path.join(copy, ".claude", "settings.json")
+                copy_agent = os.path.join(copy, ".claude", "agents", "tester.md")
+
+                def lint_errors():
+                    p = subprocess.run([sys.executable, copy_lint, copy], capture_output=True, cwd=copy)
+                    text = p.stdout.decode("utf-8")
+                    return [l.strip() for l in text.split("[BUDGET]")[0].splitlines()[1:] if l.strip()]
+
+                def put_deny(drop):
+                    data = load_json_file(copy_settings)
+                    data["permissions"]["deny"] = [r for r in data["permissions"]["deny"] if r not in drop]
+                    with open(copy_settings, "w", encoding="utf-8") as f:
+                        json.dump(data, f, ensure_ascii=False)
+
+                found = lint_errors()
+                check("lint: a copy of the harness has neither deny-rule nor omitClaudeMd errors",
+                      not any("Agent(" in l or "omitClaudeMd" in l for l in found), str(found))
+                for rule in ("Agent(general-purpose)", "Agent(claude)"):
+                    shutil.copyfile(os.path.join(repo, ".claude", "settings.json"), copy_settings)
+                    put_deny({rule})
+                    found = lint_errors()
+                    check("lint: a settings.json without %s is an error" % rule, any(rule in l for l in found), str(found))
+                    others = [r for r in ("Agent(general-purpose)", "Agent(claude)") if r != rule]
+                    check("lint: the deny-rule error names only the missing rule (%s)" % rule, not any(o in l for l in found for o in others), str(found))
+                shutil.copyfile(os.path.join(repo, ".claude", "settings.json"), copy_settings)
+                with open(os.path.join(copy, ".claude", "agents", "tester.md"), "rb") as f:
+                    tester_raw = f.read()
+                for label, old, new in (("missing", b"omitClaudeMd: true", b"note: none"), ("false", b"omitClaudeMd: true", b"omitClaudeMd: false")):
+                    with open(copy_agent, "wb") as f:
+                        f.write(tester_raw.replace(old, new, 1))
+                    found = lint_errors()
+                    check("lint: an agent whose omitClaudeMd is %s is an error" % label, any("tester.md" in l and "omitClaudeMd" in l for l in found), str(found))
+            finally:
+                shutil.rmtree(croot, ignore_errors=True)
         finally:
             shutil.rmtree(mproj, ignore_errors=True)
             shutil.rmtree(mconfig, ignore_errors=True)

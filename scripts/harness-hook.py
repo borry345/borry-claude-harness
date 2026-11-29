@@ -14,7 +14,7 @@ a file that already exists. Line endings are not handled by a hook: .gitattribut
 inside the repository. dispatch-check reads the prompt of an
 Agent call that starts with the implementation-dispatch marker and stops the call when one of
 the eight blocks of the dispatch-implementer skill is missing. selfcheck prints a warning into the session
-when the hooks above are not wired up, and puts an unread HANDOFF.md note (body and a read date stamped today) into the session context; the shell command that calls it prints its own warning
+when the hooks above are not wired up or settings.json lacks the deny rules for the nameless agents (Agent(general-purpose), Agent(claude)), and puts an unread HANDOFF.md note (body and a read date stamped today) into the session context; the shell command that calls it prints its own warning
 when python itself is missing, since in that case none of these hooks can run.
 
 guard is one spawn for three checks: a subagent reading INCIDENTS.md or anyone reading the old RUN_LOG.md, an interpreter or a shell command writing an instruction
@@ -43,7 +43,6 @@ import time
 ROOT_DOCS = {
     "CLAUDE.md": "PM(주 세션)의 규칙 — 세션마다 자동으로 실림",
     "HANDOFF.md": "새 세션이 가장 먼저 읽는 인수인계",
-    "CODING_GUIDE.md": "만들어지는 코드가 지킬 규칙",
     "DESIGN_NOTES.md": "하네스 다음 버전 후보(확정 아님)",
     "README.md": "사람이 읽는 소개와 사용법",
     "INCIDENTS.md": "장치로 옮기지 못한 실수의 대기열",
@@ -1306,6 +1305,9 @@ def handoff_notices(root, start_event):
     return lines
 
 
+AGENT_DENY_RULES = ("Agent(general-purpose)", "Agent(claude)")
+
+
 def selfcheck():
     """Print one line per problem; print nothing when the hooks are in place and the plugins are installed."""
     sys.stdout.reconfigure(encoding="utf-8")
@@ -1313,7 +1315,8 @@ def selfcheck():
     root = project_root()
     try:
         with open(os.path.join(root, ".claude", "settings.json"), encoding="utf-8") as f:
-            hooks = json.load(f).get("hooks", {})
+            settings = json.load(f)
+        hooks = settings.get("hooks", {})
     except (OSError, ValueError) as error:
         print(message("session-settings-unreadable", notice=True, error=error))
         hooks = None
@@ -1324,6 +1327,12 @@ def selfcheck():
         commands = [h.get("command", "") for group in hooks.get(event, []) for h in group.get("hooks", [])]
         if not any("harness-hook.py" in c and c.rstrip().endswith(mode) for c in commands):
             print(message("session-hook-missing", notice=True, event=event, mode=mode, label=label))
+    if hooks is not None:
+        permissions = settings.get("permissions")
+        deny = permissions.get("deny") if isinstance(permissions, dict) else None
+        for rule in AGENT_DENY_RULES:
+            if not isinstance(deny, list) or rule not in deny:
+                print(message("session-deny-missing", notice=True, rule=rule))
     if not os.path.isfile(os.path.join(root, MESSAGES)):  # the one text kept in code: it must show when the file is missing
         print("하네스 훅 경고: %s가 없습니다 — 훅이 막을 때 이유 대신 짧은 기본 문구만 나옵니다. 하네스 저장소의 같은 파일을 복사해 두세요." % MESSAGES)
     try:

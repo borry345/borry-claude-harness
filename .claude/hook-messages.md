@@ -110,6 +110,11 @@ INCIDENTS·옛 RUN_LOG·지시 문서 보호와 반복 실패 차단
 
 반복 실패 알림
 
+## session-deny-missing
+> 세션 시작 때 settings.json의 deny에 에이전트 거부 규칙이 없을 때 (selfcheck). 빈칸: 규칙
+
+하네스 훅 경고: .claude/settings.json의 permissions.deny에 {rule}이 없습니다. 정의가 없는 범용 에이전트가 CLAUDE.md를 받고 일할 수 있습니다 — 하네스의 settings.json과 병합하세요.
+
 ## session-plugin-off-required
 > 세션 시작 때 꼭 필요한 하네스 플러그인이 이 프로젝트에서 꺼져 있을 때 (selfcheck). 빈칸: 플러그인 이름, 없으면 안 되는 이유, 켜는 명령, 아래 session-plugin-note
 

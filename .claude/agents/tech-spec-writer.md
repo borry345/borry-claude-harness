@@ -68,7 +68,7 @@ After writing the file, report:
 
 - Modify an existing file with `Edit`. Never rewrite an existing file with `Write` in order to append
   to it: reproducing the whole file risks converting its line endings, corrupting non-ASCII text, and
-  silently altering the parts you retype. See [CODING_GUIDE.md section 7](../../CODING_GUIDE.md#7-파일-형식-보존과-공통-규칙의-단위) (file format preservation).
+  silently altering the parts you retype. See [coding-guide skill section 7](../skills/coding-guide/SKILL.md#7-파일-형식-보존과-공통-규칙의-단위) (file format preservation).
 - Use `Write` only to create a file that does not exist yet.
 - Read a file before editing it, and preserve its existing line endings (CRLF/LF) and indentation.
 - If the change you need would touch a file you do not own, do not edit it -- report it to the PM.

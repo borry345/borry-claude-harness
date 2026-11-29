@@ -13,14 +13,20 @@ description: Claude Code 동작에 대한 실측·공식 문서 확인 기록. �
 
 - **커스텀 에이전트가 Agent 도구의 `subagent_type`으로 보이는지는 세션마다 다르다.** 버전과 실행 위치에 따라 갈리고 원인은 미확인이다. workspace trust는 원인이 아니다 — 공식 문서는 신뢰 전에도 "the subagent still runs, but Claude Code skips its frontmatter hooks"라고 적는다(2026-10-16). 세션을 시작할 때 목록을 확인한다.
 - **보이면 그 타입으로 부른다(네이티브 경로).** 이 경로에서는 정의 파일의 `tools:`가 강제된다. `tools:`에 없는 `Edit`를 부르면 `No such tool available: Edit`가 온다(실측 2026-10-15).
-- **안 보이면 `general-purpose`에 "정의 파일을 따르라"고 적어 부른다(우회 경로).** 이 경로에서 프런트매터는 프롬프트의 글일 뿐이다. `tools:`는 적용되지 않는다 — `tools: Read`만 둔 정의로 불렀는데 `Write`가 프롬프트도 오류도 없이 성공했다(실측 2026-10-16). `model:`도 무시된다. `skills:`·`hooks:`는 이 경로에서 따로 재지 않았고, 같다고 보고 쓴다. 따라서 이 경로에서 "도구를 빼서 막는다"는 강제가 아니다. 강제가 필요하면 `permissions.deny`나 훅을 쓴다.
+- **`general-purpose`에 "정의 파일을 따르라"고 적어 부르는 길(옛 우회 경로)은 쓰지 않는다. 설정이 막는다.** 아래 측정은 그 이유로 남긴다. 이 경로에서 프런트매터는 프롬프트의 글일 뿐이다. `tools:`는 적용되지 않는다 — `tools: Read`만 둔 정의로 불렀는데 `Write`가 프롬프트도 오류도 없이 성공했다(실측 2026-10-16). `model:`도 무시된다. `skills:`·`hooks:`는 이 경로에서 따로 재지 않았고, 같다고 보고 쓴다. 따라서 이 경로에서 "도구를 빼서 막는다"는 강제가 아니다. 강제가 필요하면 `permissions.deny`나 훅을 쓴다.
 - **`@` 멘션은 네이티브 경로다**(공식, 2026-10-16). 공식의 명시적 호출은 셋이다: 이름을 자연어로 부르기(위임 여부는 Claude가 판단), `@` 멘션("guarantees the subagent runs for one task"), `--agent`/`agent` 설정(세션 전체). 프런트매터 훅은 "Agent 도구 또는 `@` 멘션"에서 발화한다. `@` 멘션은 사용자가 프롬프트에 쓰는 행동이라 PM이 스스로 쓸 수 없다. 프런트매터가 반드시 적용돼야 하는 단계에서는 PM이 사용자에게 `@` 멘션 호출을 요청할 수 있다.
 - **하위 에이전트가 띄운 하위 에이전트를 기다릴 수 있다고 믿을 수 없다.** team-lead 안에서 tester를 `run_in_background: false`로 불러도 비동기로 바뀌었다(관측 2026-10-08). 그 뒤 판정까지 마친 적도, 판정이 빈 채로 돌아온 적도 있다. 원인이 중첩 자체인지 fork mode인지는 확정하지 못했다. 공식 안내는 "중첩 위임이 필요하면 메인 대화에서 연달아 호출하라"이다. 그래서 이 하네스는 에이전트가 다른 에이전트를 부르는 구조를 전제하지 않고, 모든 호출이 PM에서 나간다. PM이 tester를 포그라운드로 부르면 같은 턴에 보고가 돌아온다(확인 2026-10-08, fork mode가 꺼진 세션 한정).
 - **백그라운드 실행은 도구 목록을 한 번 더 거른다**(공식, 2026-10-15). 백그라운드 서브에이전트는 MCP 도구는 전부 유지하되 빌트인은 `Read`, `Grep`, `Glob`, `LSP`, `Bash`, `PowerShell`, `Edit`, `Write`, `NotebookEdit`, `WebFetch`, `WebSearch`, `TodoWrite`, `Skill`, `ToolSearch`, `EnterWorktree`, `ExitWorktree`, `Monitor`, `TaskStop`, `SendMessage`, `Artifact`(+보고용 `SubagentHandback`)만 남는다. 나머지는 `tools:`에 적어도 제거된다. `AskUserQuestion`·`Agent`·`ListAgents`가 빠지므로 백그라운드 서브에이전트는 사용자에게 직접 묻지 못한다.
-- **쓰는 프런트매터 필드**: `omitClaudeMd`(에이전트 6개 전부. 네이티브 경로에서 `CLAUDE.md`가 컨텍스트에 들어오지 않는 것을 실제 세션에서 확인, 2026-11-21. 우회 경로에서는 적용되지 않는다), `skills`(tester의 `baseline-handoff`, spec-writer·tech-spec-writer의 `spec-writing`). **아직 쓰지 않는 필드**: `disallowedTools`(허용목록을 다시 쓰지 않고 특정 도구만 제거. 둘 다 설정하면 `disallowedTools`가 먼저 적용된 뒤 `tools`가 해석된다), `permissionMode`, `maxTurns`, `isolation: worktree`, `memory`, `hooks`, `background`(그 에이전트를 백그라운드에 고정), `effort`, `autoCompactWindow`, `mcpServers`, `model: inherit`. `skills:`는 이름을 적은 스킬의 전문이 주입되므로(공식) 전부 프리로드하면 스킬을 둔 목적과 어긋난다. 선택적으로만 쓴다.
+- **쓰는 프런트매터 필드**: `omitClaudeMd`(에이전트 9개 전부. 이 필드가 `true`인 에이전트는 `CLAUDE.md`를 받지 않는다 — 실측 2026-11-21, 2.1.332에서 다시 확인), `skills`(tester의 `baseline-handoff`·`coding-guide`, implementer·team-lead의 `coding-guide`, spec-writer·tech-spec-writer의 `spec-writing`, incidents-summarizer의 `incidents-summary`). **아직 쓰지 않는 필드**: `disallowedTools`(허용목록을 다시 쓰지 않고 특정 도구만 제거. 둘 다 설정하면 `disallowedTools`가 먼저 적용된 뒤 `tools`가 해석된다), `permissionMode`, `maxTurns`, `isolation: worktree`, `memory`, `hooks`, `background`(그 에이전트를 백그라운드에 고정), `effort`, `autoCompactWindow`, `mcpServers`, `model: inherit`. `skills:`는 이름을 적은 스킬의 전문이 주입되므로(공식) 전부 프리로드하면 스킬을 둔 목적과 어긋난다. 선택적으로만 쓴다.
 - **자동 모드에서 하위 에이전트의 보고는 `SubagentHandback` 도구로 전달된다**(공식, v2.1.271 이상. 실측 2026-11-25, 대화형). 이때 `SubagentStop`의 `last_assistant_message`와 `PostToolUse(Agent)`의 내용은 보고가 아니다. 플러그인 모듈의 `agent.report`는 `e.text`로 보고를 받는다 — 이 경로로 온 보고의 "확인하지 못한 것" 절을 플러그인이 읽었다.
 - **Agent 결과의 `totalTokens`는 마지막 요청 한 번의 값이다**(공식, 2026-11-25). 실행 전체의 합이 아니므로 비용으로 읽지 않는다.
 - **압축 뒤에도 기록 파일의 ID로 하위 에이전트를 재개할 수 있다**(실측 2026-11-25). 압축하면 PM의 목록에서 하위 에이전트가 사라지지만, `~/.claude/projects/<프로젝트>/<세션>/subagents/agent-<ID>.meta.json`의 ID로 `SendMessage`를 보내면 옛 맥락을 가진 채 재개된다. 짧게 답하라는 질문에 옛 최종 보고 전문이 다시 온 적이 있다(1회 관측).
+- `permissions.deny`의 `Agent(general-purpose)`가 `general-purpose` 호출을 막는다. `subagent_type`을 생략한 호출도 같은 규칙에 걸린다(실측, 2.1.332).
+- 막힌 뒤 모델은 우회하지 않고 사용자에게 되묻는다(실측, 2.1.332).
+- 내장 에이전트 종류: `claude`, `Explore`, `general-purpose`, `Plan`, `statusline-setup`, `web-fetch`(실측, 2.1.332). `claude`는 문서상 "모든 도구를 가진 범용 catch-all"이고 `Agent(claude)` 거부 규칙이 막는다(실측).
+- `Explore`·`Plan`·`web-fetch`는 `CLAUDE.md`를 받지 않는다(공식, `Explore`는 실측). `general-purpose`·`claude`는 받으므로 막는다.
+- fork는 PM의 복제라 막지 않는다.
+- `skills:` 미리 읽기는 스킬 본문을 도구 호출 없이 싣는다(실측, 2.1.332). 내장 에이전트는 미리 읽지 않는다.
 
 ## fork mode
 
@@ -75,7 +81,7 @@ description: Claude Code 동작에 대한 실측·공식 문서 확인 기록. �
 
 ## 미실측
 
-- 우회 경로에서 `skills:`·`hooks:`가 적용되는지.
+- 여러 스킬을 `skills:`에 쓰는 표기.
 - `CLAUDE_CODE_FORK_SUBAGENT=0`.
 - sandbox(써 본 적 없음).
 - 무효 설정의 시작 경고(`Write(경로)` 규칙 등). 문서 근거만 있다.

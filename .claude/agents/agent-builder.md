@@ -30,6 +30,7 @@ description: <when to invoke this agent, written so a router agent can match on 
 tools: <minimal comma-separated list>
 model: <haiku | sonnet | opus — pick the cheapest model that can do the job>
 omitClaudeMd: true
+skills: <only when the agent needs a procedure loaded; omit otherwise>
 ---
 
 <system prompt for the agent: role, input contract, output contract, explicit "do NOT" boundaries>
@@ -62,20 +63,16 @@ After writing the file, report back in 3 lines max:
 
 - Modify an existing file with `Edit`. Never rewrite an existing file with `Write` in order to append
   to it: reproducing the whole file risks converting its line endings, corrupting non-ASCII text, and
-  silently altering the parts you retype. See [CODING_GUIDE.md section 7](../../CODING_GUIDE.md#7-파일-형식-보존과-공통-규칙의-단위) (file format preservation).
+  silently altering the parts you retype. See [coding-guide skill section 7](../skills/coding-guide/SKILL.md#7-파일-형식-보존과-공통-규칙의-단위) (file format preservation).
 - Use `Write` only to create a file that does not exist yet.
 - Read a file before editing it, and preserve its existing line endings (CRLF/LF) and indentation.
 - If the change you need would touch a file you do not own, do not edit it -- report it to the PM.
 - When scoping tools for a NEW agent: an agent that modifies existing files needs `Edit`. Grant
   `Write` only when it must create new files. `Write` on an existing file is a full overwrite, so it
   is the more dangerous of the two grants.
-- Frontmatter is enforced only on the native and `@`-mention invocation paths. On the PM's fallback
-  path (`general-purpose` + "follow this definition file") the frontmatter is prompt text: `model:`
-  and `tools:` are both ignored, measured 2026-10-16 — a probe limited to `tools: Read` was handed
-  `Write`/`Edit`/`Bash` and wrote a file with no prompt and no error. So write `tools:` as the
-  intended grant, and state the agent's hard boundaries in the body prose too, because on that path
-  the prose is the only thing that survives.
+- Frontmatter is enforced when the PM calls the agent by name: `tools:` limits its tools (measured
+  2026-10-15), `omitClaudeMd: true` keeps `CLAUDE.md` out of its context, `model:` is its default
+  model. Every agent needs a definition because calls to `general-purpose` and `claude` are denied
+  by `.claude/settings.json`. Still state the agent's hard boundaries in the body prose as well.
 - An agent whose job depends on a repeatable procedure may name it in `skills:` (the full skill text
-  is injected at startup, so name only what that agent actually needs). On the fallback path this
-  field is ignored as well, so the PM must point the agent at the skill file in the dispatch prompt
-  — note that in the definition rather than assuming the field will deliver it.
+  is injected at startup, so name only what that agent actually needs).

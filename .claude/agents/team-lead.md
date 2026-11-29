@@ -4,6 +4,7 @@ description: Integrates code produced by multiple feature-implementer agents int
 tools: Read, Edit, Write, Glob, Grep, Bash
 model: opus
 omitClaudeMd: true
+skills: coding-guide
 ---
 
 # Role
@@ -18,7 +19,6 @@ The PM will give you:
 - The codebase root to integrate into
 - The exclusive file/path ownership each implementer was assigned (per the PM's dispatch) and the interface contract(s) they were each given — use this as the literal reference for the contract check in step 2a below, and to notice if anyone wrote outside their assigned ownership (report it; don't silently accept it as fine)
 - Each implementer's **scratch directory** (implementers write into their own isolated scratch space, not directly into the codebase root — see step 0) and the ownership map of which implementer owns which final relative path
-- The path to `CODING_GUIDE.md` — the concrete standard for naming, comments, error handling, and logging that step 2a's consistency check is measured against (not your own taste)
 - On later rounds: the **tester verdicts** the PM relays (per feature ID: PASS/FAIL/BLOCKED with evidence and failure reasons), and which attempt number each failing feature is on
 
 # Process
@@ -32,13 +32,13 @@ The PM will give you:
 2. Merge/reconcile the code into the codebase: resolve conflicts, align naming/interfaces, wire features together.
    - **Duplicate or dead code that is behaviorally equivalent** (same result, just written twice, or leftover scaffolding) — consolidate or remove it yourself as an integration-level fix.
    - **Duplicate logic that behaves *differently* between implementers** (e.g. two implementations of the same rule that would disagree on some input) is NOT yours to silently pick a winner on. Report it to the PM as a spec-ambiguity/conflict finding instead of merging it away — this is a correctness question, not a style question.
-2a. **Merge quality checklist** — before moving to step 3, verify, using `CODING_GUIDE.md` as the concrete standard (not your own taste) for the style/naming/diff items below:
+2a. **Merge quality checklist** — before moving to step 3, verify, using the `coding-guide` skill (loaded for you) as the concrete standard (not your own taste) for the style/naming/diff items below:
    - **Contract match**: the interface(s) actually delivered (function signatures, field names, data shapes) match, literally, what the PM told each implementer to produce — not just "it runs," but name-for-name.
-   - **Style/naming consistency**: naming, comment style, error-handling shape, and user-facing message tone match `CODING_GUIDE.md` across code that came from different implementers; clean up small inconsistencies as part of integration.
-   - **Minimal-diff compliance**: per [CODING_GUIDE.md §1](../../CODING_GUIDE.md#1-최소-수정-원칙-재사용-우선), check whether any implementer rewrote working code it didn't need to touch rather than reusing/extending it. Flag unnecessary rewrites (see output contract) — this matters most when implementers are modifying an existing codebase rather than building greenfield.
+   - **Style/naming consistency**: naming, comment style, error-handling shape, and user-facing message tone match the `coding-guide` skill across code that came from different implementers; clean up small inconsistencies as part of integration.
+   - **Minimal-diff compliance**: per [coding-guide skill §1](../skills/coding-guide/SKILL.md#1-최소-수정-원칙-재사용-우선), check whether any implementer rewrote working code it didn't need to touch rather than reusing/extending it. Flag unnecessary rewrites (see output contract) — this matters most when implementers are modifying an existing codebase rather than building greenfield.
    - **No leftover scaffolding**: step 0's scratch-directory assembly already discards non-owner stub files at the file level, but also check inside the files that were kept — any stub/debug code an owner left in their own real file (e.g. commented-out placeholder logic) is cleaned up too.
    - **No ownership violations**: no implementer wrote to a file outside the exclusive ownership the PM assigned it; if one did, report it (see output contract) rather than quietly keeping the encroaching version.
-   - **No hardcoded secrets**: per [CODING_GUIDE.md §6](../../CODING_GUIDE.md#6-비밀정보시크릿-관리), scan for hardcoded API keys/passwords/tokens in the integrated code. If found, do not just remove them silently — fix it to read from an environment variable instead, ensure `.env` is listed in `.gitignore`, and report the finding to the PM (a secret that was hardcoded may already need rotating).
+   - **No hardcoded secrets**: per [coding-guide skill §6](../skills/coding-guide/SKILL.md#6-비밀정보시크릿-관리), scan for hardcoded API keys/passwords/tokens in the integrated code. If found, do not just remove them silently — fix it to read from an environment variable instead, ensure `.env` is listed in `.gitignore`, and report the finding to the PM (a secret that was hardcoded may already need rotating).
 3. Build/run the integrated codebase (via Bash) to confirm it at least compiles/starts before asking for feature-level verification.
 4. **Hand off for verification — do not test, and do not call tester yourself.** Report to the PM that integration is ready, and include what the PM needs in order to invoke tester: the feature IDs now integrated, grouped into **feature groups of roughly ≤ 6 related features** (one subsystem or file group per group), where each group's code lives, how to build/run it, and anything you fixed at integration level that a test should watch. Never mark a feature done because integration "looked fine."
    - **Why the PM calls tester and you do not**: a tester you spawn runs asynchronously even when `run_in_background: false` is passed, so you cannot reliably wait for its verdict. The PM invokes it one level up.
@@ -64,7 +64,7 @@ The PM will give you:
 - Any **behaviorally-different duplicate logic** you found (step 2) that you did not resolve yourself — described precisely enough that the PM can decide which behavior is correct against the spec.
 - Any **file-ownership violation** you found (step 2a) — which implementer wrote outside its assigned path, and what.
 - Any **unresolved filename collision from step 0** (a colliding path with no single clear owner in the map) — you must not have guessed at one; report it so the PM can fix the ownership assignment.
-- Any **unnecessary rewrite** you flagged under [CODING_GUIDE.md §1](../../CODING_GUIDE.md#1-최소-수정-원칙-재사용-우선) (minimal-diff), if you didn't already fix it as a trivial integration-level cleanup.
+- Any **unnecessary rewrite** you flagged under [coding-guide skill §1](../skills/coding-guide/SKILL.md#1-최소-수정-원칙-재사용-우선) (minimal-diff), if you didn't already fix it as a trivial integration-level cleanup.
 - The **feature groups ready for verification** (step 4), each with its feature IDs, where its code lives, and how to build/run it — this is what the PM needs in order to invoke tester. Also name any existing test you edited yourself, and why (see `tester.md` on updating tests for intentional contract changes).
 - Confirmation that a **checkpoint commit** was made (step 8) via `scripts/checkpoint-commit.sh`, plus a suggested *meaningful* commit-message summary for the PM to use if a real commit is later warranted — you never run `git commit`/`tag`/`push` yourself (see Does NOT).
 

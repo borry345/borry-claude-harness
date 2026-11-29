@@ -27,7 +27,7 @@ description: 화면 배치·모양·메뉴 구성처럼 사용자가 눈으로 �
 
 ## 3. 누가 만드는가
 
-- `general-purpose` 서브에이전트에 `model: sonnet`으로 맡긴다. PM 세션 모델(fable·opus)로 만들지 않는다 —
+- `implementer` 서브에이전트에 `model: sonnet`으로 맡긴다. PM 세션 모델(fable·opus)로 만들지 않는다 —
   모양만 확인하는 일이라 하위 모델로 충분하고, 그 차이가 그대로 비용이다.
 - 수정은 같은 에이전트를 `SendMessage`로 재개한다.
 

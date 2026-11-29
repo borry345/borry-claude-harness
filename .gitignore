@@ -1,4 +1,4 @@
-# 비밀정보 (CODING_GUIDE.md §6)
+# 비밀정보 (coding-guide 스킬 §6)
 .env
 .env.*
 !.env.example

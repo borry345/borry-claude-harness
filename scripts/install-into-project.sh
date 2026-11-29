@@ -80,12 +80,16 @@ echo "대상  : $TARGET"
 echo
 
 # 루트 문서 (CLAUDE.md는 반드시 프로젝트 최상위 루트여야 자동 로드된다)
-for f in CLAUDE.md CODING_GUIDE.md DESIGN_NOTES.md; do
+for f in CLAUDE.md DESIGN_NOTES.md; do
   copy_one "$f"
 done
 # PM의 규칙은 CLAUDE.md로 옮겼다. 이미 설치된 프로젝트에 옛 ORCHESTRATION.md가 남아 있으면 알린다.
 if [ -e "$TARGET/ORCHESTRATION.md" ]; then
   echo "  안내: 옛 ORCHESTRATION.md가 남아 있습니다 — PM의 규칙은 이제 CLAUDE.md에 있으니 직접 지우세요"
+fi
+# 코드 규칙은 coding-guide 스킬로 옮겼다. 이미 설치된 프로젝트에 옛 CODING_GUIDE.md가 남아 있으면 알린다.
+if [ -e "$TARGET/CODING_GUIDE.md" ]; then
+  echo "  안내: 옛 CODING_GUIDE.md가 남아 있습니다 — 코드 규칙은 이제 coding-guide 스킬에 있으니 직접 지우세요. CLAUDE.md가 @CODING_GUIDE.md를 가져오고 있으면 그 줄도 지우세요"
 fi
 # HANDOFF.md는 프로젝트의 쪽지라서 --force로도 덮어쓰지 않는다.
 if [ -e "$TARGET/HANDOFF.md" ]; then
@@ -144,6 +148,10 @@ if [ -f "$TARGET/.claude/settings.json" ] && ! grep -q "harness-hook.py" "$TARGE
   echo
   echo "주의: 대상의 .claude/settings.json에 하네스 훅이 없습니다(기존 설정을 덮어쓰지 않았습니다). 하네스의 hooks 블록을 직접 병합하세요."
 fi
+if [ -f "$TARGET/.claude/settings.json" ] && ! { grep -Fq "Agent(general-purpose)" "$TARGET/.claude/settings.json" && grep -Fq "Agent(claude)" "$TARGET/.claude/settings.json"; }; then
+  echo
+  echo "주의: 대상의 .claude/settings.json의 permissions.deny에 Agent(general-purpose)·Agent(claude) 거부 규칙이 없습니다(기존 설정을 덮어쓰지 않았습니다). 정의가 없는 범용 에이전트가 CLAUDE.md를 받고 일할 수 있으니 하네스의 deny 두 줄을 직접 병합하세요."
+fi
 
 # 줄바꿈은 .gitattributes가 맡는다(훅은 없다). 대상 것이 text=auto를 안 쓰면 알리기만 한다.
 if [ -f "$TARGET/.gitattributes" ] && ! tr -d '\r' < "$TARGET/.gitattributes" | grep -Eq '^\*[[:space:]]+text=auto'; then
@@ -159,7 +167,7 @@ fi
 if [ -e "$TARGET/.claude/settings.json" ] && [ "$SKIPPED" -gt 0 ]; then
   if ! cmp -s "$HARNESS/.claude/settings.json" "$TARGET/.claude/settings.json"; then
     echo
-    echo "주의: 대상의 .claude/settings.json이 하네스 것과 다릅니다. git commit/tag/push/reset, npm install 등의 승인 게이트(permissions.ask)와 지시 문서 편집 승인(Edit(CLAUDE.md) 등 여덟 줄)이 그 파일에 있는지, 옛 permissions.deny에 같은 줄이 남아 있지 않은지 직접 확인하고 필요하면 병합하세요."
+    echo "주의: 대상의 .claude/settings.json이 하네스 것과 다릅니다. git commit/tag/push/reset, npm install 등의 승인 게이트(permissions.ask)와 지시 문서 편집 승인(Edit(CLAUDE.md) 등 일곱 줄)이 그 파일에 있는지, 옛 permissions.deny에 같은 줄이 남아 있지 않은지 직접 확인하고 필요하면 병합하세요."
   fi
 fi
 echo

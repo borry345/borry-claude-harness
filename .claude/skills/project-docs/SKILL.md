@@ -29,7 +29,7 @@ description: 프로젝트 문서의 이름·위치·소유자, INCIDENTS의 범�
 | `INCIDENTS.md` | PM이 incidents.py로 한 줄을 적고 지움(파일을 직접 고치지 않는다) | 하네스 루트(하네스 자체 변경용) **와** 각 프로젝트 루트(그 프로젝트 작업용) — 각각 별개 파일, 용도는 아래 참고 |
 | `INCIDENTS_SUMMARY.md` | incidents-summarizer (하네스 검토 때마다 덮어씀) | 하네스 루트에만 |
 | `logs/tool-failures.tsv`, `logs/guard-blocks.tsv` | 훅 (사람과 에이전트는 쓰지 않는다) | 프로젝트 루트의 `logs/` — 반복 실패, 훅이 막은 호출의 기록 |
-| `CLAUDE.md`, `CODING_GUIDE.md`, `HANDOFF.md` | PM | 하네스 루트에만, 딱 1개씩만 존재 |
+| `CLAUDE.md`, `HANDOFF.md` | PM | 하네스 루트에만, 딱 1개씩만 존재 |
 
 **`SPEC.md`/`TECH_SPEC.md`를 분리한 이유**: 처음엔 tech-spec-writer가 spec-writer의 `SPEC.md`를
 "이어서 확장"하게 했었는데, 두 문서는 구조 자체가 다르다(tech-spec-writer만의 "기존 코드 구조

@@ -90,7 +90,7 @@ description: 하네스 자체의 변경(문서·스킬·에이전트 정의·설
     |---|---|---|---|---|---|
     | 독립 검증 | 구현된 **코드** | `SPEC.md` 수용 기준 | PM이 호출한 tester(team-lead 맥락 차단) | 구현 뒤, 위험도 높을 때만 | `tester-round` 스킬, `tester.md` |
     | 릴리스 교차검증 | **하네스 문서·설정** | 공식 Claude Code 문서 | 그 변경을 만들지 않은 **다른 PM 세션** | 릴리스 커밋 또는 태그 없는 커밋의 묶음이 쌓인 뒤, 4문서 상한 | 이 스킬의 첫 항목, `reviews/` |
-    | 기획 문서 독립 검토 | 프로젝트의 **PRD·SPEC·TECH_SPEC** | 세 문서 상호 대조, PRD 요구, 확정 결정 | PM이 호출한 맥락 없는 독립 에이전트 | SPEC·TECH_SPEC 확정 직후, 트리거 충족 시 | `plan-review` 스킬 |
+    | 기획 문서 독립 검토 | 프로젝트의 **PRD·SPEC·TECH_SPEC** | 세 문서 상호 대조, PRD 요구, 확정 결정 | PM이 호출한 `plan-reviewer` | SPEC·TECH_SPEC 확정 직후, 트리거 충족 시 | `plan-review` 스킬 |
 
     세션 = 공식 용례의 session(인터랙티브·`-p`·백그라운드). 서브에이전트는 세션이 아니다("Subagents work within a single session") — 그래서 기획 문서 독립 검토의 주체(서브에이전트)와 릴리스 교차검증의 주체(세션)는 겹치지 않는다.
   - **검토자 세션의 개설(2026-10-28 사용자 결정 C1, 2026-11-02 본문 반영)**: 하네스 업데이트의 **적용**은 교훈의 맥락을 가진 작성자 세션이 하고, **검토**는 다른 세션이 한다. 검토자 세션을 여는 방법은 둘이다. ⓐ 기본 — 사용자가 하네스 폴더에서 새 세션을 열고 `reviews/<날짜>-unreleased-r0-request.md`를 가리키는 한 줄만 입력한다(2026-10-20·2026-11-02 선례, 프롬프트·도구를 작성자가 정하지 않아 독립성이 가장 높다, 사용자 중계 2회). ⓑ 사용자가 "알아서 검토해 달라"고 하면 작성자 PM이 `claude -p`로 열어도 된다(2026-10-28 선례) — 조건: 프롬프트 원문을 `reviews/` 문서에 저장, 허용 도구에 curl류(두 번째 검증 수단) 포함, 검토자 문서는 개행 변환 외 수정 금지(오기 정정은 응답 문서에 공개), 같은 검토자를 서명까지 `--resume`으로 이어 쓴다, 중첩 실행이라 `CLAUDECODE`·`CLAUDE_CODE_ENTRYPOINT`를 지우고(10-28 실측 — `CLAUDECODE`는 공식 env-vars 문서에 있고 `CLAUDE_CODE_ENTRYPOINT`는 없다. 공식은 대신 `CLAUDE_CODE_CHILD_SESSION`·`CLAUDE_CODE_FORCE_SESSION_PERSISTENCE`를 적는다, 2026-11-02 r1 E) 하네스 폴더는 신뢰되지 않아 `--allowedTools`를 명시한다(공식 permissions: `claude -p`에서 프로젝트 `permissions.allow`는 "Not used"). 실측 비용(ⓑ, 2026-10-28): 두 라운드 약 $6.8, 15분. 상세 후보 메모는 `DESIGN_NOTES.md` B5.

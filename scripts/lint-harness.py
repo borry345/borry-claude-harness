@@ -23,7 +23,7 @@ import sys
 sys.stdout.reconfigure(encoding="utf-8")
 
 # Documents every session reads in full. Their combined size is what the budget protects.
-MUST_READ = ["CLAUDE.md", "CODING_GUIDE.md"]
+MUST_READ = ["CLAUDE.md"]
 LINE_BUDGET = 200
 # HANDOFF.md is not read every session (a start-up notice says when to read it), so it is outside the line budget and the
 # date check; it is still a root document, and its links and paths are checked.
@@ -59,7 +59,6 @@ ROOT_DOC_REF = re.compile(r"`([A-Z][A-Z_]*\.md)`")
 # A document name followed by quoted section titles, with or without backticks and ".md":
 # `CLAUDE.md` "절", CLAUDE "절", `CLAUDE`의 "절".
 SECTION_REF = re.compile(r"(?<![\w./-])`?CLAUDE(?:\.md)?`?(?:의)?\s*((?:\"[^\"]+\"(?:\s*[,·]\s*)?)+)")
-GUIDE_SECTION_REF = re.compile(r"(?<![\w./-])`?CODING_GUIDE(?:\.md)?`?(?:의)?\s*§(\d+)")
 MARKER = re.compile(r"\d{4}-\d{2}-\d{2}|[A-Z]{2,}\d+|\d[\d,.]*\d\s?[%kKM]?|\d\s?%")
 LIST_ITEM = re.compile(r"\s*(?:[-*]|\d+[.)])\s")
 HANGUL = re.compile(r"[\uac00-\ud7a3]")
@@ -134,6 +133,8 @@ def check_frontmatter(agents, skills):
         for key in ("description", "tools", "model"):
             if not fields.get(key):
                 errors.append("%s: 머리말에 %s가 없다" % (posix(path), key))
+        if fields.get("omitClaudeMd") != "true":
+            errors.append("%s: 머리말에 `omitClaudeMd: true`가 없다 — 이 필드가 에이전트에게 CLAUDE.md가 실리는 것을 막는 유일한 장치다" % posix(path))
     description_total = 0
     for path in skills:
         fields, body = split_frontmatter(read(path)[1])
@@ -170,16 +171,10 @@ def check_references(scanned, skills, is_harness_repo):
     skill_names = {os.path.basename(os.path.dirname(p)) for p in skills}
     skill_sections = skill_anchors(skills)
     anchors = []
-    guide_sections = set()
     if os.path.isfile("CLAUDE.md"):
         # A section is a heading or a bold lead-in ("**title ...**") — both are used as anchors.
         body = read("CLAUDE.md")[1]
         anchors = [l for l in body.splitlines() if l.startswith("#")] + re.findall(r"\*\*([^*]+)\*\*", body)
-    if os.path.isfile("CODING_GUIDE.md"):
-        for l in read("CODING_GUIDE.md")[1].splitlines():
-            m = re.match(r"## (\d+)\.", l)
-            if m:
-                guide_sections.add(m.group(1))
 
     seen = {}
     skipped_harness_only = set()
@@ -213,9 +208,6 @@ def check_references(scanned, skills, is_harness_repo):
                 for title in re.findall(r"\"([^\"]+)\"", group):
                     if not any(title in a for a in anchors):
                         errors.append("%s: CLAUDE.md에 없는 절 \"%s\"" % (where, title))
-            for num in GUIDE_SECTION_REF.findall(line):
-                if num not in guide_sections:
-                    errors.append("%s: CODING_GUIDE.md에 없는 절 §%s" % (where, num))
             key = line.strip().lstrip("-*0123456789. ").strip()
             if len(key) >= DUPLICATE_MIN_CHARS and not key.startswith("|"):
                 seen.setdefault(key, []).append(where)
@@ -425,10 +417,14 @@ def check_placement(skills):
                 errors.append("%s: 허용 목록 밖의 md 파일이다" % rel)
 
 
+AGENT_DENY_RULES = ("Agent(general-purpose)", "Agent(claude)")
+
+
 def check_hooks():
     """Every script a settings.json hook calls must exist, and the harness hooks must be wired up."""
     try:
-        hooks = json.loads(read(".claude/settings.json")[1]).get("hooks", {})
+        settings = json.loads(read(".claude/settings.json")[1])
+        hooks = settings.get("hooks", {})
     except (OSError, ValueError) as error:
         errors.append(".claude/settings.json: 읽지 못했다 (%s)" % error)
         return
@@ -446,6 +442,11 @@ def check_hooks():
     for mode in ("selfcheck", "md-guard", "dispatch-check", "guard", "tool-failure"):
         if not any("harness-hook.py" in c and (" " + mode) in c for c in commands):
             errors.append(".claude/settings.json: `harness-hook.py %s` 훅이 연결돼 있지 않다" % mode)
+    permissions = settings.get("permissions")
+    deny = permissions.get("deny") if isinstance(permissions, dict) else None
+    for rule in AGENT_DENY_RULES:
+        if not isinstance(deny, list) or rule not in deny:
+            errors.append(".claude/settings.json: permissions.deny에 `%s`가 없다 — 정의가 없는 범용 에이전트가 CLAUDE.md를 받고 일할 수 있다" % rule)
     # Line endings are not guarded by a hook any more: .gitattributes is the only device.
     try:
         attributes = read(".gitattributes")[1]
