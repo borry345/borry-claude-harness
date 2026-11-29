@@ -59,13 +59,18 @@ INCIDENTS.md는 PM 전용입니다 — 필요한 내용은 PM에게 요청하세
 RUN_LOG.md는 2026-11-21 이전의 실행 기록이라 읽지 않습니다 — 사고는 INCIDENTS.md, 결정은 기획 문서(하네스 자체는 커밋 메시지)를 보세요
 옛 항목이 꼭 필요하면 사용자에게 그 부분을 요청하세요
 
+## incidents-direct
+> PM이 INCIDENTS.md를 직접 열거나 내용을 출력하려 할 때 (guard, 규칙 incidents-direct)
+
+INCIDENTS.md는 직접 열지 않습니다 — python scripts/incidents.py list(전문은 list --full)로 보고, add·again·close로 고칩니다
+
 ## incidents-write
 > 하위 에이전트가 scripts/incidents.py로 사고 기록을 고치려 할 때 (guard, 규칙 incidents-write)
 
 사고 기록은 PM만 고칩니다 — 필요한 내용은 보고에 적어 PM에게 요청하세요
 
 ## pm-doc
-> 하위 에이전트가 PM 전용 문서(HANDOFF.md, ORCHESTRATION.md)를 읽거나 scripts/handoff.py를 돌리려 할 때 (guard, 규칙 pm-doc)
+> 하위 에이전트가 PM 전용 문서(HANDOFF.md)를 읽거나 scripts/handoff.py를 돌리려 할 때 (guard, 규칙 pm-doc)
 
 이 문서는 PM용이라 하위 에이전트는 읽지 않습니다 — 호출한 쪽의 지시와 자기 정의 파일을 따르세요
 꼭 필요한 내용이 있으면 보고에 적어 PM에게 요청하세요

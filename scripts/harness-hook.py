@@ -41,9 +41,8 @@ import time
 # The role text is shown when the guard stops a write, so the choice "edit an existing document"
 # can be checked against what each document is for.
 ROOT_DOCS = {
-    "CLAUDE.md": "어떤 내용이 어느 문서에 있는지 가리키는 지도",
+    "CLAUDE.md": "PM(주 세션)의 규칙 — 세션마다 자동으로 실림",
     "HANDOFF.md": "새 세션이 가장 먼저 읽는 인수인계",
-    "ORCHESTRATION.md": "PM과 에이전트의 역할·권한·정책",
     "CODING_GUIDE.md": "만들어지는 코드가 지킬 규칙",
     "DESIGN_NOTES.md": "하네스 다음 버전 후보(확정 아님)",
     "README.md": "사람이 읽는 소개와 사용법",
@@ -223,7 +222,7 @@ FAILURE_LOG = "logs/tool-failures.tsv"
 GUARDED_TOOLS = ("Read", "Grep", "Glob", "Bash")
 # Instruction documents no script or shell command may write (matched case-insensitively, either slash, in a Bash command).
 PROTECTED_PATTERNS = (
-    r"(?<![\w.-])(?:claude|handoff|orchestration|coding_guide)\.md\b",
+    r"(?<![\w.-])(?:claude|handoff|coding_guide)\.md\b",
     r"\.claude/(?:agents|skills)/",
     r"\.claude/settings\.json\b",
     r"\.claude/hook-messages\.md\b",
@@ -236,9 +235,11 @@ INTERPRETER_PATTERNS = (
 )
 # Documents a subagent may not read (lowercase name -> rule id in logs/guard-blocks.tsv, which is also the message name); the PM may.
 # The old log is listed too (a subagent is blocked by the broad name match); the PM is blocked from it by reads_old_log below.
-PM_ONLY_DOCS = {"incidents.md": "incidents", "run_log.md": "old-log", "handoff.md": "pm-doc", "orchestration.md": "pm-doc"}
+PM_ONLY_DOCS = {"incidents.md": "incidents", "run_log.md": "old-log", "handoff.md": "pm-doc"}
 # The old log is closed to everyone: lowercase name, and the commands that print file content.
 OLD_LOG = "run_log.md"
+# INCIDENTS.md is closed to the PM too (it uses scripts/incidents.py); judged like the old log, but only for the PM.
+INCIDENTS_DOC = "incidents.md"
 CONTENT_READERS = {"cat", "head", "tail", "less", "more", "type", "sed", "awk", "grep", "egrep", "fgrep", "rg", "findstr",
                    "get-content", "gc", "select-string", "tac", "nl", "python", "python3", "py", "node"}
 # git subcommands that print content, unless one of these flags limits the output to names or counts.
@@ -832,15 +833,20 @@ def pm_only_rule(tool, inp):
     return None
 
 
+def reveals_closed_doc(tool, inp, name):
+    """True when the call would show the content of the document `name` (lowercase), judged only by commands known to print content."""
+    if tool == "Read":
+        return base_lower(inp.get("file_path")) == name
+    if tool == "Grep":
+        return name in (base_lower(inp.get("path")), base_lower(inp.get("glob")))
+    if tool == "Bash":
+        return bash_reveals(str(inp.get("command") or ""), name, False)
+    return False
+
+
 def reads_old_log(tool, inp):
     """True when the call would show the content of the old RUN_LOG.md (applies to the PM as well)."""
-    if tool == "Read":
-        return base_lower(inp.get("file_path")) == OLD_LOG
-    if tool == "Grep":
-        return OLD_LOG in (base_lower(inp.get("path")), base_lower(inp.get("glob")))
-    if tool == "Bash":
-        return bash_reveals(str(inp.get("command") or ""), OLD_LOG, False)
-    return False
+    return reveals_closed_doc(tool, inp, OLD_LOG)
 
 
 def temp_vars(command):
@@ -881,7 +887,7 @@ def names_protected(text, tvars, cwd_temp):
     return False
 
 
-PROTECTED_TARGET = (r"(?:^|/)(?:claude|handoff|orchestration|coding_guide)\.md$",
+PROTECTED_TARGET = (r"(?:^|/)(?:claude|handoff|coding_guide)\.md$",
                     r"(?:^|/)\.claude/settings\.json$",
                     r"(?:^|/)\.claude/hook-messages\.md$",
                     r"(?:^|/)\.claude/(?:agents|skills)(?:/|$)")
@@ -1042,6 +1048,8 @@ def guard(event):
         return 0
     if reads_old_log(tool, inp):
         return block_logged(event, "old-log", message("old-log"))
+    if not event.get("agent_id") and reveals_closed_doc(tool, inp, INCIDENTS_DOC):
+        return block_logged(event, "incidents-direct", message("incidents-direct"))
     if event.get("agent_id"):
         rule = pm_only_rule(tool, inp)
         if rule == "incidents":

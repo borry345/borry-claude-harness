@@ -79,6 +79,7 @@ MSG_REPEAT = "같은 호출이 2회 연속 실패했습니다 — 다시 시도�
 MSG_REPEAT_SUB = "같은 호출이 2회 연속 실패했습니다 — 다시 시도하거나 명령을 바꿔 우회하지 말고, 두 실패의 출력을 근거로 BLOCKED로 보고하세요"
 MSG_RUNLOG = "INCIDENTS.md는 PM 전용입니다 — 필요한 내용은 PM에게 요청하세요"
 MSG_OLDLOG = "RUN_LOG.md는 2026-11-21 이전의 실행 기록이라 읽지 않습니다 — 사고는 INCIDENTS.md, 결정은 기획 문서(하네스 자체는 커밋 메시지)를 보세요\n옛 항목이 꼭 필요하면 사용자에게 그 부분을 요청하세요"
+MSG_INCDIRECT = "INCIDENTS.md는 직접 열지 않습니다 — python scripts/incidents.py list(전문은 list --full)로 보고, add·again·close로 고칩니다"
 MSG_PMDOC = "이 문서는 PM용이라 하위 에이전트는 읽지 않습니다 — 호출한 쪽의 지시와 자기 정의 파일을 따르세요\n꼭 필요한 내용이 있으면 보고에 적어 PM에게 요청하세요"
 MSG_PROTECTED = "지시 문서는 셸이나 스크립트로 고칠 수 없습니다 — Edit·Write 도구로 고치세요(사용자 승인 창이 뜹니다)"
 
@@ -135,8 +136,49 @@ def main():
         for tool, inp in cases:
             code, _, err = run("guard", ev(tool, inp, **sub), project)
             check("subagent %s INCIDENTS blocked" % tool, code == 2 and MSG_RUNLOG in err, err)
-            code, _, _ = run("guard", ev(tool, inp), project)
-            check("main %s INCIDENTS allowed" % tool, code == 0)
+            code, _, err = run("guard", ev(tool, inp), project)
+            if tool == "Glob":  # a file listing shows no content
+                check("main %s INCIDENTS allowed" % tool, code == 0, err)
+            else:
+                check("main %s INCIDENTS blocked (incidents-direct)" % tool, code == 2 and MSG_INCDIRECT in err.replace("\r\n", "\n") and MSG_RUNLOG not in err, err)
+
+        # --- PM opening INCIDENTS.md directly: the same strictness as the old RUN_LOG.md (only commands known to print content) ---
+        def inc_blocked(label, tool, inp):
+            code, _, err = run("guard", ev(tool, inp), project)
+            check("main %s INCIDENTS direct blocked: %s" % (tool, label), code == 2 and MSG_INCDIRECT in err.replace("\r\n", "\n"), err)
+
+        def inc_allowed(label, tool, inp):
+            code, _, err = run("guard", ev(tool, inp), project)
+            check("main %s INCIDENTS direct allowed: %s" % (tool, label), code == 0, err)
+
+        inc_blocked("read", "Read", {"file_path": "C:\\p\\INCIDENTS.md"})
+        inc_blocked("read lower", "Read", {"file_path": "/p/incidents.md"})
+        inc_blocked("grep path", "Grep", {"pattern": "x", "path": "INCIDENTS.md"})
+        inc_blocked("grep glob", "Grep", {"pattern": "x", "glob": "INCIDENTS.md"})
+        for c in ["cat INCIDENTS.md", "head -5 INCIDENTS.md", "tail -n 3 INCIDENTS.md", "sed -n 1,5p INCIDENTS.md", "grep -n x INCIDENTS.md",
+                  "type INCIDENTS.md", "Get-Content INCIDENTS.md", "git diff INCIDENTS.md", "git show HEAD:INCIDENTS.md", "git log -p -- INCIDENTS.md",
+                  "git add . && cat INCIDENTS.md", "python -c \"print(open('INCIDENTS.md').read())\"", "cat C:\\p\\INCIDENTS.md"]:
+            inc_blocked(c[:30], "Bash", {"command": c})
+        inc_allowed("grep repo", "Grep", {"pattern": "INCIDENTS"})
+        inc_allowed("grep dir", "Grep", {"pattern": "INCIDENTS", "path": "."})
+        inc_allowed("grep summary file", "Grep", {"pattern": "x", "path": "INCIDENTS_SUMMARY.md"})
+        inc_allowed("read summary file", "Read", {"file_path": "/p/INCIDENTS_SUMMARY.md"})
+        for c in ["python scripts/incidents.py list", "python scripts/incidents.py list --full", "python scripts/incidents.py add <<'EOF'\nx\nEOF",
+                  "python scripts/incidents.py again 3", "python scripts/incidents.py close 3", "git add INCIDENTS.md", "git status", "git status --short INCIDENTS.md",
+                  "git commit -m \"update INCIDENTS.md\"", "git diff --stat INCIDENTS.md", "git diff --stat", "git log --oneline -- INCIDENTS.md",
+                  "ls INCIDENTS.md", "wc -l INCIDENTS.md", "test -f INCIDENTS.md", "cat INCIDENTS_SUMMARY.md", "cat DESIGN_NOTES.md", "cp INCIDENTS.md .scratch/i.bak"]:
+            inc_allowed(c[:34].replace("\n", " "), "Bash", {"command": c})
+        code, _, err = run("guard", ev("Read", {"file_path": "/p/INCIDENTS.md"}, **sub), project)
+        check("subagent INCIDENTS keeps the incidents message", code == 2 and MSG_RUNLOG in err and MSG_INCDIRECT not in err, err)
+        code, _, err = run("guard", ev("Bash", {"command": "cat INCIDENTS.md"}, **sub), project)
+        check("subagent cat INCIDENTS keeps the incidents message", code == 2 and MSG_RUNLOG in err and MSG_INCDIRECT not in err, err)
+        code, _, err = run("guard", ev("Bash", {"command": "python scripts/incidents.py close 3"}, **sub), project)
+        check("subagent incidents write keeps its own rule", code == 2 and MSG_INCDIRECT not in err, err)
+        code, _, err = run("guard", ev("Bash", {"command": "python scripts/incidents.py list"}, **sub), project)
+        check("subagent incidents list passes as before", code == 0, err)
+        code, _, err = run("guard", ev("Bash", {"command": "cat INCIDENTS.md"}), project)
+        check("incidents-direct block is logged as pm / incidents-direct",
+              code == 2 and any(r[2] == "pm" and r[5] == "incidents-direct" for r in rows(project, "guard-blocks.tsv")), str(rows(project, "guard-blocks.tsv")[-3:]))
         code, _, _ = run("guard", ev("Read", {"file_path": "/p/SPEC.md"}, **sub), project)
         check("subagent reads other file", code == 0)
 
@@ -171,12 +213,12 @@ def main():
         code, _, _ = run("guard", ev("Read", {"file_path": "/p/SPEC.md"}), project)
         check("main reads other file", code == 0)
 
-        # --- F3a2 PM-only documents (HANDOFF, ORCHESTRATION) ---
-        pmcases = [("Read", {"file_path": "C:\\p\\HANDOFF.md"}), ("Read", {"file_path": "/p/orchestration.md"}),
-                   ("Grep", {"pattern": "x", "path": "HANDOFF.md"}), ("Glob", {"pattern": "**/ORCHESTRATION.md"}),
-                   ("Bash", {"command": "cat ORCHESTRATION.md"})]
+        # --- F3a2 PM-only documents (HANDOFF) ---
+        pmcases = [("Read", {"file_path": "C:\\p\\HANDOFF.md"}), ("Read", {"file_path": "/p/handoff.md"}),
+                   ("Grep", {"pattern": "x", "path": "HANDOFF.md"}), ("Glob", {"pattern": "**/HANDOFF.md"}),
+                   ("Bash", {"command": "cat HANDOFF.md"})]
         for tool, inp in pmcases:
-            name = [v for v in inp.values() if "andoff" in v.lower() or "rchestration" in v.lower() or "HANDOFF" in v][0]
+            name = [v for v in inp.values() if "andoff" in v.lower() or "HANDOFF" in v][0]
             code, _, err = run("guard", ev(tool, inp, **sub), project)
             check("subagent %s %s blocked" % (tool, name), code == 2 and MSG_PMDOC in err.replace("\r\n", "\n"), err)
             code, _, _ = run("guard", ev(tool, inp), project)
@@ -191,7 +233,7 @@ def main():
         check("old RUN_LOG keeps its own message", code == 2 and MSG_OLDLOG in err.replace("\r\n", "\n") and MSG_PMDOC not in err and MSG_RUNLOG not in err, err)
 
         # --- F3b interpreter vs instruction document ---
-        bad = ["python -c \"open('ORCHESTRATION.md','w').write('x')\"", "python3 - <<'EOF'\nopen('CLAUDE.md','a')\nEOF",
+        bad = ["python -c \"open('CODING_GUIDE.md','w').write('x')\"", "python3 - <<'EOF'\nopen('CLAUDE.md','a')\nEOF",
                "node -e \"fs.writeFileSync('.claude\\\\agents\\\\x.md','')\"", "perl -pi -e 's/a/b/' HANDOFF.md",
                "bash -c 'echo hi > .claude/settings.json'", "powershell -Command \"Set-Content .claude/skills/a/SKILL.md x\"",
                "py -3 -c \"open('coding_guide.md','w')\""]
@@ -200,7 +242,7 @@ def main():
             check("blocks: %s" % c[:40], code == 2 and MSG_PROTECTED in err, err)
         code, _, _ = run("guard", ev("Bash", {"command": bad[0]}, **sub), project)
         check("subagent also blocked", code == 2)
-        good = ["cat CLAUDE.md", "grep -n x ORCHESTRATION.md", "head -20 HANDOFF.md", "git diff .claude/settings.json",
+        good = ["cat CLAUDE.md", "grep -n x CODING_GUIDE.md", "head -20 HANDOFF.md", "git diff .claude/settings.json",
                 "wc -l CODING_GUIDE.md", "python scripts/lint-harness.py", "python -c \"print(1)\"",
                 "git commit -m \"$(cat <<'EOF'\nupdate CLAUDE.md\nEOF\n)\"", "ls .claude/skills/"]
         for c in good:
@@ -268,32 +310,34 @@ def main():
             blocked("printer: " + c[:44], c)
         blocked("stdout-bound output redirect to stderr still shows", "cat RUN_LOG.md >&2")
         # the harness's own tools may take a document as an argument; other scripts may not
-        for c in ["python scripts/lint-harness.py --slugs ORCHESTRATION.md", "python -I scripts/lint-harness.py RUN_LOG.md",
-                  "python scripts/incidents.py list --full HANDOFF.md", "python scripts/split-doc.py ORCHESTRATION.md --dry-run",
-                  "python scripts/harness-hook.py selfcheck HANDOFF.md", "python scripts/test-harness-hook.py ORCHESTRATION.md",
-                  "python scripts/test-split-doc.py RUN_LOG.md", "cd /x/borry-claude-harness && python /x/borry-claude-harness/scripts/lint-harness.py ORCHESTRATION.md RUN_LOG.md",
+        for c in ["python scripts/lint-harness.py --slugs HANDOFF.md", "python -I scripts/lint-harness.py RUN_LOG.md",
+                  "python scripts/incidents.py list --full HANDOFF.md", "python scripts/split-doc.py HANDOFF.md --dry-run",
+                  "python scripts/harness-hook.py selfcheck HANDOFF.md", "python scripts/test-harness-hook.py HANDOFF.md",
+                  "python scripts/test-split-doc.py RUN_LOG.md", "cd /x/borry-claude-harness && python /x/borry-claude-harness/scripts/lint-harness.py HANDOFF.md RUN_LOG.md",
                   "python scripts/incidents.py list <<'EOF'\nHANDOFF.md mentioned in a body\nEOF", "bash scripts/checkpoint-commit.sh 'msg about RUN_LOG.md'"]:
             allowed("harness tool: " + c[:50].replace("\n", " "), c)
             allowed("harness tool: " + c[:50].replace("\n", " "), c, "sub")
         # incidents.py writes are the PM's: a subagent is stopped by the incidents-write rule, the PM passes
         for c in ["python3 ./scripts/incidents.py add HANDOFF.md", "python scripts/incidents.py add <<'EOF'\nHANDOFF.md mentioned in a body\nEOF"]:
             allowed("harness tool (PM): " + c[:50].replace("\n", " "), c)
-        for c in ["python .scratch/lint-harness.py ORCHESTRATION.md", "python tools/incidents.py HANDOFF.md", "python scripts/other.py ORCHESTRATION.md",
-                  "python scripts/lint-harness.py && python .scratch/x.py ORCHESTRATION.md"]:
+        for c in ["python .scratch/lint-harness.py HANDOFF.md", "python tools/incidents.py HANDOFF.md", "python scripts/other.py HANDOFF.md",
+                  "python scripts/lint-harness.py && python .scratch/x.py HANDOFF.md"]:
             blocked("not a harness tool: " + c[:50], c, "sub")
         blocked("harness tool name elsewhere is no pass", "python -c \"print(open('HANDOFF.md').read())\" scripts/lint-harness.py", "sub")
         # subagents and the PM-only documents: the same per-command judgement
-        for c in ["wc -l HANDOFF.md ORCHESTRATION.md", "ls HANDOFF.md", "git add ORCHESTRATION.md", "git commit -m 'HANDOFF.md fix'",
-                  "grep -n 'ORCHESTRATION.md' README.md", "cp HANDOFF.md .scratch/h.md", "sed -i 's/ORCHESTRATION.md/x/' README.md",
+        for c in ["wc -l HANDOFF.md CODING_GUIDE.md", "ls HANDOFF.md", "git add HANDOFF.md", "git commit -m 'HANDOFF.md fix'",
+                  "grep -n 'HANDOFF.md' README.md", "cp HANDOFF.md .scratch/h.md", "sed -i 's/HANDOFF.md/x/' README.md",
                   "echo 'see INCIDENTS.md'", "cmp HANDOFF.md .scratch/h.md", "git log --oneline -- INCIDENTS.md", "test -f INCIDENTS.md",
-                  "claude -p 'read ORCHESTRATION.md'", "mkdir -p x && cp DESIGN_NOTES.md x/"]:
+                  "claude -p 'read HANDOFF.md'", "mkdir -p x && cp DESIGN_NOTES.md x/"]:
             allowed("sub no content: " + c[:44], c, "sub")
-        for c in ["cat HANDOFF.md", "head -20 ORCHESTRATION.md", "grep -n x ORCHESTRATION.md", "sed -n 1,9p INCIDENTS.md", "./show.sh HANDOFF.md",
-                  "F=\"CLAUDE.md HANDOFF.md ORCHESTRATION.md\"; grep -n x $F", "git show HEAD:ORCHESTRATION.md", "cat a.md | head; tail INCIDENTS.md",
-                  "od -c ORCHESTRATION.md"]:
+        for c in ["cat HANDOFF.md", "head -20 HANDOFF.md", "grep -n x HANDOFF.md", "./show.sh HANDOFF.md",
+                  "F=\"CLAUDE.md HANDOFF.md CODING_GUIDE.md\"; grep -n x $F", "git show HEAD:HANDOFF.md", "od -c HANDOFF.md"]:
             blocked("sub printer: " + c[:44].replace("\n", " "), c, "sub")
             allowed("PM may: " + c[:44].replace("\n", " "), c)
-        for c in ["python -c \"open('HANDOFF.md')\"", "python - <<'EOF'\nprint(open('ORCHESTRATION.md').read())\nEOF"]:
+        for c in ["sed -n 1,9p INCIDENTS.md", "cat a.md | head; tail INCIDENTS.md"]:  # the PM does not open INCIDENTS.md either (incidents-direct)
+            blocked("sub printer: " + c[:44].replace("\n", " "), c, "sub")
+            blocked("PM may not: " + c[:44].replace("\n", " "), c)
+        for c in ["python -c \"open('HANDOFF.md')\"", "python - <<'EOF'\nprint(open('HANDOFF.md').read())\nEOF"]:
             blocked("sub script mentioning a PM document: " + c[:30].replace("\n", " "), c, "sub")
         # the PM may still run a heredoc script that touches the old log (appending); it was never judged inside heredocs
         allowed("PM heredoc script for the old log", "python -I - <<'EOF'\nopen('RUN_LOG.md','a').write('x')\nEOF")
@@ -302,42 +346,42 @@ def main():
         allowed("grep pattern names the log, directory path", {"pattern": "RUN_LOG\\.md", "path": "."}, "main", "Grep")
         blocked("grep path is the log", {"pattern": "x", "path": "C:\\p\\RUN_LOG.md"}, "main", "Grep")
         blocked("grep glob is the log", {"pattern": "x", "glob": "RUN_LOG.md"}, "main", "Grep")
-        allowed("sub grep pattern names a PM document", {"pattern": "ORCHESTRATION.md", "path": "DESIGN_NOTES.md"}, "sub", "Grep")
+        allowed("sub grep pattern names a PM document", {"pattern": "HANDOFF.md", "path": "DESIGN_NOTES.md"}, "sub", "Grep")
         allowed("sub grep pattern names INCIDENTS", {"pattern": "INCIDENTS\\.md|HANDOFF.md", "glob": "*.md"}, "sub", "Grep")
         blocked("sub grep path is a PM document", {"pattern": "x", "path": "HANDOFF.md"}, "sub", "Grep")
-        blocked("sub grep glob brace list holds one", {"pattern": "x", "glob": "{CLAUDE.md,ORCHESTRATION.md}"}, "sub", "Grep")
+        blocked("sub grep glob brace list holds one", {"pattern": "x", "glob": "{CLAUDE.md,HANDOFF.md}"}, "sub", "Grep")
         blocked("sub glob tool names INCIDENTS", {"pattern": "**/INCIDENTS.md"}, "sub", "Glob")
 
         # --- protected write: the same reasoning, and fixtures in temp folders are not the real documents ---
         for c in ["git commit -m 'fix CLAUDE.md' && python -c \"print(1)\"", "git add .claude/settings.json && python -c \"print(1)\"",
-                  "python scripts/lint-harness.py ORCHESTRATION.md && python -c \"print(1)\"", "echo 'edit HANDOFF.md' | python -c \"import sys; print(sys.stdin.read())\"",
-                  "cat CLAUDE.md | python -c \"import sys; print(len(sys.stdin.read()))\"", "grep -n x ORCHESTRATION.md | sh -c 'wc -l'",
+                  "python scripts/lint-harness.py HANDOFF.md && python -c \"print(1)\"", "echo 'edit HANDOFF.md' | python -c \"import sys; print(sys.stdin.read())\"",
+                  "cat CLAUDE.md | python -c \"import sys; print(len(sys.stdin.read()))\"", "grep -n x HANDOFF.md | sh -c 'wc -l'",
                   "P=$(mktemp -d); cd \"$P\" && printf 'x' > CLAUDE.md && python -c \"print(open('CLAUDE.md').read())\"",
                   "T=\"$TEMP/probe\"; mkdir -p \"$T\"; cd \"$T\" && printf 'x' > HANDOFF.md && python - <<'EOF'\nopen('HANDOFF.md','a').write('y')\nEOF",
                   "python - <<'EOF'\nopen('/tmp/fixture/CLAUDE.md','w').write('x')\nEOF",
-                  "python -c \"open('C:/Users/u/AppData/Local/Temp/f/ORCHESTRATION.md','w')\"", "python -c \"open('.scratch/f/HANDOFF.md','w')\"",
+                  "python -c \"open('C:/Users/u/AppData/Local/Temp/f/CODING_GUIDE.md','w')\"", "python -c \"open('.scratch/f/HANDOFF.md','w')\"",
                   "D=/c/Users/u/AppData/Local/Temp/z; python -c \"open('$D/.claude/settings.json','w')\""]:
             allowed("protected-write pass: " + c[:50].replace("\n", " "), c)
-        for c in ["python -c \"open('ORCHESTRATION.md','w')\"", "python - <<'EOF'\nopen('CLAUDE.md','a')\nEOF", "git add x && python -c \"open('HANDOFF.md','w')\"",
+        for c in ["python -c \"open('CODING_GUIDE.md','w')\"", "python - <<'EOF'\nopen('CLAUDE.md','a')\nEOF", "git add x && python -c \"open('HANDOFF.md','w')\"",
                   "python -c \"open('/tmp/x','w')\"; python -c \"open('/home/u/proj/CLAUDE.md','w')\"", "T=/tmp/x; python -c \"open('$HOME/CLAUDE.md','w')\"",
                   "cd /tmp/x && cd /proj && python -c \"open('CLAUDE.md','w')\"", "sed -i 's/a/b/' HANDOFF.md && python -c \"print(1)\"",
                   "python -c \"print(1)\" > CLAUDE.md", "bash -c 'echo hi > ./docs/x/.claude/settings.json'"]:
             blocked("protected-write still blocks: " + c[:50].replace("\n", " "), c)
         # shell writes: the document must be the destination of the write (no inline interpreter needed)
-        for c in ["echo x >> CODING_GUIDE.md", "echo x > CLAUDE.md", "cat > ORCHESTRATION.md <<'EOF'\nnew\nEOF", "printf 'x' 1> HANDOFF.md",
-                  "echo x 2> .claude/settings.json", "echo x &> CLAUDE.md", "echo x | tee -a CLAUDE.md", "sed -i 's/a/b/' ORCHESTRATION.md",
+        for c in ["echo x >> CODING_GUIDE.md", "echo x > CLAUDE.md", "cat > CODING_GUIDE.md <<'EOF'\nnew\nEOF", "printf 'x' 1> HANDOFF.md",
+                  "echo x 2> .claude/settings.json", "echo x &> CLAUDE.md", "echo x | tee -a CLAUDE.md", "sed -i 's/a/b/' CODING_GUIDE.md",
                   "sed -i.bak -e 's/a/b/' .claude/skills/x/SKILL.md", "perl -pi.bak fix.pl HANDOFF.md", "cp .scratch/new.md CLAUDE.md",
                   "mv .scratch/new.md .claude/agents/tester.md", "install -m 644 .scratch/s.md .claude/skills/x/SKILL.md",
                   "cp -t .claude/skills/x/ .scratch/SKILL.md", "truncate -s 0 CODING_GUIDE.md", "dd if=.scratch/a of=CLAUDE.md",
                   "ln -sf .scratch/x CLAUDE.md", "F=CLAUDE.md; echo x > $F", "cd docs && echo x >> CLAUDE.md", "echo x > .scratch/../CLAUDE.md",
-                  "git checkout -- CLAUDE.md", "git restore --source=HEAD~1 ORCHESTRATION.md", "mv CLAUDE.md .scratch/old.md"]:
+                  "git checkout -- CLAUDE.md", "git restore --source=HEAD~1 CODING_GUIDE.md", "mv CLAUDE.md .scratch/old.md"]:
             for who in ("main", "sub"):
                 code, err = verdict(c, who)
-                # a subagent may not even name HANDOFF.md / ORCHESTRATION.md (PM-only): that message is a block too
-                pm_only = who == "sub" and re.search(r"handoff|orchestration", c.lower())
+                # a subagent may not even name HANDOFF.md (PM-only): that message is a block too
+                pm_only = who == "sub" and re.search(r"handoff", c.lower())
                 check("shell write blocks (%s): %s" % (who, c[:45].replace("\n", " ")),
                       code == 2 and (MSG_PROTECTED in err or (pm_only and MSG_PMDOC in err.replace("\r\n", "\n"))), err)
-        for c in ["cat CLAUDE.md", "head -20 HANDOFF.md", "grep -n x ORCHESTRATION.md > .scratch/hits.txt", "wc -l CODING_GUIDE.md",
+        for c in ["cat CLAUDE.md", "head -20 HANDOFF.md", "grep -n x HANDOFF.md > .scratch/hits.txt", "wc -l CODING_GUIDE.md",
                   "diff CLAUDE.md .scratch/CLAUDE.md", "git diff .claude/settings.json", "git log --oneline -- CLAUDE.md",
                   "cp CLAUDE.md .scratch/CLAUDE.md.bak", "cp CLAUDE.md CLAUDE.md.bak", "echo \"CLAUDE.md를 고쳤다\"", "git commit -m \"fix CLAUDE.md\"",
                   "git add CLAUDE.md .claude/settings.json", "python scripts/handoff.py written --session 9f0b4edb --file HANDOFF.md",
@@ -347,7 +391,7 @@ def main():
                   "git status --short CLAUDE.md", "git checkout main", "git checkout -b feature", "git restore --staged CLAUDE.md",
                   "P=$(cygpath -m \"$TEMP\")/probe; mkdir -p \"$P\" && cd \"$P\" && sed -i 's/a/b/' .claude/settings.json"]:
             for who in ("main", "sub"):
-                if who == "sub" and re.search(r"handoff|orchestration", c.lower()):
+                if who == "sub" and re.search(r"handoff", c.lower()):
                     continue  # a subagent is blocked from naming PM-only documents by another rule
                 code, err = verdict(c, who)
                 check("shell write passes (%s): %s" % (who, c[:45]), code == 0, err)
@@ -992,7 +1036,7 @@ def main():
                 code, _, err = run("guard", ev("Bash", {"command": "cat INCIDENTS.md"}, **SUB), iproj)
                 check("subagent cat INCIDENTS.md is still blocked", code == 2 and MSG_RUNLOG in err, err)
                 code, _, err = run("guard", ev("Bash", {"command": "cat INCIDENTS.md"}), iproj)
-                check("main cat INCIDENTS.md passes", code == 0, err)
+                check("main cat INCIDENTS.md is blocked (incidents-direct)", code == 2 and MSG_INCDIRECT in err, err)
                 code, _, err = run("guard", ev("Read", {"file_path": os.path.join(iproj, "INCIDENTS.md")}, **SUB), iproj)
                 check("subagent Read INCIDENTS.md is still blocked", code == 2 and MSG_RUNLOG in err, err)
 
@@ -1050,6 +1094,7 @@ def main():
             for label, tool, inp, extra, name in (
                     ("incidents", "Read", {"file_path": "INCIDENTS.md"}, SUBAG, "incidents"),
                     ("old-log", "Read", {"file_path": "RUN_LOG.md"}, {}, "old-log"),
+                    ("incidents-direct", "Read", {"file_path": "INCIDENTS.md"}, {}, "incidents-direct"),
                     ("pm-doc", "Read", {"file_path": "HANDOFF.md"}, SUBAG, "pm-doc"),
                     ("incidents-write", "Bash", {"command": "python scripts/incidents.py close 3"}, SUBAG, "incidents-write"),
                     ("protected-write", "Bash", {"command": "echo hi > CLAUDE.md"}, {}, "protected-write")):
@@ -1057,7 +1102,7 @@ def main():
                 check("messages: no file, guard %s still blocks with the default text" % label,
                       code == 2 and err.replace("\r\n", "\n") == default_block(name) + "\n", err)
             check("messages: the block rows are still logged without the file",
-                  {"incidents", "old-log", "pm-doc", "incidents-write", "protected-write"} <= {r[5] for r in rows(mproj, "guard-blocks.tsv")})
+                  {"incidents", "incidents-direct", "old-log", "pm-doc", "incidents-write", "protected-write"} <= {r[5] for r in rows(mproj, "guard-blocks.tsv")})
             for who, extra, name in (("main", {}, "repeat-main"), ("sub", {"agent_id": "ag9", "agent_type": "Explore"}, "repeat-sub")):
                 rsid = "m-" + uuid.uuid4().hex
                 rsids.append(rsid)

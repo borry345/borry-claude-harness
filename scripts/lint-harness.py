@@ -23,10 +23,10 @@ import sys
 sys.stdout.reconfigure(encoding="utf-8")
 
 # Documents every session reads in full. Their combined size is what the budget protects.
-MUST_READ = ["CLAUDE.md", "ORCHESTRATION.md", "CODING_GUIDE.md"]
+MUST_READ = ["CLAUDE.md", "CODING_GUIDE.md"]
 LINE_BUDGET = 200
 # HANDOFF.md is not read every session (a start-up notice says when to read it), so it is outside the line budget and the
-# date check; it is still a root document with a row in the CLAUDE.md map, and its links and paths are checked.
+# date check; it is still a root document, and its links and paths are checked.
 NOTE_DOC = "HANDOFF.md"
 # Documents that live in a project root, not in the harness, so a reference to them is not dangling.
 PROJECT_DOCS = {"PRD.md", "SPEC.md", "TECH_SPEC.md", "INCIDENTS.md"}
@@ -36,8 +36,6 @@ PROJECT_PATHS = {".claude/md-allowlist.txt"}
 HARNESS_ONLY_PATHS = {"scripts/install-into-project.sh"}
 # The only markdown files the harness root may hold.
 ROOT_DOCS = set(MUST_READ) | {NOTE_DOC, "DESIGN_NOTES.md", "README.md", "INCIDENTS.md", "INCIDENTS_SUMMARY.md", "RUN_LOG.md"}
-# Root documents that need no row in the CLAUDE.md map (the map itself, and the human-facing readme).
-MAP_EXEMPT = {"CLAUDE.md", "README.md"}
 REVIEW_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-[\w.]+-r\d+-[\w-]+\.md$")
 # A skill whose body (frontmatter excluded) is shorter than this many characters is asked to justify
 # being a separate file. Lines are no measure: a skill of 26 long lines can weigh 7 KB.
@@ -59,8 +57,8 @@ SKILL_SECTION_REF = re.compile(r"`([a-z][a-z0-9-]+)` 스킬(?:의)?\s*((?:\"[^\"
 PATH_REF = re.compile(r"`((?:\.claude|scripts|reviews)/[^`\s]+)`")
 ROOT_DOC_REF = re.compile(r"`([A-Z][A-Z_]*\.md)`")
 # A document name followed by quoted section titles, with or without backticks and ".md":
-# `ORCHESTRATION.md` "절", ORCHESTRATION "절", `ORCHESTRATION`의 "절".
-SECTION_REF = re.compile(r"(?<![\w./-])`?ORCHESTRATION(?:\.md)?`?(?:의)?\s*((?:\"[^\"]+\"(?:\s*[,·]\s*)?)+)")
+# `CLAUDE.md` "절", CLAUDE "절", `CLAUDE`의 "절".
+SECTION_REF = re.compile(r"(?<![\w./-])`?CLAUDE(?:\.md)?`?(?:의)?\s*((?:\"[^\"]+\"(?:\s*[,·]\s*)?)+)")
 GUIDE_SECTION_REF = re.compile(r"(?<![\w./-])`?CODING_GUIDE(?:\.md)?`?(?:의)?\s*§(\d+)")
 MARKER = re.compile(r"\d{4}-\d{2}-\d{2}|[A-Z]{2,}\d+|\d[\d,.]*\d\s?[%kKM]?|\d\s?%")
 LIST_ITEM = re.compile(r"\s*(?:[-*]|\d+[.)])\s")
@@ -173,9 +171,9 @@ def check_references(scanned, skills, is_harness_repo):
     skill_sections = skill_anchors(skills)
     anchors = []
     guide_sections = set()
-    if os.path.isfile("ORCHESTRATION.md"):
+    if os.path.isfile("CLAUDE.md"):
         # A section is a heading or a bold lead-in ("**title ...**") — both are used as anchors.
-        body = read("ORCHESTRATION.md")[1]
+        body = read("CLAUDE.md")[1]
         anchors = [l for l in body.splitlines() if l.startswith("#")] + re.findall(r"\*\*([^*]+)\*\*", body)
     if os.path.isfile("CODING_GUIDE.md"):
         for l in read("CODING_GUIDE.md")[1].splitlines():
@@ -214,7 +212,7 @@ def check_references(scanned, skills, is_harness_repo):
             for group in SECTION_REF.findall(line):
                 for title in re.findall(r"\"([^\"]+)\"", group):
                     if not any(title in a for a in anchors):
-                        errors.append("%s: ORCHESTRATION.md에 없는 절 \"%s\"" % (where, title))
+                        errors.append("%s: CLAUDE.md에 없는 절 \"%s\"" % (where, title))
             for num in GUIDE_SECTION_REF.findall(line):
                 if num not in guide_sections:
                     errors.append("%s: CODING_GUIDE.md에 없는 절 §%s" % (where, num))
@@ -407,7 +405,7 @@ def check_single_language(scanned):
 
 
 def check_placement(skills):
-    """Markdown may live only in the listed places, and every skill and root document needs a map row."""
+    """Markdown may live only in the listed places."""
     for root, dirs, names in os.walk("."):
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
         for name in names:
@@ -425,15 +423,6 @@ def check_placement(skills):
             )
             if not allowed:
                 errors.append("%s: 허용 목록 밖의 md 파일이다" % rel)
-
-    claude_map = read("CLAUDE.md")[1] if os.path.isfile("CLAUDE.md") else ""
-    for path in skills:
-        name = os.path.basename(os.path.dirname(path))
-        if "`%s`" % name not in claude_map:
-            errors.append("%s: CLAUDE.md 지도에 없는 스킬이다" % posix(path))
-    for doc in sorted(ROOT_DOCS - MAP_EXEMPT):
-        if os.path.isfile(doc) and "`%s`" % doc not in claude_map:
-            errors.append("%s: CLAUDE.md 지도에 없는 문서다" % doc)
 
 
 def check_hooks():
@@ -543,7 +532,7 @@ def main():
         check_placement(skills)
         check_hooks()
     else:
-        notes.append("하네스 저장소가 아니라서 md 허용 목록·지도 검사를 건너뛰었다")
+        notes.append("하네스 저장소가 아니라서 md 허용 목록 검사를 건너뛰었다")
 
     for title, items in (("ERROR", errors), ("BUDGET", budget), ("참고", notes)):
         print("[%s] %d건" % (title, len(items)))

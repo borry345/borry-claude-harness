@@ -29,12 +29,12 @@ description: 프로젝트 문서의 이름·위치·소유자, INCIDENTS의 범�
 | `INCIDENTS.md` | PM이 incidents.py로 한 줄을 적고 지움(파일을 직접 고치지 않는다) | 하네스 루트(하네스 자체 변경용) **와** 각 프로젝트 루트(그 프로젝트 작업용) — 각각 별개 파일, 용도는 아래 참고 |
 | `INCIDENTS_SUMMARY.md` | incidents-summarizer (하네스 검토 때마다 덮어씀) | 하네스 루트에만 |
 | `logs/tool-failures.tsv`, `logs/guard-blocks.tsv` | 훅 (사람과 에이전트는 쓰지 않는다) | 프로젝트 루트의 `logs/` — 반복 실패, 훅이 막은 호출의 기록 |
-| `ORCHESTRATION.md`, `CODING_GUIDE.md`, `HANDOFF.md` | PM | 하네스 루트에만, 딱 1개씩만 존재 |
+| `CLAUDE.md`, `CODING_GUIDE.md`, `HANDOFF.md` | PM | 하네스 루트에만, 딱 1개씩만 존재 |
 
 **`SPEC.md`/`TECH_SPEC.md`를 분리한 이유**: 처음엔 tech-spec-writer가 spec-writer의 `SPEC.md`를
 "이어서 확장"하게 했었는데, 두 문서는 구조 자체가 다르다(tech-spec-writer만의 "기존 코드 구조
 분석", "신규 구현 함수 명세" 섹션이 있음) — 한 파일에 합치면 확장이 아니라 사실상 재구조화가
-되어 병합 실수 위험이 있고, "한 파일=한 소유자"라는 파일 소유권 원칙([ORCHESTRATION.md "구현 에이전트 디스패치 원칙"](../../../ORCHESTRATION.md#구현-에이전트-디스패치-원칙) 참고)에도 어긋난다. 그래서 **이름은 고정하되 파일은 분리**하는 것으로 정정함(2026-09-14).
+되어 병합 실수 위험이 있고, "한 파일=한 소유자"라는 파일 소유권 원칙([CLAUDE.md "구현 에이전트 디스패치 원칙"](../../../CLAUDE.md#구현-에이전트-디스패치-원칙) 참고)에도 어긋난다. 그래서 **이름은 고정하되 파일은 분리**하는 것으로 정정함(2026-09-14).
 
 **기획 문서 분할 (2026-10-27 신설, 선택)**: 기능 10개 이상 **또는** 수용 기준 100개 이상(기획 문서
 독립 검토의 트리거와 같은 기준)이면 PM은 `SPEC.md` → `spec/`, `TECH_SPEC.md` → `tech/`로 **제목 단위

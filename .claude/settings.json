@@ -22,7 +22,6 @@
       "Edit(**/md-allowlist.txt)",
       "Edit(CLAUDE.md)",
       "Edit(HANDOFF.md)",
-      "Edit(ORCHESTRATION.md)",
       "Edit(CODING_GUIDE.md)",
       "Edit(.claude/settings.json)",
       "Edit(.claude/hook-messages.md)",

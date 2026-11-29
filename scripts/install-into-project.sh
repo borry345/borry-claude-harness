@@ -80,9 +80,13 @@ echo "대상  : $TARGET"
 echo
 
 # 루트 문서 (CLAUDE.md는 반드시 프로젝트 최상위 루트여야 자동 로드된다)
-for f in CLAUDE.md ORCHESTRATION.md CODING_GUIDE.md DESIGN_NOTES.md; do
+for f in CLAUDE.md CODING_GUIDE.md DESIGN_NOTES.md; do
   copy_one "$f"
 done
+# PM의 규칙은 CLAUDE.md로 옮겼다. 이미 설치된 프로젝트에 옛 ORCHESTRATION.md가 남아 있으면 알린다.
+if [ -e "$TARGET/ORCHESTRATION.md" ]; then
+  echo "  안내: 옛 ORCHESTRATION.md가 남아 있습니다 — PM의 규칙은 이제 CLAUDE.md에 있으니 직접 지우세요"
+fi
 # HANDOFF.md는 프로젝트의 쪽지라서 --force로도 덮어쓰지 않는다.
 if [ -e "$TARGET/HANDOFF.md" ]; then
   echo "  건너뜀(이미 있음, --force로도 덮어쓰지 않음): HANDOFF.md"
@@ -96,7 +100,7 @@ for f in "$HARNESS"/.claude/agents/*.md; do
   [ -f "$f" ] && copy_one ".claude/agents/$(basename "$f")"
 done
 
-# 스킬 (절차. ORCHESTRATION과 달리 필요할 때만 로드되므로 반복 절차는 여기에 둔다)
+# 스킬 (절차. CLAUDE.md와 달리 필요할 때만 로드되므로 반복 절차는 여기에 둔다)
 if [ -d "$HARNESS/.claude/skills" ]; then
   for d in "$HARNESS"/.claude/skills/*/; do
     [ -d "$d" ] && [ -f "$d/SKILL.md" ] && copy_one ".claude/skills/$(basename "$d")/SKILL.md"
