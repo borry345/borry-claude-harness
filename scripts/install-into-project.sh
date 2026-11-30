@@ -16,6 +16,7 @@
 #   이 프로젝트에만 켠다(대상의 .claude/settings.local.json에 기록 — 커밋되지 않고 settings.json은 건드리지 않는다).
 #   claude가 없거나 마켓플레이스가 등록돼 있지 않거나 명령이 실패하면 설치기는 실패하지 않고 직접 할 명령을 출력한다.
 #   --no-plugins 또는 환경변수 HARNESS_NO_PLUGINS=1이면 이 단계를 건너뛴다.
+# - .rgignore(Grep 도구의 검색 제외 파일)는 대상에 있으면 덮어쓰지 않고 HANDOFF.md 줄이 없을 때만 덧붙인다.
 # - 대상의 .gitignore는 고치지 않는다. .scratch/, OPEN_ITEMS/, logs/ 줄이 없으면 알리기만 한다.
 
 set -e
@@ -121,11 +122,24 @@ copy_one "scripts/checkpoint-commit.sh"
 copy_one "scripts/harness-hook.py"
 # 훅 문구 — 훅이 모델과 사용자에게 내보내는 말이 여기 있다(없으면 막을 때 이유 대신 짧은 기본 문구만 나오고, 세션 시작 때 알린다).
 copy_one ".claude/hook-messages.md"
-# 인수인계 쪽지 도우미 — 훅이 상태 판정을 이 파일에서 불러 쓴다(없으면 쪽지 알림과 세션 시작 때 쪽지를 넣는 일이 조용히 꺼진다).
+# 인수인계 쪽지 도우미 — 훅이 상태 판정과 커밋 수 세기를 이 파일에서 불러 쓴다(없으면 세션 시작 때 쪽지 알림이 조용히 꺼진다).
 copy_one "scripts/handoff.py"
 
 # 줄바꿈 통일(.gitattributes) — 대상에 이미 있으면 --force 없이는 건드리지 않는다.
 copy_one ".gitattributes"
+
+# 검색 제외 파일(.rgignore) — Grep 도구(ripgrep)가 경로 없이 검색할 때 HANDOFF.md 줄이 결과에 나오지 않게 한다.
+# 대상에 이미 있으면 --force여도 덮어쓰지 않고, HANDOFF.md 줄이 없을 때만 끝에 덧붙인다.
+if [ ! -e "$TARGET/.rgignore" ]; then
+  copy_one ".rgignore"
+elif tr -d '\r' < "$TARGET/.rgignore" | grep -Eq '^/?HANDOFF\.md[[:space:]]*$'; then
+  echo "  그대로 둠(HANDOFF.md 줄이 이미 있음): .rgignore"
+else
+  [ -n "$(tail -c1 "$TARGET/.rgignore")" ] && printf '\n' >> "$TARGET/.rgignore"
+  printf 'HANDOFF.md\n' >> "$TARGET/.rgignore"
+  echo "  덧붙임(HANDOFF.md 줄): .rgignore"
+  COPIED=$((COPIED + 1))
+fi
 
 # 지시 문서 린트와 INCIDENTS 도구 — 설치한 프로젝트에서도 python scripts/lint-harness.py, python scripts/incidents.py list·add·again·close가 돈다.
 copy_one "scripts/lint-harness.py"

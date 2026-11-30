@@ -69,7 +69,7 @@ description: Claude Code 동작에 대한 실측·공식 문서 확인 기록. �
 - **`ask` 규칙의 `Edit(경로)`는 `Edit`·`Write`와 하위 에이전트의 `Edit`를 승인 요청으로 넘기지만, 셸 리다이렉션은 덮지 않는다**(실측 2026-11-27, 2.1.332, `claude -p`, 시험 폴더). `echo 시험 >> CODING_GUIDE.md`는 `ask` 규칙을 그냥 지나가 파일이 바뀌었고, 같은 명령을 `deny`에 두면 `Permission to use Bash with command … has been denied.`로 막혔다. 공식도 리다이렉션 검사를 "your `Edit` allow and deny rules, protected paths, and the working directories"로 적고 `ask`를 넣지 않는다(permissions, Redirections). 그래서 셸로 지시 문서를 쓰는 길은 `guard` 훅이 막는다.
 - **`ask`는 `--allowedTools`·`acceptEdits`·`bypassPermissions`보다 앞선다**(실측 같은 날). 세 가지 어느 것도 `Edit`·`Write`의 승인 요청을 없애지 못했다. 공식: "Claude Code doesn't auto-approve … Tools matched by an explicit ask rule"(permission-modes), "a matching ask rule prompts even when a more specific allow rule also matches"(permissions).
 - **화면이 없는 실행에서 `ask`는 거부로 끝난다**(실측 같은 날, `-p`). 문구: `Claude requested permissions to write to <경로>, but you haven't granted it yet.` 쓰려면 사람이 답할 수 있는 세션이어야 한다.
-- **Windows에 Git Bash가 있으면 `Bash`에 `deny` 규칙이 하나라도 있을 때 PowerShell 도구가 꺼진다**(공식 tools-reference, 미실측). 하네스의 `deny`에는 `Bash(git push --force:*)`가 있다. `guard` 훅은 PowerShell 도구에 연결돼 있지 않으므로, 이 도구가 켜지면 `guard`의 규칙은 그 경로로 우회된다.
+- **Windows에 Git Bash가 있으면 `Bash`에 `deny` 규칙이 하나라도 있을 때 PowerShell 도구가 경고 없이 꺼진다. `CLAUDE_CODE_USE_POWERSHELL_TOOL=1`을 주면 켜진다**(공식 tools-reference, 실측 2.1.332: 하네스 설치본에서 기본으로는 없었고 이 변수를 주자 켜졌다). 하네스의 `deny`에는 `Bash(git push --force:*)`가 있다. `guard`·`tool-failure` 훅은 PowerShell 도구에도 연결돼 있다(HANDOFF.md·옛 RUN_LOG.md·INCIDENTS.md의 내용을 보는 명령만 판정한다. 파서가 셸(POSIX)용이라 `-Path` 같은 이름 붙은 인자, `Set-Content`·`Out-File` 같은 쓰기 cmdlet, `[IO.File]::`은 판정하지 못한다).
 
 ## 공식 문서 인용의 검증 방법
 

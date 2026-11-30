@@ -52,13 +52,13 @@
         "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/scripts/harness-hook.py\" dispatch-check" }]
       },
       {
-        "matcher": "Read|Grep|Glob|Bash",
+        "matcher": "Read|Grep|Glob|Bash|PowerShell",
         "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/scripts/harness-hook.py\" guard" }]
       }
     ],
     "PostToolUseFailure": [
       {
-        "matcher": "Read|Grep|Glob|Bash",
+        "matcher": "Read|Grep|Glob|Bash|PowerShell",
         "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/scripts/harness-hook.py\" tool-failure" }]
       }
     ]

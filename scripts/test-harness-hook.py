@@ -456,6 +456,50 @@ def main():
         finally:
             shutil.rmtree(lp2, ignore_errors=True)
 
+        # --- PowerShell tool: wired to guard and tool-failure in the settings, judged by the same rules ---
+        real_settings = load_json_file(os.path.join(os.path.dirname(HOOK), "..", ".claude", "settings.json"))
+        for event_name, mode in (("PreToolUse", "guard"), ("PostToolUseFailure", "tool-failure")):
+            matchers = [g.get("matcher") for g in real_settings.get("hooks", {}).get(event_name, [])
+                        if any(h.get("command", "").split()[-1] == mode for h in g.get("hooks", []))]
+            check("settings: the %s matcher includes PowerShell" % mode, len(matchers) == 1 and set(matchers[0].split("|")) == {"Read", "Grep", "Glob", "Bash", "PowerShell"}, str(matchers))
+        pproj = tempfile.mkdtemp(prefix="hookps-")
+        psid = "ps-" + uuid.uuid4().hex
+        try:
+            def pev(tool, inp, **extra):
+                n[0] += 1
+                d = {"session_id": psid, "cwd": pproj, "tool_name": tool, "tool_input": inp, "tool_use_id": "pu%d" % n[0]}
+                d.update(extra)
+                return d
+
+            code, _, err = run("guard", pev("PowerShell", {"command": "Get-Content RUN_LOG.md"}), pproj)
+            check("PowerShell: the old log is closed", code == 2 and MSG_OLDLOG in err.replace("\r\n", "\n"), err)
+            code, _, err = run("guard", pev("PowerShell", {"command": "gc INCIDENTS.md"}), pproj)
+            check("PowerShell: INCIDENTS.md is closed to the PM", code == 2 and MSG_INCDIRECT in err, err)
+            code, _, err = run("guard", pev("PowerShell", {"command": "python scripts/incidents.py add x"}, agent_id="ag9", agent_type="general-purpose"), pproj)
+            check("PowerShell: a subagent may not write the incident queue", code == 2 and "사고 기록은 PM만 고칩니다" in err, err)
+            code, _, err = run("guard", pev("PowerShell", {"command": "'x' > CLAUDE.md"}), pproj)
+            check("PowerShell: a redirection into an instruction document is blocked", code == 2 and MSG_PROTECTED in err, err)
+            code, _, err = run("guard", pev("PowerShell", {"command": "Set-Content CLAUDE.md x"}), pproj)
+            check("PowerShell: a write cmdlet is not seen (known gap)", code == 0, err)
+            code, _, err = run("guard", pev("PowerShell", {"command": "Get-ChildItem"}), pproj)
+            check("PowerShell: an ordinary command passes", code == 0 and err == "", err)
+            check("PowerShell: a block row keeps the command", any(r[4] == "PowerShell" and r[5] == "old-log" and r[6] == "Get-Content RUN_LOG.md" for r in rows(pproj, "guard-blocks.tsv")),
+                  str(rows(pproj, "guard-blocks.tsv")))
+            fcall = {"command": "Get-Item no-such-file"}
+            for _ in range(2):
+                run("guard", pev("PowerShell", fcall), pproj)
+                code, out, _ = run("tool-failure", pev("PowerShell", fcall, error="not found", is_interrupt=False), pproj)
+            check("PowerShell: two failures of the same call say so", code == 0 and context_of(out) == MSG_REPEAT, out)
+            code, _, err = run("guard", pev("PowerShell", fcall), pproj)
+            check("PowerShell: the third identical call is blocked", code == 2 and MSG_REPEAT in err, err)
+            check("PowerShell: the failure row names the tool", any(r[3] == "PowerShell" for r in rows(pproj, "tool-failures.tsv")), str(rows(pproj, "tool-failures.tsv")))
+        finally:
+            shutil.rmtree(pproj, ignore_errors=True)
+            try:
+                os.remove(os.path.join(tempfile.gettempdir(), "harness-hook-%s.json" % psid))
+            except OSError:
+                pass
+
         # --- block-report ---
         rp = tempfile.mkdtemp(prefix="hookrep-")
         try:
@@ -495,6 +539,20 @@ def main():
             os.remove(os.path.join(rp, "logs", "tool-failures.tsv"))
             code, out, err = report()
             check("report: one log missing is fine", code == 0 and "반복 실패 0건" in out and "[반복 실패" not in out, out)
+            # approval requests are counted apart from blocks
+            with open(os.path.join(rp, "logs", "guard-blocks.tsv"), "w", encoding="utf-8", newline="\n") as f:
+                f.write("time\tsession\trole\tagent_type\ttool\trule\tdetail\n")
+                for rule, tool in (("old-log", "Bash"), ("handoff-ask", "Read"), ("handoff-ask", "PowerShell"), ("handoff-clear-ask", "Bash")):
+                    f.write("\t".join([time_stamp(0), "s1", "pm", "", tool, rule, "x"]) + "\n")
+            code, out, err = report()
+            check("report: blocks and approval requests are counted apart", code == 0 and "차단 1건, 승인 요청 3건" in out, out)
+            check("report: approval requests get their own rule table",
+                  "[승인 요청 - 규칙별]" in out and "   2  handoff-ask" in out.split("[승인 요청 - 규칙별]")[1] and "   1  handoff-clear-ask" in out.split("[승인 요청 - 규칙별]")[1], out)
+            check("report: the block tables leave the approval requests out", "handoff-ask" not in out.split("[승인 요청")[0] and "   1  Bash" in out and "PowerShell" not in out.split("[승인 요청")[0], out)
+            with open(os.path.join(rp, "logs", "guard-blocks.tsv"), "w", encoding="utf-8", newline="\n") as f:
+                f.write("time\tsession\trole\tagent_type\ttool\trule\tdetail\n" + "\t".join([time_stamp(0), "s1", "pm", "", "Read", "handoff-ask", "HANDOFF.md"]) + "\n")
+            code, out, err = report()
+            check("report: only approval requests", code == 0 and "차단 0건, 승인 요청 1건" in out and "[규칙별]" not in out and "[승인 요청 - 규칙별]" in out, out)
             with open(os.path.join(rp, "logs", "guard-blocks.tsv"), "w", encoding="utf-8") as f:
                 f.write("time\tsession\trole\tagent_type\ttool\trule\tdetail\n")
             code, out, err = report()
@@ -710,7 +768,7 @@ def main():
             shutil.rmtree(config, ignore_errors=True)
             shutil.rmtree(proj2, ignore_errors=True)
 
-        # --- HANDOFF.md note: selfcheck notices, the unread-note gate, subagents and handoff.py ---
+        # --- HANDOFF.md note: selfcheck notices, the session-start note notice, subagents and handoff.py ---
         hconfig = tempfile.mkdtemp(prefix="hookconfig-")
         hproj = tempfile.mkdtemp(prefix="hookhand-")
         try:
@@ -722,9 +780,13 @@ def main():
             WRITER = "9f0b4edb"
             BLANK_SENTENCE = "아직 인수인계가 없다. 쓰는 때와 양식은 `handoff-writing` 스킬에 있다."
 
-            def put_note(written="", read="", session="", body=("- **어디까지 왔는가**: 기획 끝",), eol="\n", extra_lines=0):
-                lines = ["# 세션 인수인계", "", "작성 시각:" + (" " + written if written else ""), "읽은 시각:" + (" " + read if read else ""),
-                         "쓴 세션:" + (" " + session if session else ""), ""] + list(body) + ["- 줄"] * extra_lines
+            def put_note(written="", session="", base="", body=("- **어디까지 왔는가**: 기획 끝",), eol="\n", extra_lines=0, read=None):
+                """The current layout (written / session / base); read=<text> gives the older layout with a read-date line instead of the base line."""
+                if read is None:
+                    cells = ["작성 시각:" + (" " + written if written else ""), "쓴 세션:" + (" " + session if session else ""), "기준 커밋:" + (" " + base if base else "")]
+                else:
+                    cells = ["작성 시각:" + (" " + written if written else ""), "읽은 시각:" + (" " + read if read else ""), "쓴 세션:" + (" " + session if session else "")]
+                lines = ["# 세션 인수인계", ""] + cells + [""] + list(body) + ["- 줄"] * extra_lines
                 with open(note_path, "wb") as f:
                     f.write((eol.join(lines) + eol).encode("utf-8"))
 
@@ -732,11 +794,8 @@ def main():
                 if os.path.exists(note_path):
                     os.remove(note_path)
 
-            TODAY = "2026-11-28"
-
-            def notes_of(event=None, raw=None, today=TODAY):
-                code, out, _ = run("selfcheck", {} if event is None else event, hproj, raw=raw,
-                                   extra_env={"CLAUDE_CONFIG_DIR": hconfig, "HARNESS_TODAY": today})
+            def notes_of(event=None, raw=None):
+                code, out, _ = run("selfcheck", {} if event is None else event, hproj, raw=raw, extra_env={"CLAUDE_CONFIG_DIR": hconfig})
                 return code, out.splitlines()
 
             def start(source, session):
@@ -751,140 +810,115 @@ def main():
                 with open(note_path, "rb") as f:
                     return f.read()
 
-            HEAD_H = ("하네스 안내: 인수인계 쪽지입니다(작성 시각 2026-11-26, 쓴 세션 9f0b4edb). 읽은 시각을 2026-11-28로 찍었습니다. "
-                      "쓴 세션의 목록을 open_items의 adopt로 이어받아 시작점과 조심할 것을 계획에 올리세요.")
-            FOOT_H = "하네스 안내: 인수인계 쪽지 끝."
+            def note_line(commits, written="2026-11-26", session=WRITER):
+                return ("하네스 안내: 인수인계 쪽지(HANDOFF.md)가 있습니다 — 작성 시각 %s, 쓴 세션 %s, %s. 본문은 싣지 않았습니다. "
+                        "읽으려면 Read 도구로 HANDOFF.md를 열고 사용자 승인을 받습니다. 읽은 뒤에는 쓴 세션의 목록을 open_items의 adopt로 이어받을 수 있습니다." % (written, session, commits))
 
-            def unread_out(extra=0):
-                return [HEAD_H, "- **어디까지 왔는가**: 기획 끝"] + ["- 줄"] * extra + [FOOT_H]
+            NO_GIT = "그 뒤 커밋 수는 알 수 없습니다(git을 쓸 수 없거나 저장소가 아님)"
+            NO_BASE = "그 뒤 커밋 수는 알 수 없습니다(쪽지의 기준 커밋이 이 브랜치에 없음(옛 양식, 브랜치 변경, 얕은 복제 포함))"
 
-            MSG_H_READ = ("하네스 안내: 인수인계 쪽지가 2026-11-27에 이미 읽혔습니다(작성 시각 2026-11-26) — 그 뒤 인수인계 없이 세션이 끝났습니다. "
-                          "python scripts/handoff.py read 로 읽고 현재 진행과 비교해 사용자에게 알리세요. 맞지 않으면 사용자에게 물은 뒤 편집 도구로 본문을 비웁니다.")
+            def after(n):
+                return "그 뒤 커밋 %d건(쪽지를 담은 커밋 포함)" % n
+
             MSG_H_UNSTAMPED = ("하네스 안내: HANDOFF.md에 본문이 있는데 작성 시각이 없습니다 — 사용자에게 알리세요. "
                                "방금 쓴 쪽지라면 python scripts/handoff.py written --session <목록 id> 를 실행합니다.")
-            MSG_H_OLD = "하네스 안내: HANDOFF.md가 옛 형식입니다(작성 시각·읽은 시각·쓴 세션 줄이 없음). 새 양식으로 바꾸는 방법은 README의 설치 절에 있습니다."
+            MSG_H_OLD = "하네스 안내: HANDOFF.md가 옛 형식입니다(작성 시각·쓴 세션 줄이 없음). 새 양식으로 바꾸는 방법은 README의 설치 절에 있습니다."
 
             def msg_h_long(n):
                 return "하네스 안내: HANDOFF.md가 %d줄입니다(권장 24줄 안쪽). 다음 인수인계 때 통째로 고쳐 쓰고 지난 내용은 지우세요." % n
 
-            def stamped_only(before, after):
-                """Only the read-date line (index 3) differs; every other byte, line endings included, is kept."""
-                a, b = before.splitlines(keepends=True), after.splitlines(keepends=True)
-                return (len(a) == len(b) and [i for i in range(len(a)) if a[i] != b[i]] == [3]
-                        and b[3].startswith(("읽은 시각: " + TODAY).encode("utf-8"))
-                        and b[3][len(b[3].rstrip(b"\r\n")):] == a[3][len(a[3].rstrip(b"\r\n")):])
-
+            # the hproj folder is no repository yet (a git folder above the temp dir must not count): commits are unknown
             drop_note()
             check("handoff selfcheck: no file is silent", notes_of() == (0, []), str(notes_of()))
             put_note(body=(BLANK_SENTENCE,))
             check("handoff selfcheck: blank form is silent", notes_of() == (0, []), str(notes_of()))
-            put_note(written="2026-11-01", read="2026-11-02", body=(BLANK_SENTENCE,))
-            check("handoff selfcheck: reset body with date cells is silent", notes_of() == (0, []), str(notes_of()))
-            put_note(written="2026-11-26", read="2026-11-27", session=WRITER)
-            before = raw_bytes()
-            result = notes_of(start("startup", "other-1"))
-            check("handoff selfcheck: read note keeps the old wording and no body", result == (0, [MSG_H_READ]), str(result))
-            check("handoff selfcheck: read note file is untouched", raw_bytes() == before)
-            put_note(read="2026-11-27", session=WRITER)
+            put_note(written="2026-11-01", session=WRITER, base=("a" * 40), body=(BLANK_SENTENCE,))
+            check("handoff selfcheck: reset body with cells is silent", notes_of() == (0, []), str(notes_of()))
+            put_note(session=WRITER)
             check("handoff selfcheck: unstamped note", notes_of() == (0, [MSG_H_UNSTAMPED]), str(notes_of()))
             with open(note_path, "wb") as f:
                 f.write("# 점검표\r\n\r\n- 하나\r\n".encode("utf-8"))
             check("handoff selfcheck: old format", notes_of() == (0, [MSG_H_OLD]), str(notes_of()))
+            with open(note_path, "wb") as f:
+                f.write("# 세션 인수인계\n\n작성 시각: 2026-11-26\n쓴 세션: 9f0b4edb\n\n- 본문\n".encode("utf-8"))
+            check("handoff selfcheck: a header without the base line is old format", notes_of() == (0, [MSG_H_OLD]), str(notes_of()))
 
-            # unread: the hook puts the body into the context and stamps the read date
+            # a note: one line, never the body, the file is never written
             for eol in ("\n", "\r\n"):
-                put_note(written="2026-11-26", session=WRITER, eol=eol)
+                put_note(written="2026-11-26", session=WRITER, base="a" * 40, eol=eol)
                 before = raw_bytes()
                 result = notes_of(start("startup", "a1b2c3d4-0000-1111"))
-                check("handoff selfcheck: unread + startup injects the body (%r)" % eol, result == (0, unread_out()), str(result))
-                check("handoff selfcheck: unread + startup stamps only the read date (%r)" % eol, stamped_only(before, raw_bytes()), str(raw_bytes()))
-                result = notes_of(start("startup", "a1b2c3d4"), today="2026-11-29")
-                check("handoff selfcheck: a second start finds the note read (%r)" % eol,
-                      result == (0, [MSG_H_READ.replace("2026-11-27", TODAY)]), str(result))
+                check("handoff selfcheck: a note gives one line without the body (%r)" % eol, result == (0, [note_line(NO_GIT)]), str(result))
+                check("handoff selfcheck: the note file is untouched (%r)" % eol, raw_bytes() == before)
+                again = notes_of(start("startup", "ffff0000-aaaa"))
+                check("handoff selfcheck: a second session gets the same line (%r)" % eol, again == result and raw_bytes() == before, str(again))
+            put_note(written="2026-11-26 14:03:22", session=WRITER)
+            check("handoff selfcheck: a written time with a clock is shown as it is",
+                  notes_of(start("startup", "o")) == (0, [note_line(NO_GIT, written="2026-11-26 14:03:22")]))
             for source in ("compact", "resume"):
                 put_note(written="2026-11-26", session=WRITER)
-                before = raw_bytes()
                 result = notes_of(start(source, WRITER.upper() + "-1234-abcd"))
                 check("handoff selfcheck: writing session + %s is silent" % source, result == (0, []), str(result))
-                check("handoff selfcheck: writing session + %s leaves the file" % source, raw_bytes() == before)
             for source, session, label in (("clear", WRITER + "-1234", "writing session + clear"), ("startup", WRITER + "-1234", "writing session + startup"),
                                            (None, WRITER + "-1234", "writing session + no source"), ("compact", "other-1234", "another session + compact"),
                                            ("resume", "other-1234", "another session + resume"), ("startup", None, "no session_id")):
                 put_note(written="2026-11-26", session=WRITER)
-                before = raw_bytes()
                 result = notes_of(start(source, session))
-                check("handoff selfcheck: unread + %s injects and stamps" % label, result == (0, unread_out()) and stamped_only(before, raw_bytes()), str(result))
+                check("handoff selfcheck: note + %s gives the line" % label, result == (0, [note_line(NO_GIT)]), str(result))
             for label, event, raw in (("empty stdin", None, b""), ("broken JSON", None, b"{not json"), ("JSON that is not an object", None, b"[1, 2]"),
                                       ("empty object", {}, None), ("non-UTF-8 bytes", None, b"\xff\xfe\x00")):
                 put_note(written="2026-11-26", session=WRITER)
-                before = raw_bytes()
                 result = notes_of(event, raw=raw)
-                check("handoff selfcheck: unread + %s injects and stamps" % label, result == (0, unread_out()) and stamped_only(before, raw_bytes()), str(result))
-            # the read date is "YYYY-MM-DD HH:MM:SS": an injected time is stamped as given, a date-only injection stays date-only
-            TS_H = "2026-11-28 09:08:07"
-            for eol in ("\n", "\r\n"):
-                put_note(written="2026-11-26 14:03:22", session=WRITER, eol=eol)
-                before = raw_bytes()
-                result = notes_of(start("startup", "a1b2c3d4"), today=TS_H)
-                after = raw_bytes()
-                a, b = before.splitlines(keepends=True), after.splitlines(keepends=True)
-                check("handoff selfcheck: an injected time is stamped and shown as given (%r)" % eol,
-                      result == (0, [HEAD_H.replace("작성 시각 2026-11-26,", "작성 시각 2026-11-26 14:03:22,").replace("2026-11-28로", TS_H + "로"),
-                                     "- **어디까지 왔는가**: 기획 끝", FOOT_H]), str(result))
-                check("handoff selfcheck: an injected time changes only the read-date line, endings kept (%r)" % eol,
-                      len(a) == len(b) and [i for i in range(len(a)) if a[i] != b[i]] == [3] and b[3] == ("읽은 시각: " + TS_H).encode("utf-8") + a[3][len(a[3].rstrip(b"\r\n")):], repr(after))
-                result = notes_of(start("startup", "a1b2c3d4"), today="2026-11-30")
-                check("handoff selfcheck: a read note with a time shows it (%r)" % eol,
-                      result == (0, [MSG_H_READ.replace("2026-11-27", TS_H).replace("작성 시각 2026-11-26)", "작성 시각 2026-11-26 14:03:22)")]), str(result))
-            put_note(written="2026-11-26", session=WRITER)
-            result = notes_of(start("startup", "a1b2c3d4"), today="2026-11-28")
-            check("handoff selfcheck: a date-only injection stays date-only", result == (0, unread_out()) and "\n읽은 시각: 2026-11-28\n".encode("utf-8") in raw_bytes(), str(result))
-            put_note(written="2026-11-26", read="2026-11-27", session=WRITER)
-            check("handoff selfcheck: a date-only read note is still read", notes_of(start("startup", "o"), today=TS_H) == (0, [MSG_H_READ]))
-            # old cell names (날짜) are still read; only the stamped line gets the new name, the written line keeps its old name
-            for eol in ("\n", "\r\n"):
-                put_note(written="2026-11-26", session=WRITER, eol=eol)
-                old_named = raw_bytes().replace("작성 시각:".encode(), "작성 날짜:".encode()).replace("읽은 시각:".encode(), "읽은 날짜:".encode())
-                with open(note_path, "wb") as f:
-                    f.write(old_named)
-                before = raw_bytes()
-                result = notes_of(start("startup", "a1b2c3d4"))
-                after = raw_bytes()
-                check("handoff selfcheck: an old-name unread note is injected (%r)" % eol, result[0] == 0 and result[1][1:] == unread_out()[1:] and "쓴 세션 9f0b4edb" in result[1][0], str(result))
-                check("handoff selfcheck: an old-name note: only the read line is renamed and stamped (%r)" % eol,
-                      after == before.replace("읽은 날짜:".encode(), ("읽은 시각: " + TODAY).encode("utf-8"))
-                      and "작성 날짜: 2026-11-26".encode() in after, repr(after))
-                result = notes_of(start("startup", "a1b2c3d4"))
-                check("handoff selfcheck: the stamped old-name note is then read (%r)" % eol, result[0] == 0 and len(result[1]) == 1 and "이미 읽혔습니다(작성 시각 2026-11-26)" in result[1][0], str(result))
-            for label, value in (("no injection", ""),("a bad time injection", "2026-11-28 25:00:00"), ("a malformed injection", "2026-11-28T09:08:07")):
-                put_note(written="2026-11-26", session=WRITER)
-                result = notes_of(start("startup", "a1b2c3d4"), today=value)
-                stamped = [l for l in raw_bytes().decode("utf-8").splitlines() if l.startswith("읽은 시각: ")]
-                value_now = stamped[0][len("읽은 시각: "):] if stamped else ""
-                check("handoff selfcheck: %s stamps the current time" % label,
-                      result[0] == 0 and re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", value_now) is not None
-                      and result[1] == [HEAD_H.replace("2026-11-28로", value_now + "로"), "- **어디까지 왔는가**: 기획 끝", FOOT_H], str((result, value_now)))
-            # the stamp cannot be written: the body still comes, the first line says so, the exit code stays 0
-            put_note(written="2026-11-26", session=WRITER)
-            os.chmod(note_path, stat.S_IREAD)
-            try:
-                code, lines = notes_of(start("startup", "other-1"))
-            finally:
-                os.chmod(note_path, stat.S_IREAD | stat.S_IWRITE)
-            check("handoff selfcheck: a failed stamp still injects the body and says so",
-                  code == 0 and len(lines) == 3 and lines[0].startswith("하네스 안내: 인수인계 쪽지입니다(작성 시각 2026-11-26, 쓴 세션 9f0b4edb). 읽은 시각을 찍지 못했습니다(")
-                  and "). 쓴 세션의 목록을 open_items의 adopt로" in lines[0] and lines[1:] == unread_out()[1:], str((code, lines)))
-            check("handoff selfcheck: a failed stamp leaves the read date empty", "읽은 시각:\n".encode("utf-8") in raw_bytes().replace(b"\r\n", b"\n"))
+                check("handoff selfcheck: note + %s gives the line" % label, result == (0, [note_line(NO_GIT)]), str(result))
+            # an older three-cell note (read-date line) is read the same way; the read date is ignored
+            put_note(written="2026-11-26", session=WRITER, read="2026-11-27")
+            before = raw_bytes()
+            check("handoff selfcheck: an older three-cell note gives the line, the read date is ignored",
+                  notes_of(start("startup", "o")) == (0, [note_line(NO_GIT)]) and raw_bytes() == before)
+            # the read-date line makes no difference to the count: the stamp is not written by the hook any more
             put_note(written="2026-11-26", session=WRITER, extra_lines=24 - 7)
             result = notes_of(start("startup", "o"))
-            check("handoff selfcheck: 24 lines is quiet about length", result == (0, unread_out(24 - 7)), str(result))
+            check("handoff selfcheck: 24 lines is quiet about length", result == (0, [note_line(NO_GIT)]), str(result))
             put_note(written="2026-11-26", session=WRITER, extra_lines=25 - 7)
             result = notes_of(start("startup", "o"))
-            check("handoff selfcheck: 25 lines adds the length line after the note block", result == (0, unread_out(25 - 7) + [msg_h_long(25)]), str(result))
+            check("handoff selfcheck: 25 lines adds the length line after the note line", result == (0, [note_line(NO_GIT), msg_h_long(25)]), str(result))
             put_note(body=(BLANK_SENTENCE,) + ("",) * 30)
             check("handoff selfcheck: length line even when the state is silent", notes_of() == (0, [msg_h_long(37)]), str(notes_of()))
 
-            # no gate any more: an unread note from another session stops no edit and no agent call
+            # commits since the note: counted from the base commit, from the written time for an older note, "unknown" otherwise
+            def git_h(*args):
+                p = subprocess.run(["git", "-C", hproj, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"] + list(args),
+                                   capture_output=True, encoding="utf-8", errors="replace")
+                return p.stdout.strip()
+
+            git_h("init", "-q")
+            put_note(written="2026-11-26", session=WRITER, base="a" * 40)
+            check("handoff selfcheck: a repository without commits gives unknown", notes_of(start("startup", "o")) == (0, [note_line(NO_GIT)]))
+            for k in range(4):
+                git_h("commit", "-q", "--allow-empty", "-m", "c%d" % k)
+            put_note(written="2026-11-26", session=WRITER, base=git_h("rev-parse", "HEAD~2"))
+            before = raw_bytes()
+            check("handoff selfcheck: commits after the base are counted", notes_of(start("startup", "o")) == (0, [note_line(after(2))]))
+            check("handoff selfcheck: counting leaves the file alone", raw_bytes() == before)
+            put_note(written="2026-11-26", session=WRITER, base=git_h("rev-parse", "HEAD"))
+            check("handoff selfcheck: no commit after the base gives 0", notes_of(start("startup", "o")) == (0, [note_line(after(0))]))
+            put_note(written="2026-11-26", session=WRITER, base="b" * 40)
+            check("handoff selfcheck: a base that is not in the repository gives unknown", notes_of(start("startup", "o")) == (0, [note_line(NO_BASE)]))
+            put_note(written="2026-11-26", session=WRITER, base="not-a-hash")
+            check("handoff selfcheck: a base that is not a hash gives unknown", notes_of(start("startup", "o")) == (0, [note_line(NO_BASE)]))
+            put_note(written="2000-01-01", session=WRITER)
+            check("handoff selfcheck: no base falls back to the written time", notes_of(start("startup", "o")) == (0, [note_line(after(4), written="2000-01-01")]))
+            put_note(written="2000-01-01", session=WRITER, read="2000-01-02")
+            check("handoff selfcheck: an older note counts from its written time", notes_of(start("startup", "o")) == (0, [note_line(after(4), written="2000-01-01")]))
+            put_note(written="2026-11-26", session=WRITER, base=git_h("rev-parse", "HEAD~1"), extra_lines=25 - 7)
+            check("handoff selfcheck: count line then length line",
+                  notes_of(start("startup", "o")) == (0, [note_line(after(1)), msg_h_long(25)]))
+            put_note(written="2026-11-26", session=WRITER, base=git_h("rev-parse", "HEAD~1"))
+            # git cannot be started: the note line still comes, with "unknown"
+            code, out, _ = run("selfcheck", start("startup", "o"), hproj, extra_env={"CLAUDE_CONFIG_DIR": hconfig, "PATH": hconfig})
+            check("handoff selfcheck: without git the note line says unknown", code == 0 and out.splitlines() == [note_line(NO_GIT)], out)
+
+            # no gate: a note stops no edit and no agent call
             def gate(mode, tool, inp):
                 event = ev(tool, inp)
                 event["session_id"] = sid
@@ -897,9 +931,9 @@ def main():
                                     ("dispatch-check", "Agent", {"prompt": "just research", "description": "r", "subagent_type": "Explore"}),
                                     ("md-guard", "NotebookEdit", {"notebook_path": os.path.join(hproj, "n.ipynb")})):
                 code, _, err = gate(mode, tool, inp)
-                check("no handoff gate: %s passes with an unread note" % tool, code == 0, err)
+                check("no handoff gate: %s passes with a note" % tool, code == 0, err)
             check("no handoff gate: nothing is logged as handoff-unread", "handoff-unread" not in [r[5] for r in rows(hproj, "guard-blocks.tsv")])
-            check("no handoff gate: the note stays unread", raw_bytes() == before)
+            check("no handoff gate: the note is untouched", raw_bytes() == before)
 
             # fail open: the hook cannot load handoff.py -> selfcheck is silent about the note
             alone = tempfile.mkdtemp(prefix="hookalone-")
@@ -910,18 +944,28 @@ def main():
                                    env=dict(os.environ, CLAUDE_PROJECT_DIR=hproj, CLAUDE_CONFIG_DIR=hconfig), cwd=hproj)
                 check("handoff selfcheck is silent when handoff.py cannot be loaded", p.returncode == 0 and "인수인계 쪽지".encode("utf-8") not in p.stdout
                       and b"Traceback" not in p.stderr, p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace"))
-                check("handoff selfcheck without handoff.py leaves the note unread", raw_bytes() == before)
+                check("handoff selfcheck without handoff.py leaves the note alone", raw_bytes() == before)
+                # an older handoff.py without commits_since next to this hook: the note line stays, the count is unknown
+                with open(os.path.join(os.path.dirname(HOOK), "handoff.py"), encoding="utf-8") as f:
+                    older = f.read().replace("def commits_since(", "def counted_since(")
+                with open(os.path.join(alone, "handoff.py"), "w", encoding="utf-8", newline="\n") as f:
+                    f.write(older)
+                p = subprocess.run([sys.executable, lone_hook, "selfcheck"], capture_output=True, input=b"",
+                                   env=dict(os.environ, CLAUDE_PROJECT_DIR=hproj, CLAUDE_CONFIG_DIR=hconfig), cwd=hproj)
+                check("handoff selfcheck: a handoff.py without commits_since still gives the note line, count unknown",
+                      p.returncode == 0 and p.stdout.decode("utf-8").splitlines() == [note_line(NO_GIT)] and b"Traceback" not in p.stderr,
+                      p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace"))
             finally:
                 shutil.rmtree(alone, ignore_errors=True)
 
-            # running scripts/handoff.py: the PM may, a subagent may not (the note is a PM document); reading the script is fine
-            for command in ("python scripts/handoff.py read", "python scripts/handoff.py status", "py scripts/handoff.py written --session 9f0b4edb",
-                            "python3 ./scripts/handoff.py read --file HANDOFF.md", "cd scripts && python handoff.py read",
-                            "bash -c 'python scripts/handoff.py read'", "python scripts\\handoff.py status"):
+            # running scripts/handoff.py: the PM may (clear asks, see below), a subagent may not (the note is a PM document); reading the script is fine
+            for command in ("python scripts/handoff.py clear", "python scripts/handoff.py status", "py scripts/handoff.py written --session 9f0b4edb",
+                            "python3 ./scripts/handoff.py clear --file HANDOFF.md", "cd scripts && python handoff.py status",
+                            "bash -c 'python scripts/handoff.py clear'", "python scripts\\handoff.py status"):
                 code, _, err = run("guard", ev("Bash", {"command": command}, agent_id="ag9", agent_type="general-purpose"), hproj)
                 check("subagent running handoff.py blocked: %s" % command, code == 2 and MSG_PMDOC in err.replace("\r\n", "\n"), err)
                 code, _, err = run("guard", ev("Bash", {"command": command}), hproj)
-                check("main running handoff.py passes: %s" % command, code == 0, err)
+                check("main running handoff.py is not blocked: %s" % command, code == 0, err)
             check("handoff.py run by a subagent is logged as pm-doc", "pm-doc" in [r[5] for r in rows(hproj, "guard-blocks.tsv")])
             for command in ("cat scripts/handoff.py", "python scripts/test-handoff.py", "git diff --stat scripts/handoff.py", "wc -l scripts/handoff.py"):
                 code, _, err = run("guard", ev("Bash", {"command": command}, agent_id="ag9", agent_type="general-purpose"), hproj)
@@ -929,8 +973,77 @@ def main():
             code, _, _ = run("guard", ev("Read", {"file_path": os.path.join(hproj, "scripts", "handoff.py")}, agent_id="ag9", agent_type="general-purpose"), hproj)
             check("subagent may Read scripts/handoff.py", code == 0)
             # the instruction-document scripting rule must not catch the PM's handoff.py calls
-            code, _, err = run("guard", ev("Bash", {"command": "python scripts/handoff.py written --session 9f0b4edb --file HANDOFF.md"}), hproj)
-            check("protected-write rule does not catch handoff.py", code == 0 and MSG_PROTECTED not in err, err)
+            code, out, err = run("guard", ev("Bash", {"command": "python scripts/handoff.py written --session 9f0b4edb --file HANDOFF.md"}), hproj)
+            check("protected-write rule does not catch handoff.py, and naming the file is no approval request", code == 0 and MSG_PROTECTED not in err and out == "", out + err)
+
+            # --- the PM showing the content of HANDOFF.md, or emptying it, is asked (permissionDecision ask), never blocked ---
+            ASK_REASON = ("이 호출은 HANDOFF.md(인수인계 쪽지)의 내용을 보여 줍니다. 쪽지는 사용자가 읽기를 승인한 세션만 읽습니다. "
+                          "승인 창이 없는 실행(-p)에서는 거부됩니다. 읽을지는 사용자가 정합니다.")
+            CLEAR_REASON = ("이 호출은 HANDOFF.md(인수인계 쪽지)의 본문을 비웁니다. 승인 창이 없는 실행(-p)에서는 거부됩니다. 비울지는 사용자가 정합니다.")
+
+            def asked(tool, inp, reason=ASK_REASON, **extra):
+                """(is an ask with exactly this reason, the raw output)."""
+                code, out, err = run("guard", ev(tool, inp, **extra), hproj)
+                try:
+                    out_data = json.loads(out)["hookSpecificOutput"]
+                except (ValueError, KeyError):
+                    return False, out + err
+                good = (code == 0 and err == "" and out.isascii() and set(out_data) == {"hookEventName", "permissionDecision", "permissionDecisionReason"}
+                        and out_data["hookEventName"] == "PreToolUse" and out_data["permissionDecision"] == "ask" and out_data["permissionDecisionReason"] == reason)
+                return good, out + err
+
+            def not_asked(tool, inp, **extra):
+                code, out, err = run("guard", ev(tool, inp, **extra), hproj)
+                return code == 0 and out == "", out + err
+
+            for tool, inp in (("Read", {"file_path": "HANDOFF.md"}), ("Read", {"file_path": os.path.join(hproj, "HANDOFF.md")}),
+                              ("Read", {"file_path": "C:\\p\\handoff.md"}), ("Grep", {"pattern": "x", "path": "HANDOFF.md"}),
+                              ("Grep", {"pattern": "x", "path": hproj, "glob": "HANDOFF.md"}),
+                              ("Bash", {"command": "cat HANDOFF.md"}), ("Bash", {"command": "head -20 ./HANDOFF.md"}), ("Bash", {"command": "grep -n x HANDOFF.md"}),
+                              ("Bash", {"command": "git show HEAD:HANDOFF.md"}), ("Bash", {"command": "git diff HANDOFF.md"}),
+                              ("Bash", {"command": "od -c HANDOFF.md"}), ("Bash", {"command": "xxd HANDOFF.md"}),
+                              ("PowerShell", {"command": "Get-Content HANDOFF.md"}), ("PowerShell", {"command": "gc ./HANDOFF.md"}),
+                              ("PowerShell", {"command": "type HANDOFF.md"}), ("PowerShell", {"command": "Select-String x HANDOFF.md"}),
+                              ("PowerShell", {"command": "cat HANDOFF.md | Select-Object -First 5"})):
+                ok, detail = asked(tool, inp)
+                check("main %s asks: %s" % (tool, json.dumps(inp, ensure_ascii=False)[:60]), ok, detail)
+            for command in ("python - <<'EOF'\nprint(open('HANDOFF.md').read())\nEOF", "powershell -Command \"Get-Content HANDOFF.md\""):
+                code, out, err = run("guard", ev("Bash", {"command": command}), hproj)  # an inline interpreter naming the file is the older protected-write block
+                check("main inline interpreter naming HANDOFF.md stays blocked: %s" % command[:30].replace("\n", " "), code == 2 and MSG_PROTECTED in err, out + err)
+            for tool, inp in (("Bash", {"command": "wc -l HANDOFF.md"}), ("Bash", {"command": "ls HANDOFF.md"}), ("Bash", {"command": "git add HANDOFF.md"}),
+                              ("Bash", {"command": "git log --oneline -- HANDOFF.md"}), ("Bash", {"command": "grep -c x HANDOFF.md"}),
+                              ("Bash", {"command": "python scripts/handoff.py status"}), ("Bash", {"command": "python scripts/handoff.py written --file HANDOFF.md --session 9f0b4edb"}),
+                              ("Bash", {"command": "cat CLAUDE.md"}), ("Glob", {"pattern": "**/HANDOFF.md"}), ("Read", {"file_path": "README.md"}),
+                              ("Grep", {"pattern": "HANDOFF", "path": "README.md"}), ("PowerShell", {"command": "Get-Content CLAUDE.md"}),
+                              ("PowerShell", {"command": "python scripts/handoff.py status"}), ("PowerShell", {"command": "Get-ChildItem"})):
+                ok, detail = not_asked(tool, inp)
+                check("main %s passes without a question: %s" % (tool, json.dumps(inp, ensure_ascii=False)[:60]), ok, detail)
+            for tool, inp in (("Bash", {"command": "python scripts/handoff.py clear"}), ("Bash", {"command": "py scripts/handoff.py clear --file HANDOFF.md"}),
+                              ("Bash", {"command": "python3 ./scripts/handoff.py status && python scripts/handoff.py clear"}),
+                              ("Bash", {"command": "bash -c 'python scripts/handoff.py clear'"}), ("Bash", {"command": "python scripts\\handoff.py CLEAR"}),
+                              ("PowerShell", {"command": "python scripts/handoff.py clear"}), ("PowerShell", {"command": "py scripts\\handoff.py clear"})):
+                ok, detail = asked(tool, inp, reason=CLEAR_REASON)
+                check("main %s asks before clear: %s" % (tool, json.dumps(inp, ensure_ascii=False)[:60]), ok, detail)
+            for tool, inp in (("Bash", {"command": "python scripts/handoff.py clear"}), ("PowerShell", {"command": "python scripts/handoff.py clear"}),
+                              ("Read", {"file_path": "HANDOFF.md"}), ("Bash", {"command": "cat HANDOFF.md"}), ("PowerShell", {"command": "Get-Content HANDOFF.md"})):
+                code, out, err = run("guard", ev(tool, inp, agent_id="ag9", agent_type="general-purpose"), hproj)
+                check("subagent %s is blocked, not asked: %s" % (tool, json.dumps(inp, ensure_ascii=False)[:50]),
+                      code == 2 and out == "" and MSG_PMDOC in err.replace("\r\n", "\n"), out + err)
+            logged = rows(hproj, "guard-blocks.tsv")
+            check("asks are logged with their rule ids", {"handoff-ask", "handoff-clear-ask"} <= {r[5] for r in logged}
+                  and any(r[5] == "handoff-clear-ask" and r[2] == "pm" and r[4] == "PowerShell" and r[6] == "python scripts/handoff.py clear" for r in logged)
+                  and any(r[5] == "handoff-ask" and r[2] == "pm" and r[4] == "PowerShell" and r[6] == "Get-Content HANDOFF.md" for r in logged), str(logged[-4:]))
+            # without the message file the question still comes, with the short notice as the reason
+            os.remove(os.path.join(hproj, MESSAGES_REL))
+            code, out, err = run("guard", ev("Read", {"file_path": "HANDOFF.md"}), hproj, messages=False)
+            try:
+                data = json.loads(out)["hookSpecificOutput"]
+            except (ValueError, KeyError):
+                data = {}
+            check("without the message file the question still comes, with the short notice",
+                  code == 0 and data.get("permissionDecision") == "ask" and data.get("permissionDecisionReason", "").startswith("하네스 안내(문구 파일")
+                  and "handoff-ask" in data.get("permissionDecisionReason", ""), out + err)
+            put_messages(hproj)
 
             # --- INCIDENTS queue: selfcheck notice, subagent write block, document allow-list ---
             iproj = tempfile.mkdtemp(prefix="hookinc-")
@@ -978,7 +1091,7 @@ def main():
 
                 def inc_out(hook=ihook, cwd=iproj, event=None):
                     p = subprocess.run([sys.executable, hook, "selfcheck"], capture_output=True, input=json.dumps(event or {}).encode("utf-8"),
-                                       env=dict(os.environ, CLAUDE_PROJECT_DIR=cwd, CLAUDE_CONFIG_DIR=hconfig, HARNESS_TODAY="2026-11-28"), cwd=cwd)
+                                       env=dict(os.environ, CLAUDE_PROJECT_DIR=cwd, CLAUDE_CONFIG_DIR=hconfig), cwd=cwd)
                     return p.returncode, p.stdout.decode("utf-8").splitlines(), p.stderr.decode("utf-8")
 
                 HEAD_I = "하네스 안내: 아직 장치로 옮기지 못한 사고가 %d건 있습니다%s. 전문: python scripts/incidents.py list --full"
@@ -1225,7 +1338,7 @@ def main():
                 code, out, err = run("selfcheck", {}, sproj, extra_env=env, messages=False)
                 lines = out.splitlines()
                 check("messages: without the file the session notices still come, as short notices",
-                      code == 0 and len(lines) == 2 and lines[1] == default_notice("session-handoff-read"), out + err)
+                      code == 0 and len(lines) == 2 and lines[1] == default_notice("session-handoff-note"), out + err)
             finally:
                 shutil.rmtree(sproj, ignore_errors=True)
 
@@ -1313,6 +1426,36 @@ def main():
                     os.remove(os.path.join(tempfile.gettempdir(), "harness-hook-%s.json" % rsid))
                 except OSError:
                     pass
+
+        # --- .rgignore: the Grep tool must not list HANDOFF.md lines on a path-less search ---
+        repo_root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+        def rg_lines(path):
+            with open(path, "rb") as f:
+                return [l.strip() for l in f.read().decode("utf-8").splitlines()]
+        check(".rgignore: the harness root has the file with a HANDOFF.md line", os.path.isfile(os.path.join(repo_root, ".rgignore")) and "HANDOFF.md" in rg_lines(os.path.join(repo_root, ".rgignore")))
+        sh = shutil.which("sh")
+        check(".rgignore: sh is available to run the installer", sh is not None)
+        if sh:
+            installer = os.path.join(repo_root, "scripts", "install-into-project.sh")
+            irun = tempfile.mkdtemp(prefix="hookinst-")
+            try:
+                def install(name, seed=None):
+                    target = os.path.join(irun, name)
+                    os.makedirs(target)
+                    if seed is not None:
+                        with open(os.path.join(target, ".rgignore"), "wb") as f:
+                            f.write(seed)
+                    subprocess.run([sh, installer, target, "--no-plugins", "--force"], capture_output=True, timeout=120)
+                    rg = os.path.join(target, ".rgignore")
+                    return rg_lines(rg) if os.path.isfile(rg) else None, (open(rg, "rb").read() if os.path.isfile(rg) else b"")
+                lines_new, _ = install("new")
+                check(".rgignore: the installer puts the file into a project that has none", lines_new is not None and "HANDOFF.md" in lines_new, str(lines_new))
+                lines_add, raw_add = install("add", b"node_modules/")
+                check(".rgignore: an existing file keeps its lines and gets HANDOFF.md appended on its own line", lines_add == ["node_modules/", "HANDOFF.md"] and b"\r" not in raw_add, str(lines_add))
+                lines_has, raw_has = install("has", b"/HANDOFF.md\r\nbuild/\r\n")
+                check(".rgignore: an existing file that already lists HANDOFF.md is left byte for byte", raw_has == b"/HANDOFF.md\r\nbuild/\r\n", repr(raw_has))
+            finally:
+                shutil.rmtree(irun, ignore_errors=True)
 
     finally:
         shutil.rmtree(project, ignore_errors=True)

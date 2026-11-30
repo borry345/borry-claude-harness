@@ -1,36 +1,44 @@
 #!/usr/bin/env python3
-"""HANDOFF.md helper: the three header cells (written date, read date, writing session) are stamped by this script.
+"""HANDOFF.md helper: the three header cells (written time, writing session, base commit) are stamped by this script.
 
   python scripts/handoff.py status [--file PATH] [--today "YYYY-MM-DD[ HH:MM:SS]"]
-  python scripts/handoff.py read [--file PATH] [--today "YYYY-MM-DD[ HH:MM:SS]"]
   python scripts/handoff.py written --session <8 hex> [--file PATH] [--today "YYYY-MM-DD[ HH:MM:SS]"]
+  python scripts/handoff.py clear [--file PATH]
 
-The written and read cells are stamped as "YYYY-MM-DD HH:MM:SS" (local time). Notes with a date-only value ("YYYY-MM-DD") are read the
-same way. --today (tests only) is stamped as given: a date-only value stays date-only, so only a missing --today stamps the current time.
+The written cell is stamped as "YYYY-MM-DD HH:MM:SS" (local time); the base commit is `git rev-parse HEAD` of the folder that holds the
+file. Notes with a date-only value ("YYYY-MM-DD") are read the same way, and so are the older notes whose second header line is the
+read-date cell (the read date is ignored; a stamp rewrites the three lines with the current names). --today (tests only) is stamped as
+given: a date-only value stays date-only, so only a missing --today stamps the current time. clear puts the body back to the blank-form
+sentence and empties the three cells.
 
-Only the three header lines are ever rewritten: every other byte (line endings, final newline) is kept, and the
-result is verified after writing (the original is restored on a mismatch). scripts/harness-hook.py imports
-parse() from this file, so the state rules live here only.
+Only the three header lines (and, for clear, the body) are ever rewritten: every other byte (line endings, final newline) is kept, and the
+result is verified after writing (the original is restored on a mismatch). scripts/harness-hook.py imports parse() and commits_since()
+from this file, so the state rules live here only.
 """
 import argparse
 import datetime
 import os
 import re
+import subprocess
 import sys
 
-LABELS = ("작성 시각:", "읽은 시각:", "쓴 세션:")
-OLD_LABELS = ("작성 날짜:", "읽은 날짜:", "쓴 세션:")  # still accepted when reading; a stamped line is rewritten with the new name
+LABELS = ("작성 시각:", "쓴 세션:", "기준 커밋:")
+WRITTEN_LABELS = ("작성 시각:", "작성 날짜:")
+READ_LABELS = ("읽은 시각:", "읽은 날짜:")  # the second line of the older three-cell notes: read, and ignored
+GIT_TIMEOUT = 3
 NONE_SENTENCE = "아직 인수인계가 없다. 쓰는 때와 양식은 `handoff-writing` 스킬에 있다."
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?")
 SESSION_RE = re.compile(r"[0-9a-fA-F]{8}")
+COMMIT_RE = re.compile(r"[0-9a-fA-F]{7,40}")
 
 
 class Note:
-    """Parsed HANDOFF.md. state is one of absent, old-format, none, unstamped, unread, read."""
+    """Parsed HANDOFF.md. state is one of absent, old-format, none, unstamped, noted. legacy: the header has the read-date line."""
 
     def __init__(self):
         self.state = "absent"
-        self.written = self.read = self.session = ""
+        self.written = self.session = self.base = ""
+        self.legacy = False
         self.body = ""
         self.line_count = 0
         self.raw = b""
@@ -55,17 +63,22 @@ def parse(path):
     lines = split_lines(note.raw)
     note.line_count = len(lines)
     texts = [text_of(l) for l in lines]
-    head = next((i for i, t in enumerate(texts) if t.startswith((LABELS[0], OLD_LABELS[0]))), None)
-    if (head is None or head + 2 >= len(texts) or not texts[head + 1].startswith((LABELS[1], OLD_LABELS[1]))
-            or not texts[head + 2].startswith(LABELS[2])):
+    head = next((i for i, t in enumerate(texts) if t.startswith(WRITTEN_LABELS)), None)
+    if head is None or head + 2 >= len(texts):
+        note.state = "old-format"
+        return note
+    written = texts[head][len(WRITTEN_LABELS[0]):]  # both names are the same length
+    second, third = texts[head + 1], texts[head + 2]
+    if second.startswith(LABELS[1]) and third.startswith(LABELS[2]):
+        session, base = second[len(LABELS[1]):], third[len(LABELS[2]):]
+    elif second.startswith(READ_LABELS) and third.startswith(LABELS[1]):
+        note.legacy = True
+        session, base = third[len(LABELS[1]):], ""
+    else:
         note.state = "old-format"
         return note
     note.head = head
-    cells = []
-    for k in range(3):
-        label = LABELS[k] if texts[head + k].startswith(LABELS[k]) else OLD_LABELS[k]
-        cells.append(texts[head + k][len(label):].strip())
-    note.written, note.read, note.session = cells
+    note.written, note.session, note.base = written.strip(), session.strip(), base.strip()
     body = texts[head + 3:]
     while body and not body[0].strip():
         body.pop(0)
@@ -76,10 +89,8 @@ def parse(path):
         note.state = "none"
     elif not note.written:
         note.state = "unstamped"
-    elif not note.read:
-        note.state = "unread"
     else:
-        note.state = "read"
+        note.state = "noted"
     return note
 
 
@@ -125,53 +136,114 @@ def outside_header_same(old, new, head):
     return all(x == y for i, (x, y) in enumerate(zip(a, b)) if i not in keep)
 
 
-def write_cells(path, note, cells):
-    """Write and verify; restore the original and return False when anything outside the header differs."""
-    new = with_cells(note, cells)
+def replace_file(path, old, new, accepted):
+    """Write `new`, read it back and keep it when the bytes match and accepted(read_back) is true; otherwise restore `old` and return False."""
     try:
         with open(path, "wb") as f:
             f.write(new)
         with open(path, "rb") as f:
             check = f.read()
-        if check != new or not outside_header_same(note.raw, check, note.head):
+        if check != new or not accepted(check):
             raise OSError("verify")
     except OSError:
         try:
             with open(path, "wb") as f:
-                f.write(note.raw)
+                f.write(old)
         except OSError:
             pass
         return False
     return True
 
 
+def write_cells(path, note, cells):
+    """Write and verify; restore the original and return False when anything outside the header differs."""
+    return replace_file(path, note.raw, with_cells(note, cells), lambda check: outside_header_same(note.raw, check, note.head))
+
+
+def ending_of(line):
+    return line[len(line.rstrip(b"\r\n")):]
+
+
+def with_cleared(note):
+    """The file bytes with the three cells emptied and the body replaced by the blank-form sentence. The lines before the header, the blank
+    lines between header and body and the file's final line ending are kept as they are."""
+    lines = split_lines(note.raw)
+    head_ending = ending_of(lines[note.head]) or b"\n"
+    kept = split_lines(with_cells(note, ["", "", ""]))[:note.head + 3]
+    rest = lines[note.head + 3:]
+    if not ending_of(kept[-1]):  # the file ends right after the header
+        kept[-1] += head_ending
+    lead = 0
+    while lead < len(rest) and not text_of(rest[lead]).strip():
+        lead += 1
+    gap = rest[:lead] or [head_ending]
+    final = ending_of(lines[-1]) if rest else head_ending
+    return b"".join(kept + gap) + NONE_SENTENCE.encode("utf-8") + final
+
+
+def cleared_ok(old, check):
+    """True when `check` (the file after clear) is a blank note and everything before its header equals the old file's."""
+    note = parse_bytes(check)
+    before = b"".join(split_lines(old.raw)[:old.head])
+    return note.state == "none" and not (note.written or note.session or note.base) and not note.legacy and check.startswith(before)
+
+
+def parse_bytes(raw):
+    """parse() for bytes that are not (yet) a file: the same rules, through a temporary file."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "note.md")
+        with open(path, "wb") as f:
+            f.write(raw)
+        return parse(path)
+
+
+def git_output(folder, args, timeout=GIT_TIMEOUT):
+    """(returncode, stdout) of `git -C folder args`; (None, "") when git cannot be started, times out or fails to run."""
+    try:
+        done = subprocess.run(["git", "-C", folder] + args, capture_output=True, timeout=timeout, encoding="utf-8", errors="replace")
+    except (OSError, subprocess.SubprocessError):
+        return None, ""
+    return done.returncode, done.stdout
+
+
+def head_commit(folder, timeout=GIT_TIMEOUT):
+    """The full hash of HEAD in `folder`, or "" when git is missing, the folder is no repository or there is no commit."""
+    code, out = git_output(folder, ["rev-parse", "--verify", "-q", "HEAD"], timeout)
+    return out.strip() if code == 0 else ""
+
+
+def commits_since(root, base, written, timeout=GIT_TIMEOUT):
+    """(count, why): the commits made after the note was written, counted from its base commit (an ancestor of HEAD) or, when the note
+    has none, from its written time; (None, "git") when git cannot answer, (None, "base") when the base is missing, not in this
+    repository or not an ancestor of HEAD, or when there is neither base nor written time."""
+    if not head_commit(root, timeout):
+        return None, "git"
+    if base:
+        if not COMMIT_RE.fullmatch(base):
+            return None, "base"
+        code, _ = git_output(root, ["merge-base", "--is-ancestor", base, "HEAD"], timeout)
+        if code is None:
+            return None, "git"
+        if code != 0:
+            return None, "base"
+        code, out = git_output(root, ["rev-list", "--count", base + "..HEAD"], timeout)
+    elif valid_date(written):
+        since = written if len(written) > 10 else written + " 00:00:00"
+        code, out = git_output(root, ["rev-list", "--count", "--since=" + since, "HEAD"], timeout)
+    else:
+        return None, "base"
+    if code != 0 or not out.strip().isdigit():
+        return None, "git"
+    return int(out.strip()), ""
+
+
 def cmd_status(note, args):
     print("상태: %s" % note.state)
     print(("작성 시각: " + note.written).rstrip())
-    print(("읽은 시각: " + note.read).rstrip())
     print(("쓴 세션: " + note.session).rstrip())
+    print(("기준 커밋: " + note.base).rstrip())
     print("줄 수: %d" % note.line_count)
-    return 0
-
-
-def cmd_read(note, args):
-    if note.state in ("none", "absent"):
-        print("읽을 인수인계가 없습니다")
-        return 0
-    if note.state == "old-format":
-        print("HANDOFF.md가 옛 형식입니다(작성 시각·읽은 시각·쓴 세션 줄이 없음). 읽을 쪽지가 아닙니다.")
-        return 0
-    print(note.body)
-    print()
-    if note.state == "unstamped":
-        print("이 쪽지는 작성 시각이 없습니다 — 사용자에게 알리세요. 방금 쓴 쪽지라면 python scripts/handoff.py written --session <목록 id> 를 실행합니다.")
-    elif note.state == "read":
-        print("이 쪽지는 %s에 이미 읽혔습니다(작성 시각 %s). 현재 진행과 비교해 사용자에게 알리세요." % (note.read, note.written))
-    else:
-        if not write_cells(args.file, note, [None, args.today, None]):
-            return fail("개행·범위 검증 실패. 원본을 복구했습니다. 읽은 시각을 찍지 못했습니다.")
-        print("읽은 시각을 찍었습니다(%s). 쓴 세션 %s의 목록을 open_items의 adopt로 이어받고, 시작점과 조심할 것을 계획에 올리세요."
-              % (args.today, note.session))
     return 0
 
 
@@ -182,9 +254,24 @@ def cmd_written(note, args):
         return fail("본문이 비어 있습니다 — 본문을 먼저 쓰세요(편집 도구). 아무것도 쓰지 않았습니다.")
     if not args.session or not SESSION_RE.fullmatch(args.session):
         return fail("--session은 8자 16진수여야 합니다. 아무것도 쓰지 않았습니다.")
-    if not write_cells(args.file, note, [args.today, "", args.session]):
+    base = head_commit(os.path.dirname(os.path.abspath(args.file)))
+    if not write_cells(args.file, note, [args.today, args.session, base]):
         return fail("개행·범위 검증 실패. 원본을 복구했습니다.")
-    print("작성 시각 %s, 쓴 세션 %s를 찍고 읽은 시각을 비웠습니다 — %s" % (args.today, args.session, os.path.basename(args.file)))
+    print("작성 시각 %s, 쓴 세션 %s, 기준 커밋 %s를 찍었습니다 — %s" % (args.today, args.session, base or "(없음)", os.path.basename(args.file)))
+    if not base:
+        print("기준 커밋을 찍지 못했습니다(git을 쓸 수 없거나 저장소가 아니거나 커밋이 없음). 칸은 비워 두었습니다.")
+    return 0
+
+
+def cmd_clear(note, args):
+    if note.state in ("absent", "old-format"):
+        return fail("HANDOFF.md가 없거나 옛 형식입니다 — 새 양식이 아니면 비울 수 없습니다. 아무것도 쓰지 않았습니다.")
+    if note.state == "none" and not (note.written or note.session or note.base) and not note.legacy:
+        print("이미 비어 있습니다 — 아무것도 쓰지 않았습니다.")
+        return 0
+    if not replace_file(args.file, note.raw, with_cleared(note), lambda check: cleared_ok(note, check)):
+        return fail("검증 실패. 원본을 복구했습니다. 아무것도 바뀌지 않았습니다.")
+    print("본문과 세 칸을 비웠습니다 — %s" % os.path.basename(args.file))
     return 0
 
 
@@ -203,16 +290,16 @@ def main(argv=None):
     common.add_argument("--today", default=argparse.SUPPRESS)
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status", parents=[common], help="상태와 세 칸의 값, 줄 수를 출력")
-    sub.add_parser("read", parents=[common], help="본문을 출력하고, 읽지 않은 쪽지면 읽은 시각을 찍음")
-    w = sub.add_parser("written", parents=[common], help="본문을 쓴 뒤 작성 시각·쓴 세션을 찍고 읽은 시각을 비움")
+    w = sub.add_parser("written", parents=[common], help="본문을 쓴 뒤 작성 시각·쓴 세션·기준 커밋(HEAD)을 찍음")
     w.add_argument("--session", help="쓴 세션 id의 앞 8자")
+    sub.add_parser("clear", parents=[common], help="본문을 빈 양식 문장으로 되돌리고 세 칸을 비움")
     args = p.parse_args(argv)
     if args.today is None:
         args.today = now_string()
     elif not valid_date(args.today):
         return fail("--today는 YYYY-MM-DD 또는 'YYYY-MM-DD HH:MM:SS'여야 합니다.")
     note = parse(args.file)
-    return {"status": cmd_status, "read": cmd_read, "written": cmd_written}[args.cmd](note, args)
+    return {"status": cmd_status, "written": cmd_written, "clear": cmd_clear}[args.cmd](note, args)
 
 
 if __name__ == "__main__":

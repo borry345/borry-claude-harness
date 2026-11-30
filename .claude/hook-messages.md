@@ -75,6 +75,16 @@ INCIDENTS.md는 직접 열지 않습니다 — python scripts/incidents.py list(
 이 문서는 PM용이라 하위 에이전트는 읽지 않습니다 — 호출한 쪽의 지시와 자기 정의 파일을 따르세요
 꼭 필요한 내용이 있으면 보고에 적어 PM에게 요청하세요
 
+## handoff-ask
+> PM(주 세션)의 호출이 HANDOFF.md의 내용을 보여 줄 때 (guard, 규칙 handoff-ask). 승인 창에 사용자에게도 보이고, 승인 창이 없는 실행(-p)에서는 거부되어 모델에게 간다
+
+이 호출은 HANDOFF.md(인수인계 쪽지)의 내용을 보여 줍니다. 쪽지는 사용자가 읽기를 승인한 세션만 읽습니다. 승인 창이 없는 실행(-p)에서는 거부됩니다. 읽을지는 사용자가 정합니다.
+
+## handoff-clear-ask
+> PM(주 세션)이 scripts/handoff.py clear를 실행하려 할 때 (guard, 규칙 handoff-clear-ask). 승인 창에 사용자에게도 보이고, 승인 창이 없는 실행(-p)에서는 거부되어 모델에게 간다
+
+이 호출은 HANDOFF.md(인수인계 쪽지)의 본문을 비웁니다. 승인 창이 없는 실행(-p)에서는 거부됩니다. 비울지는 사용자가 정합니다.
+
 ## protected-write
 > 셸이나 스크립트로 지시 문서(CLAUDE.md 등, .claude/settings.json·agents·skills, .claude/hook-messages.md)를 고치려 할 때 (guard, 규칙 protected-write)
 
@@ -135,35 +145,30 @@ INCIDENTS·옛 RUN_LOG·지시 문서 보호와 반복 실패 차단
 
 진행 상태를 넘길 곳이 없습니다
 
-## session-handoff-unread
-> 세션 시작 때 읽지 않은 인수인계 쪽지가 있을 때 본문 앞에 붙는 안내 (selfcheck). 빈칸: 작성 시각, 쓴 세션, 읽은 시각 도장 결과(아래 두 문구 중 하나)
+## session-handoff-note
+> 세션 시작 때 인수인계 쪽지가 있을 때의 알림 한 줄 (selfcheck). 본문은 싣지 않는다. 빈칸: 작성 시각, 쓴 세션, 커밋 수 문구(아래 두 절 중 하나)
 
-하네스 안내: 인수인계 쪽지입니다(작성 시각 {written}, 쓴 세션 {session}). {stamped} 쓴 세션의 목록을 open_items의 adopt로 이어받아 시작점과 조심할 것을 계획에 올리세요.
+하네스 안내: 인수인계 쪽지(HANDOFF.md)가 있습니다 — 작성 시각 {written}, 쓴 세션 {session}, {commits}. 본문은 싣지 않았습니다. 읽으려면 Read 도구로 HANDOFF.md를 열고 사용자 승인을 받습니다. 읽은 뒤에는 쓴 세션의 목록을 open_items의 adopt로 이어받을 수 있습니다.
 
-## session-handoff-stamped
-> session-handoff-unread의 {stamped} 자리: 읽은 시각을 찍었을 때
+## session-handoff-commits
+> session-handoff-note의 {commits} 자리: 커밋 수를 셌을 때. 빈칸: 건수
 
-읽은 시각을 {today}로 찍었습니다.
+그 뒤 커밋 {n}건(쪽지를 담은 커밋 포함)
 
-## session-handoff-stamp-failed
-> session-handoff-unread의 {stamped} 자리: 읽은 시각을 찍지 못했을 때. 빈칸: 이유
+## session-handoff-commits-unknown
+> session-handoff-note의 {commits} 자리: 커밋 수를 세지 못했을 때. 빈칸: 이유(아래 두 절 중 하나)
 
-읽은 시각을 찍지 못했습니다({reason}).
+그 뒤 커밋 수는 알 수 없습니다({why})
 
-## session-handoff-stamp-restored
-> 읽은 시각을 찍지 못한 이유 중, 쓴 결과가 검증에 어긋나 원본을 되돌렸을 때의 말
+## session-handoff-why-git
+> session-handoff-commits-unknown의 {why} 자리: git을 실행하지 못했거나 이 폴더가 저장소가 아닐 때
 
-개행·범위 검증 실패, 원본을 복구했습니다
+git을 쓸 수 없거나 저장소가 아님
 
-## session-handoff-end
-> 읽지 않은 인수인계 쪽지 본문 뒤에 붙는 끝 표시
+## session-handoff-why-base
+> session-handoff-commits-unknown의 {why} 자리: 쪽지의 기준 커밋이 없거나, 이 저장소에 없거나, 현재 브랜치의 조상이 아닐 때
 
-하네스 안내: 인수인계 쪽지 끝.
-
-## session-handoff-read
-> 인수인계 쪽지가 이미 읽힌 채 세션이 끝났을 때 (selfcheck). 빈칸: 읽은 시각, 작성 시각, 쓴 세션
-
-하네스 안내: 인수인계 쪽지가 {read}에 이미 읽혔습니다(작성 시각 {written}) — 그 뒤 인수인계 없이 세션이 끝났습니다. python scripts/handoff.py read 로 읽고 현재 진행과 비교해 사용자에게 알리세요. 맞지 않으면 사용자에게 물은 뒤 편집 도구로 본문을 비웁니다.
+쪽지의 기준 커밋이 이 브랜치에 없음(옛 양식, 브랜치 변경, 얕은 복제 포함)
 
 ## session-handoff-unstamped
 > 인수인계 쪽지에 본문은 있는데 작성 시각이 없을 때 (selfcheck)
@@ -173,7 +178,7 @@ INCIDENTS·옛 RUN_LOG·지시 문서 보호와 반복 실패 차단
 ## session-handoff-old-format
 > HANDOFF.md가 옛 형식일 때 (selfcheck)
 
-하네스 안내: HANDOFF.md가 옛 형식입니다(작성 시각·읽은 시각·쓴 세션 줄이 없음). 새 양식으로 바꾸는 방법은 README의 설치 절에 있습니다.
+하네스 안내: HANDOFF.md가 옛 형식입니다(작성 시각·쓴 세션 줄이 없음). 새 양식으로 바꾸는 방법은 README의 설치 절에 있습니다.
 
 ## session-handoff-long
 > HANDOFF.md가 권장 줄 수를 넘을 때 (selfcheck). 빈칸: 파일 이름, 줄 수, 권장 줄 수

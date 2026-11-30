@@ -4,8 +4,8 @@
   python scripts/harness-hook.py md-guard   (PreToolUse, matcher Edit|Write)
   python scripts/harness-hook.py dispatch-check  (PreToolUse, matcher Agent)
   python scripts/harness-hook.py selfcheck  (SessionStart)
-  python scripts/harness-hook.py guard      (PreToolUse, matcher Read|Grep|Glob|Bash)
-  python scripts/harness-hook.py tool-failure  (PostToolUseFailure, matcher Read|Grep|Glob|Bash)
+  python scripts/harness-hook.py guard      (PreToolUse, matcher Read|Grep|Glob|Bash|PowerShell)
+  python scripts/harness-hook.py tool-failure  (PostToolUseFailure, matcher Read|Grep|Glob|Bash|PowerShell)
   python scripts/harness-hook.py block-report [--days N]  (by hand: summary of logs/guard-blocks.tsv and logs/tool-failures.tsv)
 
 md-guard stops the creation of a new markdown file outside the known places and asks for a
@@ -14,14 +14,14 @@ a file that already exists. Line endings are not handled by a hook: .gitattribut
 inside the repository. dispatch-check reads the prompt of an
 Agent call that starts with the implementation-dispatch marker and stops the call when one of
 the eight blocks of the dispatch-implementer skill is missing. selfcheck prints a warning into the session
-when the hooks above are not wired up or settings.json lacks the deny rules for the nameless agents (Agent(general-purpose), Agent(claude)), and puts an unread HANDOFF.md note (body and a read date stamped today) into the session context; the shell command that calls it prints its own warning
+when the hooks above are not wired up or settings.json lacks the deny rules for the nameless agents (Agent(general-purpose), Agent(claude)), and prints one line about a HANDOFF.md note (written time, writing session, commits since; never the body); the shell command that calls it prints its own warning
 when python itself is missing, since in that case none of these hooks can run.
 
-guard is one spawn for three checks: a subagent reading INCIDENTS.md or anyone reading the old RUN_LOG.md, an interpreter or a shell command writing an instruction
+guard is one spawn for four checks: a subagent reading INCIDENTS.md or anyone reading the old RUN_LOG.md, the PM showing the content of HANDOFF.md or running handoff.py clear (asked, not blocked: permissionDecision "ask"), an interpreter or a shell command writing an instruction
 document, and a third identical attempt after two failures (state in a per-session file in the temp dir). A Bash command is split
 into commands respecting quotes and heredocs, and each command is judged by what it does with the file (a count, a copy, a commit
 message or a grep pattern does not show it). The shell judgment does not resolve functions, case, eval or variables set by another
-command, and it cannot stop a bypass that redirects output to a file and then reads that file. A script file that is written and then run is not seen either, and the PowerShell tool is not wired to guard. Every block adds a row to logs/guard-blocks.tsv (rule id, role, command head).
+command, and it cannot stop a bypass that redirects output to a file and then reads that file. A script file that is written and then run is not seen either, and the PowerShell tool is wired to guard but its command is parsed as a POSIX shell: named parameters (-Path), write cmdlets and [IO.File]:: are not seen. Every block adds a row to logs/guard-blocks.tsv (rule id, role, command head).
 
 Exit code 2 blocks the tool call and sends stderr to the model. Any internal error exits 0:
 a broken hook must not stop work.
@@ -218,7 +218,8 @@ def dispatch_check(event):
 # ---- logs, per-session state, guard (F1-F3) ----
 FAILURE_LOG = "logs/tool-failures.tsv"
 # tool-failures.tsv columns: time, caller, agent_type, tool, input, error_first_line
-GUARDED_TOOLS = ("Read", "Grep", "Glob", "Bash")
+GUARDED_TOOLS = ("Read", "Grep", "Glob", "Bash", "PowerShell")
+SHELL_TOOLS = ("Bash", "PowerShell")  # tools whose input.command is a shell command line
 # Instruction documents no script or shell command may write (matched case-insensitively, either slash, in a Bash command).
 PROTECTED_PATTERNS = (
     r"(?<![\w.-])(?:claude|handoff|coding_guide)\.md\b",
@@ -234,6 +235,7 @@ INTERPRETER_PATTERNS = (
 )
 # Documents a subagent may not read (lowercase name -> rule id in logs/guard-blocks.tsv, which is also the message name); the PM may.
 # The old log is listed too (a subagent is blocked by the broad name match); the PM is blocked from it by reads_old_log below.
+HANDOFF_DOC = "handoff.md"
 PM_ONLY_DOCS = {"incidents.md": "incidents", "run_log.md": "old-log", "handoff.md": "pm-doc"}
 # The old log is closed to everyone: lowercase name, and the commands that print file content.
 OLD_LOG = "run_log.md"
@@ -277,6 +279,15 @@ def say(event_name, text):
     sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": text}}, ensure_ascii=False) + "\n")
 
 
+def ask(text):
+    """PreToolUse permissionDecision "ask": the user sees the reason in the approval window (a run without one denies the call and the model
+    gets the reason). stdout JSON with exit 0. The reason stays ASCII-escaped (json.dumps default): a Korean text through a console
+    code page can arrive garbled."""
+    sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
+                                                        "permissionDecisionReason": text}}) + "\n")
+    return 0
+
+
 def block(text):
     sys.stderr.reconfigure(encoding="utf-8")
     sys.stderr.write(text + "\n")
@@ -292,7 +303,7 @@ def log_block(event, rule):
     """One row per guard block; never raises, never writes file contents."""
     try:
         tool, inp = event.get("tool_name"), event.get("tool_input") or {}
-        if tool == "Bash":
+        if tool in SHELL_TOOLS:
             detail = inp.get("command")
         elif tool == "Read":
             detail = inp.get("file_path")
@@ -307,6 +318,11 @@ def log_block(event, rule):
 def block_logged(event, rule, text):
     log_block(event, rule)
     return block(text)
+
+
+def ask_logged(event, rule, text):
+    log_block(event, rule)
+    return ask(text)
 
 
 def state_path(event):
@@ -342,7 +358,7 @@ def call_key(event):
 # Streak rule (per caller): a failure of the same key as the previous failure adds 1, any other failure restarts at 1.
 # The streak is cleared at the caller's next guarded call when (a) that call is a different call, or (b) the previous
 # guarded call did not fail (its tool_use_id has no failure event, i.e. it succeeded). The guard sees only
-# Read|Grep|Glob|Bash, so only those tools take part.
+# Read|Grep|Glob|Bash|PowerShell, so only those tools take part.
 def guard_repeat(event):
     path = state_path(event)
     if not os.path.exists(path):  # no failure was ever recorded in this session: nothing to do
@@ -593,7 +609,7 @@ READER_INTERPRETERS = {"python", "python3", "py", "node"}
 OTHER_INTERPRETERS = {"perl", "ruby", "powershell", "pwsh", "deno", "bun", "php", "lua"}
 INLINE_FLAGS = {"-c", "-e", "-command", "-encodedcommand"}
 # The harness's own tools: python scripts/<tool> with an instruction document as an argument is not an unknown script.
-HARNESS_TOOLS = ("lint-harness.py", "incidents.py", "split-doc.py", "harness-hook.py", "checkpoint-commit.sh", "test-*.py")
+HARNESS_TOOLS = ("lint-harness.py", "incidents.py", "split-doc.py", "harness-hook.py", "handoff.py", "checkpoint-commit.sh", "test-*.py")
 STDOUT_OPERANDS = {"-", "/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/fd/1", "/dev/fd/2"}
 # Options of the pattern readers that take a value (the pattern itself comes from -e / the first positional).
 VALUE_LETTERS = {"e", "f", "m", "A", "B", "C", "d", "D", "g", "t", "T", "j", "M"}
@@ -824,6 +840,12 @@ def pm_only_hit(tool, inp, name):
     return bash_reveals(str(inp.get("command") or ""), name, True)
 
 
+def reveals_handoff(tool, inp):
+    """True when the call would show the content of HANDOFF.md. Strict judgment (an unknown command that names the file counts): the
+    consequence is one approval click, not a block. Glob lists names only."""
+    return tool != "Glob" and pm_only_hit(tool, inp, HANDOFF_DOC)
+
+
 def pm_only_rule(tool, inp):
     """Rule id for the first PM-only document the call names, else None."""
     for name, rule in PM_ONLY_DOCS.items():
@@ -838,7 +860,7 @@ def reveals_closed_doc(tool, inp, name):
         return base_lower(inp.get("file_path")) == name
     if tool == "Grep":
         return name in (base_lower(inp.get("path")), base_lower(inp.get("glob")))
-    if tool == "Bash":
+    if tool in SHELL_TOOLS:
         return bash_reveals(str(inp.get("command") or ""), name, False)
     return False
 
@@ -979,9 +1001,9 @@ def writes_protected(command):
     return interp and named
 
 
-def runs_handoff_script(command):
-    """True when the command runs scripts/handoff.py (directly or as the script of an interpreter, also inside sh -c).
-    Reading the file or running its test is not running it."""
+def handoff_invocations(command):
+    """The operands after scripts/handoff.py, one list per call in the command (directly or as the script of an interpreter, also inside
+    sh -c). Reading the file or running its test is not running it."""
     for seg in parse_bash(command):
         words = lead(seg.words)
         if not words:
@@ -989,13 +1011,13 @@ def runs_handoff_script(command):
         cmd, args = cmd_name(words[0][0]), words[1:]
         operands = [a[0] for a in args if not a[2]]
         if cmd == "handoff.py":
-            return True
+            yield operands
         if cmd in SHELLS:
             for k, o in enumerate(operands):
-                if re.fullmatch(r"-\w*c\w*", o) and k + 1 < len(operands) and runs_handoff_script(operands[k + 1]):
-                    return True
-            if any(runs_handoff_script(b) for b in seg.bodies):
-                return True
+                if re.fullmatch(r"-\w*c\w*", o) and k + 1 < len(operands):
+                    yield from handoff_invocations(operands[k + 1])
+            for b in seg.bodies:
+                yield from handoff_invocations(b)
         elif is_interpreter(cmd):
             i = 0
             while i < len(operands) and operands[i].startswith("-") and operands[i] != "-":
@@ -1003,8 +1025,17 @@ def runs_handoff_script(command):
                     break
                 i += 2 if operands[i] in ("-X", "-W") else 1
             if i < len(operands) and not operands[i].startswith("-") and base_lower(operands[i]) == "handoff.py":
-                return True
-    return False
+                yield operands[i + 1:]
+
+
+def runs_handoff_script(command):
+    """True when the command runs scripts/handoff.py."""
+    return any(True for _ in handoff_invocations(command))
+
+
+def runs_handoff_clear(command):
+    """True when the command runs scripts/handoff.py with the subcommand clear (the one that empties the note)."""
+    return any(o.lower() == "clear" for rest in handoff_invocations(command) for o in rest)
 
 
 def runs_incidents_write(command):
@@ -1057,12 +1088,18 @@ def guard(event):
             return block_logged(event, rule, message("old-log"))
         if rule:
             return block_logged(event, rule, message("pm-doc"))
-    if event.get("agent_id") and tool == "Bash" and runs_handoff_script(str(inp.get("command") or "")):
+    command = str(inp.get("command") or "") if tool in SHELL_TOOLS else ""
+    if event.get("agent_id") and runs_handoff_script(command):
         return block_logged(event, "pm-doc", message("pm-doc"))
-    if event.get("agent_id") and tool == "Bash" and runs_incidents_write(str(inp.get("command") or "")):
+    if event.get("agent_id") and runs_incidents_write(command):
         return block_logged(event, "incidents-write", message("incidents-write"))
-    if tool == "Bash" and writes_protected(str(inp.get("command") or "")):
+    if writes_protected(command):
         return block_logged(event, "protected-write", message("protected-write"))
+    if not event.get("agent_id"):
+        if runs_handoff_clear(command):
+            return ask_logged(event, "handoff-clear-ask", message("handoff-clear-ask", notice=True))
+        if reveals_handoff(tool, inp):
+            return ask_logged(event, "handoff-ask", message("handoff-ask", notice=True))
     return guard_repeat(event)
 
 
@@ -1117,16 +1154,22 @@ def failure_command(cell):
     return cell
 
 
+ASK_RULES = ("handoff-ask", "handoff-clear-ask")  # rules of BLOCK_LOG that ask the user instead of blocking
+
+
 def block_report(days):
     import collections
-    blocks, fails = read_tsv(BLOCK_LOG, days), read_tsv(FAILURE_LOG, days)
+    logged, fails = read_tsv(BLOCK_LOG, days), read_tsv(FAILURE_LOG, days)
+    logged = [r + [""] * 7 for r in logged]  # time, session, role, agent_type, tool, rule, detail
+    blocks = [r for r in logged if r[5] not in ASK_RULES]
+    asks = [r for r in logged if r[5] in ASK_RULES]  # approval requests, not blocks
     sys.stdout.reconfigure(encoding="utf-8")
-    if not blocks and not fails:
+    if not logged and not fails:
         print("기록 없음 (%s, %s)" % (BLOCK_LOG, FAILURE_LOG))
         return 0
     span = "최근 %d일" % days if days else "전체"
-    print("하네스 차단 보고 (%s) - 차단 %d건, 반복 실패 %d건" % (span, len(blocks), len(fails)))
-    rows = [r + [""] * 7 for r in blocks]  # time, session, role, agent_type, tool, rule, detail
+    print("하네스 차단 보고 (%s) - 차단 %d건, 승인 요청 %d건, 반복 실패 %d건" % (span, len(blocks), len(asks), len(fails)))
+    rows = blocks
     if rows:
         print("[규칙별]")
         print("\n".join(top_lines(collections.Counter(r[5] for r in rows), 8)))
@@ -1137,6 +1180,9 @@ def block_report(days):
         print("[자주 반복된 명령 머리 상위 8] (건수, 규칙, 머리)")
         heads = collections.Counter((r[5], norm_head(r[6])) for r in rows)
         print("\n".join(top_lines(heads, 8, lambda k: "%s  %s" % k)))
+    if asks:
+        print("[승인 요청 - 규칙별]")
+        print("\n".join(top_lines(collections.Counter(r[5] for r in asks), 4)))
     frows = [r + [""] * 6 for r in fails]  # time, caller, agent_type, tool, input, error
     if frows:
         print("[반복 실패 - 도구별]")
@@ -1266,36 +1312,27 @@ def stdin_event():
         return {}
 
 
-def today_string(module):
-    """HARNESS_TODAY ("YYYY-MM-DD" or "YYYY-MM-DD HH:MM:SS", stamped as given) when set and valid (tests inject it), else the local time
-    as "YYYY-MM-DD HH:MM:SS". The format rules live in handoff.py."""
-    value = os.environ.get("HARNESS_TODAY", "")
-    return value if module.valid_date(value) else module.now_string()
+def commit_phrase(module, root, note):
+    """The {commits} phrase of the note line. A handoff.py without commits_since (an older copy next to a newer hook) gives "unknown"."""
+    count, why = module.commits_since(root, note.base, note.written) if hasattr(module, "commits_since") else (None, "git")
+    if count is not None:
+        return message("session-handoff-commits", notice=True, n=count)
+    reason = message("session-handoff-why-base", notice=True) if why == "base" else message("session-handoff-why-git", notice=True)
+    return message("session-handoff-commits-unknown", notice=True, why=reason)
 
 
 def handoff_notices(root, start_event):
-    """Lines for the note: for an unread note the body between two announcement lines, with the read date stamped now (skipped when the
-    writing session itself resumes or continues after compaction); one state line for read, unstamped and old-format; then a length line
-    when the file is over the advised size."""
+    """One line for the note (written time, writing session, commits since); never the body, and the file is never written. Skipped when
+    the writing session itself resumes or continues after compaction. A line more for no written time, an old format, or a note over
+    the advised size."""
     module = load_handoff()
-    path = os.path.join(root, HANDOFF_FILE)
-    note = module.parse(path)
+    note = module.parse(os.path.join(root, HANDOFF_FILE))
     lines = []
-    if note.state == "unread":
+    if note.state == "noted":
         same = str(start_event.get("session_id") or "")[:8].lower() == note.session.lower()
         if not (same and start_event.get("source") in ("resume", "compact")):
-            today = today_string(module)
-            try:
-                reason = "" if module.write_cells(path, note, [None, today, None]) else message("session-handoff-stamp-restored", notice=True)
-            except Exception as error:
-                reason = type(error).__name__
-            stamped = (message("session-handoff-stamped", notice=True, today=today) if not reason
-                       else message("session-handoff-stamp-failed", notice=True, reason=reason))
-            lines.append(message("session-handoff-unread", notice=True, written=note.written, session=note.session, stamped=stamped))
-            lines.append(note.body)
-            lines.append(message("session-handoff-end", notice=True))
-    elif note.state == "read":
-        lines.append(message("session-handoff-read", notice=True, written=note.written, read=note.read, session=note.session))
+            lines.append(message("session-handoff-note", notice=True, written=note.written, session=note.session,
+                                 commits=commit_phrase(module, root, note)))
     elif note.state == "unstamped":
         lines.append(message("session-handoff-unstamped", notice=True))
     elif note.state == "old-format":
