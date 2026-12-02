@@ -41,7 +41,7 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 | `DESIGN_NOTES.md` | 하네스 다음 버전 후보(확정 아님) |
 | `.claude/agents/*.md` | 전문 에이전트 9종 정의 (spec-writer, tech-spec-writer, implementer, team-lead, tester, doc-writer, agent-builder, plan-reviewer, incidents-summarizer) |
 | `.claude/skills/*/SKILL.md` | 반복 절차·참조 스킬 (필요할 때만 로드) |
-| `.claude/settings.json` | 권한 설정 — `git commit/tag/push/reset`, `npm install` 등 **승인 게이트**, `.env` 읽기·강제 푸시 **차단** — 과 훅 다섯 개의 연결 |
+| `.claude/settings.json` | 권한 설정 — `git commit/tag/push/reset`, `npm install` 등 **승인 게이트**, `.env` 읽기·강제 푸시 **차단** — 과 훅 여섯 개의 연결 |
 | `.claude/hook-messages.md` | 훅이 모델과 사용자에게 내보내는 문구 전부. 절 하나가 문구 하나이고, 훅이 이름으로 찾아 그대로 내보낸다. 2-6 |
 | `.gitattributes` | 줄바꿈 — `* text=auto`로 저장소 안은 LF로 통일하고, `*.sh`·`*.py`는 어느 컴퓨터에서든 LF로 꺼낸다. 대상에 이미 있으면 건드리지 않는다 |
 | `.rgignore` | Grep 도구(ripgrep)의 검색 제외 파일 — `HANDOFF.md` 한 줄. 경로 없이 검색해도 쪽지 줄이 결과에 나오지 않는다(Read는 계속 승인 요청). 대상에 이미 있으면 덮어쓰지 않고 `HANDOFF.md` 줄이 없을 때만 덧붙인다 |
@@ -60,8 +60,8 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 이미 설치된 프로젝트의 `HANDOFF.md`가 옛 고정 점검표이면(윗줄에 `작성 시각:`·`쓴 세션:`이 없으면) 세션 시작 때 "옛 형식" 안내가 나온다. 윗줄이 `작성 시각:`·`읽은 시각:`·`쓴 세션:`인 옛 쪽지는 그대로 읽힌다(읽은 시각은 쓰지 않고, 커밋 수는 작성 시각으로 센다). 다음에 쪽지를 쓸 때 새 양식으로 바뀐다.
 그 파일을 지우고 설치 스크립트를 다시 실행하거나, 하네스 저장소의 `HANDOFF.md`를 그 자리에 복사하면 새 양식이 된다. 한 번만 하면 된다.
 
-스크립트는 끝에서 `open-items`를 그 프로젝트에 켜고(1-4), 대상의 `.gitignore`에 `.scratch/`·`OPEN_ITEMS/`·`logs/` 줄이
-없으면 알려 준다(`.gitignore`는 고치지 않는다).
+스크립트는 끝에서 `open-items`를 그 프로젝트에 켜고(1-4), 대상의 `.gitignore`에 비밀정보 줄(`.env`·`*.pem` 등)이 없으면 덧붙이고, `.scratch/`·`OPEN_ITEMS/`·`logs/` 줄이
+없으면 알려 준다.
 
 ### 1-3. 설치를 확인한다
 
@@ -131,7 +131,7 @@ claude plugin install open-items@borry-claude-harness --scope local
   멈춘 뒤 "생성"을 고를 때 쓰고, 이 파일의 수정은 승인 프롬프트를 거친다.
 - `logs/` — 훅이 쓰는 반복 실패 기록(`tool-failures.tsv`)과 훅이 막은 호출의 기록(`guard-blocks.tsv`). `python scripts/harness-hook.py block-report`가 둘을 한 화면으로 요약한다. 사람도 에이전트도 쓰지 않는다.
 - `OPEN_ITEMS/` — `open-items` 플러그인이 만드는 세션별 진행 목록.
-- `.gitignore`에는 최소 `.env`·`.env.*`·`.scratch/`·`OPEN_ITEMS/`·`logs/`를 넣는다. `OPEN_ITEMS/`와 `logs/`는 git에 올라가지 않으므로, 컴퓨터를 옮길 때 기록을 이어 가려면 폴더째 따로 복사한다.
+- `.gitignore`에는 `.scratch/`·`OPEN_ITEMS/`·`logs/`를 넣는다(비밀정보 줄은 설치 스크립트가 넣는다). `OPEN_ITEMS/`와 `logs/`는 git에 올라가지 않으므로, 컴퓨터를 옮길 때 기록을 이어 가려면 폴더째 따로 복사한다.
 
 기록 파일은 하나가 한 가지 역할만 맡는다 — 같은 내용을 두 곳에 적지 않는다.
 
@@ -265,7 +265,7 @@ claude plugin install open-items@borry-claude-harness --scope local
 
 ### 2-6. 훅 — 언제 무엇을 하는가
 
-`.claude/settings.json`이 `scripts/harness-hook.py`의 모드 다섯 개를 연결한다. 훅 내부 오류는 작업을 막지 않는다(exit 0).
+`.claude/settings.json`이 `scripts/harness-hook.py`의 모드 여섯 개를 연결한다. 훅 내부 오류는 작업을 막지 않는다(exit 0).
 차단하는 훅의 문구가 곧 규칙이라 지시 문서에 옮겨 적지 않는다 — 정확한 동작은 `scripts/harness-hook.py` 머리 주석과 훅 메시지가 원본이다.
 훅이 내보내는 문구는 `.claude/hook-messages.md`에 모여 있다 — `## 이름` 절 하나가 문구 하나이고, 절 제목 아래 `> ` 한 줄은 "언제 나오는가" 설명(모델에게는 가지 않는다)이며, `{이름}` 꼴은 훅이 채우는 빈칸이다. 문구를 바꾸려면 이 파일을 고친다(코드는 이름으로 찾기만 한다). 파일이나 이름이 없거나 빈칸 채우기가 실패해도 막는 판정은 그대로이고 문구만 짧은 기본 문구로 나온다. 파일이 없으면 세션 시작 때 `selfcheck`가 알린다. `python scripts/lint-harness.py`가 코드가 쓰는 이름과 파일의 이름이 맞는지 검사한다.
 
@@ -273,8 +273,9 @@ claude plugin install open-items@borry-claude-harness --scope local
 |---|---|---|
 | 세션 시작 | `selfcheck` | `settings.json`에 훅 연결이 빠졌거나, `permissions.deny`에 에이전트 거부 규칙 두 줄(`Agent(general-purpose)`·`Agent(claude)`)이 없거나, python·훅 스크립트를 실행하지 못하거나, 하네스 플러그인(`open-items`)이 이 프로젝트의 설정에서 켜져 있지 않으면 문제마다 한 줄로 알린다. 인수인계 쪽지(`HANDOFF.md`)가 있으면 한 줄로 알린다(작성 시각, 쓴 세션, 그 뒤 쌓인 커밋 수). 본문은 넣지 않는다(쪽지를 쓴 세션이 `resume`·`compact`로 이어지는 중이면 알리지 않는다). 작성 시각 없음·옛 형식이면 상태마다 한 줄, 24줄을 넘으면 한 줄 더 알린다. 열린 사고가 있으면 건수와 항목을 한 줄씩 알린다(없으면 조용). 정상이면 아무것도 출력하지 않는다 |
 | 파일 쓰기 전(`Edit`·`Write`) | `md-guard` | 등록되지 않은 위치에 **새** md를 만들려 하면 멈추고 수정·생성·생략 중 고르게 한다. 이미 있는 파일의 수정은 막지 않는다 |
+| 파일 쓰기 전(`Edit`·`Write`) | `secret-guard` | 시크릿 파일 이름(`.env`·`.env.*`(`.example`·`.sample`·`.template` 류 제외), `*.pem`, `*.key`, `id_rsa` 류(`.pub` 제외), `credentials.json`, `*.p12`, `*.pfx`)에 쓰거나, 쓰는 내용에 접두사가 정해진 키 값(AWS·GitHub·Anthropic·OpenAI 류·Slack·Google 키, 개인 키 블록)이 있으면 차단한다. 시크릿 이름(`password`·`token`·`api_key` 류)에 20자 이상 무작위처럼 보이는 값이 붙은 줄은 막지 않고 모델에게 사실 한 줄을 알린다. 예외 목록은 없고, 테스트의 가짜 값은 실행 때 문자열을 이어 붙여 만든다. 차단 기록(`logs/guard-blocks.tsv`)에는 값도 명령도 아닌 경로와 종류만 남는다 |
 | 에이전트 호출 전(`Agent`) | `dispatch-check` | 첫 줄이 `[구현 디스패치]`인 지시서에 `dispatch-implementer` 스킬의 여덟 블록 제목이 빠졌으면 멈춘다 |
-| 읽기·검색·셸 호출 전(`Read`·`Grep`·`Glob`·`Bash`·`PowerShell`) | `guard` | 하위 에이전트의 `INCIDENTS.md` 접근과 `scripts/handoff.py` 실행, 옛 `RUN_LOG.md` 읽기(PM 포함), PM이 `HANDOFF.md`의 내용을 보는 호출과 `handoff.py clear`를 실행하는 호출(차단이 아니라 사용자 승인으로 넘긴다), 지시 문서를 쓰는 셸 명령(`>`·`>>`, `tee`, `sed -i`, `cp`·`mv` 등)과 인라인 스크립트(`python -c` 등), 같은 호출이 2회 연속 실패한 뒤의 세 번째 시도를 차단한다 |
+| 읽기·검색·셸 호출 전(`Read`·`Grep`·`Glob`·`Bash`·`PowerShell`) | `guard` | 하위 에이전트의 `INCIDENTS.md` 접근과 `scripts/handoff.py` 실행, 옛 `RUN_LOG.md` 읽기(PM 포함), PM이 `HANDOFF.md`의 내용을 보는 호출과 `handoff.py clear`를 실행하는 호출(차단이 아니라 사용자 승인으로 넘긴다), 지시 문서를 쓰는 셸 명령(`>`·`>>`, `tee`, `sed -i`, `cp`·`mv` 등)과 인라인 스크립트(`python -c` 등), 시크릿 파일의 내용을 보거나 넘기거나 쓰는 호출(`Read`·경로를 지정한 `Grep`·셸·PowerShell. PM과 하위 에이전트 모두), 커밋(`git commit`, `git add … && git commit`, `-a`, `scripts/checkpoint-commit.sh`) 때 커밋에 들어갈 내용(최대 2MB)에서 찾은 시크릿 파일 이름과 키 값, 같은 호출이 2회 연속 실패한 뒤의 세 번째 시도를 차단한다 |
 | 읽기·검색·셸(`Bash`·`PowerShell`) 호출이 실패한 직후 | `tool-failure` | 같은 호출이 2회 연속 실패하면 알리고 `logs/tool-failures.tsv`에 적는다 |
 
 하네스 저장소에서는 `python scripts/test-harness-hook.py`, `python scripts/test-incidents.py`, `python scripts/test-split-doc.py`, `python scripts/test-handoff.py`로 네 스크립트를,

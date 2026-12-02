@@ -2,6 +2,7 @@
 """Claude Code hooks for the harness. Wired up in .claude/settings.json.
 
   python scripts/harness-hook.py md-guard   (PreToolUse, matcher Edit|Write)
+  python scripts/harness-hook.py secret-guard   (PreToolUse, matcher Edit|Write)
   python scripts/harness-hook.py dispatch-check  (PreToolUse, matcher Agent)
   python scripts/harness-hook.py selfcheck  (SessionStart)
   python scripts/harness-hook.py guard      (PreToolUse, matcher Read|Grep|Glob|Bash|PowerShell)
@@ -17,11 +18,20 @@ the eight blocks of the dispatch-implementer skill is missing. selfcheck prints 
 when the hooks above are not wired up or settings.json lacks the deny rules for the nameless agents (Agent(general-purpose), Agent(claude)), and prints one line about a HANDOFF.md note (written time, writing session, commits since; never the body); the shell command that calls it prints its own warning
 when python itself is missing, since in that case none of these hooks can run.
 
-guard is one spawn for four checks: a subagent reading INCIDENTS.md or anyone reading the old RUN_LOG.md, the PM showing the content of HANDOFF.md or running handoff.py clear (asked, not blocked: permissionDecision "ask"), an interpreter or a shell command writing an instruction
+secret-guard stops a write (Edit, Write, MultiEdit) to a secret file name (.env and .env.* but not the example kinds, *.pem, *.key, id_rsa
+and its kin without .pub, credentials.json, *.p12, *.pfx) and a write whose new text holds a key value with a known prefix (AWS, GitHub,
+Anthropic, OpenAI-style, Slack, Google, a private key block); a secret-like name given a long random-looking value is let through with a
+note to the model (PreToolUse additionalContext). The same file names and key values are judged in guard: a Read, a Grep naming the file, or a
+shell command that shows, hands on or writes a secret file is stopped, and a command that commits (git commit, git add && git commit,
+commit -a, scripts/checkpoint-commit.sh) makes guard read what the commit would take in (git diff --cached, or git diff HEAD plus the
+untracked files; at most 2 MB, then it passes with a note). A secret rule never writes the command or a value to the text or the log, only the
+path and the kind. There is no exception list.
+
+guard is one spawn for five checks: the secret rules above, a subagent reading INCIDENTS.md or anyone reading the old RUN_LOG.md, the PM showing the content of HANDOFF.md or running handoff.py clear (asked, not blocked: permissionDecision "ask"), an interpreter or a shell command writing an instruction
 document, and a third identical attempt after two failures (state in a per-session file in the temp dir). A Bash command is split
 into commands respecting quotes and heredocs, and each command is judged by what it does with the file (a count, a copy, a commit
 message or a grep pattern does not show it). The shell judgment does not resolve functions, case, eval or variables set by another
-command, and it cannot stop a bypass that redirects output to a file and then reads that file. A script file that is written and then run is not seen either, and the PowerShell tool is wired to guard but its command is parsed as a POSIX shell: named parameters (-Path), write cmdlets and [IO.File]:: are not seen. Every block adds a row to logs/guard-blocks.tsv (rule id, role, command head).
+command, and it cannot stop a bypass that redirects output to a file and then reads that file. A script file that is written and then run is not seen either, and the PowerShell tool is wired to guard but its command is parsed as a POSIX shell: named parameters (-Path), write cmdlets (but the secret rules know Set-Content, Add-Content, Out-File and the like) and [IO.File]:: are not seen. Every block adds a row to logs/guard-blocks.tsv (rule id, role, command head; the path and kind for the secret rules).
 
 Exit code 2 blocks the tool call and sends stderr to the model. Any internal error exits 0:
 a broken hook must not stop work.
@@ -30,6 +40,7 @@ The words a hook says to the model or the user live in .claude/hook-messages.md,
 name and fills the blanks. A missing file, name or failing fill gives a short default text and never changes the verdict.
 """
 import fnmatch
+import hashlib
 import json
 import os
 import posixpath
@@ -299,24 +310,26 @@ BLOCK_LOG = "logs/guard-blocks.tsv"
 BLOCK_HEADER = ["time", "session", "role", "agent_type", "tool", "rule", "detail"]
 
 
-def log_block(event, rule):
-    """One row per guard block; never raises, never writes file contents."""
+def log_block(event, rule, detail=None):
+    """One row per guard block; never raises, never writes file contents. `detail` replaces the default (the command head or the path)."""
     try:
         tool, inp = event.get("tool_name"), event.get("tool_input") or {}
-        if tool in SHELL_TOOLS:
+        if detail is not None:
+            pass
+        elif tool in SHELL_TOOLS:
             detail = inp.get("command")
         elif tool == "Read":
             detail = inp.get("file_path")
         else:
             detail = " ".join(str(inp[k]) for k in ("path", "glob", "pattern") if inp.get(k))
         append_row(BLOCK_LOG, [now(), str(event.get("session_id") or "")[:8], "sub" if event.get("agent_id") else "pm",
-                               event.get("agent_type") or "", tool, rule, clean(detail, 160)], BLOCK_HEADER)
+                               event.get("agent_type") or "", tool, rule, clean(redact(detail), 160)], BLOCK_HEADER)
     except Exception:
         pass
 
 
-def block_logged(event, rule, text):
-    log_block(event, rule)
+def block_logged(event, rule, text, detail=None):
+    log_block(event, rule, detail)
     return block(text)
 
 
@@ -352,7 +365,9 @@ def caller_of(event):
 
 
 def call_key(event):
-    return "%s|%s" % (event.get("tool_name"), json.dumps(event.get("tool_input"), sort_keys=True, ensure_ascii=False))
+    """The call's identity as a SHA-256 hex digest: the state file never holds the command text."""
+    text = "%s|%s" % (event.get("tool_name"), json.dumps(event.get("tool_input"), sort_keys=True, ensure_ascii=False))
+    return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()
 
 
 # Streak rule (per caller): a failure of the same key as the previous failure adds 1, any other failure restarts at 1.
@@ -397,8 +412,8 @@ def tool_failure(event):
     save_state(path, state)
     if slot["fails"] == 2:
         append_row(FAILURE_LOG, [now(), caller, event.get("agent_type") or "", event.get("tool_name"),
-                                 json.dumps(event.get("tool_input"), ensure_ascii=False),
-                                 str(event.get("error") or "").split("\n")[0]])
+                                 redact(json.dumps(event.get("tool_input"), ensure_ascii=False)),
+                                 redact(str(event.get("error") or "").split("\n")[0])])
         say("PostToolUseFailure", repeat_message(event, notice=True))
     return 0
 
@@ -650,8 +665,17 @@ def lead(words):
     return words[i:]
 
 
+def mentions(text, name, inline=False):
+    """True when the word (or, inline, the script text) names `name`: a lowercase file name, or the secret-file matcher."""
+    if isinstance(name, SecretNames):
+        return name.inline(text) if inline else name.operand(text)
+    return name in text.lower()
+
+
 def names_path(text, name):
     """True when the word refers to the file `name` (last path component, maybe after a git ref or an option's =)."""
+    if isinstance(name, SecretNames):
+        return name.operand(text)
     t = text.replace("\\", "/").lower()
     return re.search(r"(?:^|[/:=,])" + re.escape(name) + r"(?:\.[a-z0-9]{1,5}|~|:\d[\d:,-]*)?$", t) is not None
 
@@ -798,7 +822,7 @@ def seg_reveals(seg, name, strict, env=None):
     if cmd == "diff" and any(o in ("-q", "--brief") for o in operands):
         return False
     if cmd == "find":
-        return any(o in ("-exec", "-execdir", "-ok") for o in operands) and any(name in o.lower() for o in operands)
+        return any(o in ("-exec", "-execdir", "-ok") for o in operands) and any(mentions(o, name) for o in operands)
     if cmd in SHELLS:
         for k, o in enumerate(operands):
             if re.fullmatch(r"-\w*c\w*", o) and k + 1 < len(operands):
@@ -811,14 +835,14 @@ def seg_reveals(seg, name, strict, env=None):
         if harness_tool(args):
             return False
         # A heredoc script cannot be judged; the old RUN_LOG.md rule never looked inside one (the PM appends with them).
-        mentioned = any(name in t.lower() for t in operands + (seg.bodies if strict else []))
+        mentioned = any(mentions(t, name, inline=True) for t in operands + (seg.bodies if strict else []))
         return mentioned and (strict or cmd in READER_INTERPRETERS)
     elif cmd in PATTERN_READERS:
         files, quiet = pattern_reader_operands(cmd, args)
         return not quiet and not hidden and any(names_path(f, name) for f in files)
     elif cmd in CONTENT_READERS:
         return not hidden and any(names_path(o, name) for o in operands if o != "-")
-    return strict and any(name in o.lower() for o in operands)
+    return strict and any(mentions(o, name) for o in operands)
 
 
 def bash_reveals(command, name, strict, env=None):
@@ -1071,11 +1095,572 @@ def runs_incidents_write(command):
     return False
 
 
+# ---- secrets: file names, key values, the commit scan (rules secret-read, secret-file-write, secret-write, secret-commit) ----
+SECRET_EXAMPLE_ENDS = (".example", ".sample", ".template")
+SECRET_FIXED_NAMES = {"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials.json"}
+SECRET_KEY_FILE = re.compile(r"[^.\s\[\]*?\"'][^\s\[\]*?\"']*\.(?:pem|key|p12|pfx)")
+SECRET_GLOB = re.compile(r"\*{0,2}(?:\.env(?:\.\*|\*)?|\.(?:pem|key|p12|pfx)|id_(?:rsa|dsa|ecdsa|ed25519)\*?)")
+# Commands that only name, test or delete a file; the cmdlets that write one (PowerShell has no redirect to parse).
+SECRET_PASS_CMDS = {"test-path", "get-item", "get-childitem", "gci", "resolve-path", "remove-item", "ri", "split-path", "join-path", "get-location"}
+SECRET_WRITE_CMDLETS = {"set-content", "add-content", "out-file", "new-item", "copy-item", "move-item", "clear-content", "tee-object", "sc", "ac", "ni", "cpi", "mi"}
+SECRET_LIMIT = 2 * 1024 * 1024  # characters the commit scan reads in total
+GIT_TIMEOUT = 15
+# (kind, pattern): key values with a known prefix. The kind goes into the text and the log; the value never does.
+SECRET_VALUES = (
+    ("AWS access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("GitHub token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}")),
+    ("GitHub fine-grained token", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{22,}")),
+    ("Anthropic API key", re.compile(r"\bsk-ant-[A-Za-z0-9_\-]{20,}")),
+    ("OpenAI-style API key", re.compile(r"\bsk-(?!ant-)(?:proj-|svcacct-)?[A-Za-z0-9_\-]{20,}")),
+    ("Slack token", re.compile(r"\bxox[abprs]-[A-Za-z0-9\-]{10,}")),
+    ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b")),
+    ("private key block", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+)
+SECRET_NAMED_VALUE = re.compile(r"""(?i)\b[\w.\-]*(?:password|passwd|secret|token|api[_\-]?key|apikey|access[_\-]?key|private[_\-]?key)[\w.\-]*["']?\s*[:=]\s*["']?([A-Za-z0-9+/_=\-]{16,})["']?""")
+# Places where the grammar fixes where the value sits, so it is cut whatever it looks like (used by redact only).
+VALUE = r"""(?:"[^"]*"|'[^']*'|[^\s"']+)"""
+SECRET_SLOTS = (
+    re.compile(r"""(?i)((?<![\w-])(?:-u|--user|--proxy-user)(?:\s+|=|(?<=-u)))(["']?[^\s:"']*:)(%s)""" % VALUE),
+    re.compile(r"""(?i)(--[\w-]*(?:token|password|passwd|secret|api-?key|access-?key|private-?key)[\w-]*(?<!file)(?<!path)(?:\s+|=))()(?![-<])(%s)""" % VALUE),
+    re.compile(r"""(?i)((?<![\w-])(?:proxy-)?authorization["']?\s*[:=]\s*["']?(?:(?:bearer|basic|token|digest)\s+)?)()(?![<])([^\s"']+)"""),
+    re.compile(r"""(?i)((?<![\w-])x-(?:api-key|auth-token)["']?\s*[:=]\s*["']?)()(?![<])([^\s"']+)"""),
+)
+WORD_SPLIT = r"[\s\"'`(),;<>|&{}\[\]]+"
+
+
+def is_secret_name(base):
+    """True when a file name is a secret file's: .env and .env.* (not the example kinds), *.pem, *.key, *.p12, *.pfx, the ssh key names
+    (not .pub), credentials.json."""
+    b = str(base or "").lower()
+    if b == ".env":
+        return True
+    if b.startswith(".env."):
+        return not b.endswith(SECRET_EXAMPLE_ENDS)
+    return b in SECRET_FIXED_NAMES or SECRET_KEY_FILE.fullmatch(b) is not None
+
+
+class SecretNames:
+    """Stands in for a file name where seg_reveals and names_path take one: `operand` judges one word, `inline` the text of a script."""
+
+    @staticmethod
+    def operand(text):
+        base = re.split(r"[/:=,@]", str(text or "").replace("\\", "/"))[-1].rstrip("~")
+        return bool(base) and is_secret_name(base)
+
+    @staticmethod
+    def inline(text):
+        return any(SecretNames.operand(tok) for tok in re.split(WORD_SPLIT, str(text or "")))
+
+
+SECRET = SecretNames()
+
+
+def secret_token(text):
+    """The first word of the text that names a secret file (what the log and the message show), else a placeholder."""
+    for tok in re.split(WORD_SPLIT, text):
+        if SECRET.operand(tok):
+            return clean(tok.replace("\\", "/"), 120)
+    return "(경로를 찾지 못함)"
+
+
+def shown_path(path):
+    """A path as the text and the log show it: relative to the project when it lies inside, forward slashes, cut."""
+    return clean((relative(path, project_root()) if path else None) or path.replace("\\", "/"), 120)
+
+
+def secret_glob(glob):
+    base = str(glob or "").replace("\\", "/").split("/")[-1].lower()
+    return is_secret_name(base) or SECRET_GLOB.fullmatch(base) is not None
+
+
+def without_redirects(seg):
+    """The segment with its output redirects turned into plain words: `cat .env > copy` still hands the content on."""
+    new = Seg()
+    new.bodies = seg.bodies
+    new.words = [(t, q, False if o is True else o) for t, q, o in seg.words]
+    new.ins = [new.words[i] for i, w in enumerate(seg.words) if any(w is x for x in seg.ins)]
+    return new
+
+
+def secret_shell(command, env=None):
+    """("secret-file-write" | "secret-read", path) when a shell command line writes a secret file or would show or hand on its content."""
+    env = dict(env or {}, **assignments(command))
+    segs = parse_bash(command)
+    for seg in segs:
+        x = expanded(seg, env)
+        words = lead(x.words)
+        cmd, args = (cmd_name(words[0][0]), words[1:]) if words else ("", [])
+        targets = shell_write_targets(cmd, args, x)
+        operands = [a[0] for a in args if not a[2]]
+        if cmd in SECRET_WRITE_CMDLETS:
+            targets += [o for o in operands if not o.startswith("-")]
+        if cmd in SHELLS:
+            inner = [operands[k + 1] for k, o in enumerate(operands[:-1]) if re.fullmatch(r"-\w*c\w*", o)] + list(seg.bodies)
+            for text in inner:
+                found = secret_shell(text, env)
+                if found:
+                    return found
+        for t in targets:
+            if SECRET.operand(t):
+                return "secret-file-write", secret_token(t)
+    for seg in segs:
+        x = without_redirects(expanded(seg, env))
+        words = lead(x.words)
+        cmd, args = (cmd_name(words[0][0]), words[1:]) if words else ("", [])
+        if cmd in SECRET_PASS_CMDS:
+            continue
+        plain = [a[0] for a in args if not a[2] and not (a[0].startswith("-") and len(a[0]) > 1)]
+        hit = seg_reveals(x, SECRET, True, env)
+        if not hit and cmd in ("cp", "mv", "install", "ln") and len(plain) >= 2:
+            hit = any(SECRET.operand(o) for o in plain[:-1])  # the copy of a secret file is a way to read it
+        if not hit and cmd not in PASS_CMDS and any(SECRET.operand(w[0]) for w in x.ins):
+            hit = True
+        if hit:
+            return "secret-read", secret_token(" ".join(w[0] for w in x.words) or command)
+    return None
+
+
+def secret_access(tool, inp):
+    """(rule, path) when the call would show a secret file's content, or write one through the shell; else None."""
+    if tool == "Read":
+        path = str(inp.get("file_path") or "")
+        return ("secret-read", shown_path(path)) if SECRET.operand(path) else None
+    if tool == "Grep":
+        for key, test in (("path", SECRET.operand), ("glob", secret_glob)):
+            if test(str(inp.get(key) or "")):
+                return "secret-read", shown_path(str(inp[key]))
+        return None
+    if tool in SHELL_TOOLS:
+        return secret_shell(str(inp.get("command") or ""))
+    return None
+
+
+def value_hits(text):
+    """[(line number, kind)] for each key value with a known prefix in the text, once per line and kind."""
+    found = []
+    for number, line in enumerate(str(text).split("\n"), 1):
+        for kind, pattern in SECRET_VALUES:
+            if pattern.search(line):
+                found.append((number, kind))
+    return found
+
+
+def _cut(value):
+    """The placeholder for a value, inside the quotes it was given in."""
+    quote = value[0] if value[:1] in ("'", '"') and value[-1:] == value[0] else ""
+    return quote + "<secret value>" + quote
+
+
+def redact(text):
+    """The text with each key value (known prefix, or a random value behind a secret-like name) replaced by <kind>. What the logs and the
+    failure state keep passes through here."""
+    text = str(text)
+    kinds = []  # a replaced value waits as a private-use stand-in, so the later rules never cut into its <kind> text
+
+    def stand_in(kind):
+        kinds.append("<%s>" % kind)
+        return "<\ue000%d\ue001>" % (len(kinds) - 1)
+
+    for kind, pattern in SECRET_VALUES:
+        text = pattern.sub(lambda m, kind=kind: stand_in(kind), text)
+
+    for slot in SECRET_SLOTS:
+        text = slot.sub(lambda m: m.group(1) + m.group(2) + _cut(m.group(3)), text)
+
+    def named(m):
+        v = m.group(1)
+        if len(v) >= 20 and re.search(r"[A-Za-z]", v) and re.search(r"\d", v) and entropy(v) >= 3.5:
+            return m.group(0).replace(v, "<secret value>")
+        return m.group(0)
+
+    text = SECRET_NAMED_VALUE.sub(named, text)
+    return re.sub(r"<\ue000(\d+)\ue001>", lambda m: kinds[int(m.group(1))], text)
+
+
+def entropy(value):
+    import math
+    return -sum(c / len(value) * math.log2(c / len(value)) for c in (value.count(ch) for ch in set(value)))
+
+
+def random_lines(text):
+    """Line numbers where a secret-like name is given a 20+ character value that mixes letters and digits with entropy of 3.5 or more."""
+    lines = []
+    for number, line in enumerate(str(text).split("\n"), 1):
+        for m in SECRET_NAMED_VALUE.finditer(line):
+            v = m.group(1)
+            if len(v) >= 20 and re.search(r"[A-Za-z]", v) and re.search(r"\d", v) and entropy(v) >= 3.5:
+                lines.append(number)
+                break
+    return lines
+
+
+def written_texts(tool, inp):
+    """The texts a write call puts into a file: Write content, Edit new_string, MultiEdit edits[].new_string. A value that is not text is skipped."""
+    if tool == "Write":
+        found = [inp.get("content")]
+    elif tool == "Edit":
+        found = [inp.get("new_string")]
+    elif tool == "MultiEdit":
+        found = [e.get("new_string") for e in inp.get("edits") or [] if isinstance(e, dict)]
+    else:
+        found = []
+    return [t for t in found if isinstance(t, str)]
+
+
+def secret_guard(event):
+    tool, inp = event.get("tool_name"), event.get("tool_input") or {}
+    if tool not in ("Edit", "Write", "MultiEdit"):
+        return 0
+    path = str(inp.get("file_path") or "")
+    shown = shown_path(path)
+    if path and SECRET.operand(path):
+        return block_logged(event, "secret-file-write", message("secret-file-write", path=shown), shown)
+    noted = []
+    for text in written_texts(tool, inp):
+        hits = value_hits(text)
+        if hits:
+            line, kind = hits[0]
+            return block_logged(event, "secret-write", message("secret-write", rel=shown, line=line, kind=kind), "%s:%d %s" % (shown, line, kind))
+        noted += random_lines(text)
+    if noted:
+        say("PreToolUse", message("secret-notice", notice=True, rel=shown, lines=", ".join(str(n) for n in noted[:5])))
+    return 0
+
+
+# -- commit scan: what a commit would take in, read from git --
+class ScanSkipped(Exception):
+    """The scan could not run to the end; the text says why: "size" (over the read limit) or "git" (git failed or timed out)."""
+
+
+def git_text(cwd, args, budget):
+    """(returncode, text) of one git call. Reads at most budget[0] characters (what is left of the scan's allowance) and kills git after
+    GIT_TIMEOUT seconds. Raises ScanSkipped when a limit is hit or git cannot start."""
+    import subprocess
+    import threading
+    fired = []
+    try:
+        proc = subprocess.Popen(["git", "-c", "core.quotepath=false", "-C", cwd] + args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", env=dict(os.environ, GIT_OPTIONAL_LOCKS="0"))
+    except OSError:
+        raise ScanSkipped("git")
+    timer = threading.Timer(GIT_TIMEOUT, lambda: (fired.append(1), proc.kill()))
+    timer.start()
+    try:
+        out = proc.stdout.read(budget[0] + 1)
+        if len(out) > budget[0]:
+            proc.kill()
+            raise ScanSkipped("size")
+        proc.wait()
+    finally:
+        timer.cancel()
+        proc.stdout.close()
+    if fired:
+        raise ScanSkipped("git")
+    budget[0] -= len(out)
+    return proc.returncode, out
+
+
+def split_git_command(args):
+    """(subcommand, rest, folders) of the words after `git`; folders are the -C values in order."""
+    ts = [a[0] for a in args if not a[2]]
+    i, folders = 0, []
+    while i < len(ts) and ts[i].startswith("-"):
+        if ts[i] == "-C" and i + 1 < len(ts):
+            folders.append(ts[i + 1])
+        i += 2 if ts[i] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else 1
+    return (ts[i].lower(), ts[i + 1:], folders) if i < len(ts) else ("", [], folders)
+
+
+COMMIT_LONG_VALUES = {"--message", "--file", "--author", "--date", "--template", "--cleanup", "--reuse-message", "--reedit-message", "--fixup",
+                      "--squash", "--trailer", "--pathspec-from-file"}
+
+
+def commit_reads_tree(rest):
+    """True when `git commit` takes in more than the index: -a/--all, -i/-o, --include/--only or a path."""
+    i = 0
+    while i < len(rest):
+        t = rest[i]
+        if t == "--":
+            return i + 1 < len(rest)
+        if t.startswith("--"):
+            if t.split("=")[0] in ("--all", "--include", "--only"):
+                return True
+            if t in COMMIT_LONG_VALUES:
+                i += 1
+        elif t.startswith("-") and len(t) > 1:
+            for k, letter in enumerate(t[1:]):
+                if letter in "aio":
+                    return True
+                if letter in "mFCct":
+                    i += k == len(t) - 2
+                    break
+        else:
+            return True
+        i += 1
+    return False
+
+
+WHOLE_REPO = None  # a forced-add path entry that stands for every file of the repository
+
+
+def forced_add_paths(rest):
+    """The path words of `git add` when it carries -f/--force (and is not a dry run), else []. WHOLE_REPO stands in for the whole
+    repository: -A/--all/--no-ignore-removal with no path, or a pathspec that starts with ':' (:/, :!x)."""
+    paths, forced, dry, everything, i, options = [], False, False, False, 0, True
+    while i < len(rest):
+        t = rest[i]
+        if options and t == "--":
+            options = False
+        elif options and t.startswith("--"):
+            forced = forced or t == "--force"
+            dry = dry or t == "--dry-run"
+            if t in ("--all", "--no-ignore-removal"):
+                everything = True
+            elif t in ("--ignore-removal", "--no-all"):
+                everything = False
+            i += t == "--pathspec-from-file"
+        elif options and t.startswith("-") and len(t) > 1:
+            forced = forced or "f" in t[1:]
+            dry = dry or "n" in t[1:]
+            everything = everything or "A" in t[1:]
+        else:
+            paths.append(WHOLE_REPO if t.startswith(":") else t)
+        i += 1
+    if dry or not forced:
+        return []
+    return paths or ([WHOLE_REPO] if everything else [])
+
+
+CD_COMMANDS = {"cd", "chdir", "set-location", "sl", "pushd"}
+
+
+def commit_plan(command):
+    """None when the command neither commits nor force-adds. Else (mode, folders, forced): mode is None when only `git add -f` is there,
+    "cached" for a plain commit of the index, "tree" when the commit (or a git add in the same command, or scripts/checkpoint-commit.sh)
+    takes in the work tree; folders are the places (relative to the call's folder, "" for it) the commits run in, from -C and cd;
+    forced is [(folder, path)] for the paths of git add -f."""
+    commits, forced, state = [], [], {"tree": False, "staged": False}
+
+    def walk(text, here):
+        for seg in parse_bash(text):
+            words = lead(seg.words)
+            if not words:
+                continue
+            cmd, args = cmd_name(words[0][0]), words[1:]
+            operands = [a[0] for a in args if not a[2]]
+            if cmd in CD_COMMANDS:
+                target = [o for o in operands if not o.startswith("-") and o.lower() != "/d"][:1]
+                if target and not re.search(r"[$~%`]", target[0]):
+                    here = os.path.join(here, target[0])
+            elif cmd == "git":
+                sub, rest, folders = split_git_command(args)
+                where = os.path.join(here, *folders) if folders else here
+                if sub == "commit":
+                    commits.append(where)
+                    state["tree"] = state["tree"] or commit_reads_tree(rest)
+                elif sub in ("add", "stage", "rm", "mv", "apply"):
+                    state["staged"] = True
+                    if sub in ("add", "stage"):
+                        forced.extend((where, path) for path in forced_add_paths(rest))
+            elif cmd == "checkpoint-commit.sh" or (cmd in SHELLS and any(os.path.basename(o.replace("\\", "/")) == "checkpoint-commit.sh" for o in operands)):
+                commits.append(here)
+                state["tree"] = True
+            if cmd in SHELLS:
+                for k, o in enumerate(operands[:-1]):
+                    if re.fullmatch(r"-\w*c\w*", o):
+                        walk(operands[k + 1], here)
+                for b in seg.bodies:
+                    walk(b, here)
+
+    walk(command, "")
+    if not commits and not forced:
+        return None
+    mode = None if not commits else "tree" if state["tree"] or state["staged"] else "cached"
+    return mode, list(dict.fromkeys(commits)), forced
+
+
+def scan_added_lines(diff, hits):
+    """Adds (path, line, kind) to hits for each key value on a line that a unified diff adds."""
+    path, number, header = None, 0, True
+    for raw in diff.split("\n"):
+        if raw.startswith("diff --git "):
+            path, header = None, True
+        elif header and raw.startswith("+++ "):
+            target = raw[4:].split("\t")[0]
+            path = target[2:] if target.startswith("b/") else None
+        elif raw.startswith("@@"):
+            header = False
+            m = re.match(r"@@ -\S+ \+(\d+)", raw)
+            number = int(m.group(1)) if m else 0
+        elif not header and raw.startswith("+") and path:
+            hits.extend((path, number, kind) for kind, pattern in SECRET_VALUES if pattern.search(raw))
+            number += 1
+
+
+def commit_findings(cwd, mode):
+    """[(path, line or None, kind)] found in what a commit of this mode takes in; None when cwd is not in a git work tree.
+    Raises ScanSkipped when the read limit or the git time limit is hit."""
+    budget = [SECRET_LIMIT]
+
+    def git_ok(args):
+        code, text = git_text(cwd, args, budget)
+        if code != 0:
+            raise ScanSkipped("git")
+        return text
+
+    if git_text(cwd, ["rev-parse", "--is-inside-work-tree"], budget)[0] != 0:
+        return None
+    base = ["diff", "--no-color", "--no-ext-diff", "--no-renames", "--diff-filter=d"]
+    untracked = []
+    if mode == "tree":
+        has_head = git_text(cwd, ["rev-parse", "--verify", "-q", "HEAD"], budget)[0] == 0
+        base.append("HEAD" if has_head else "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
+        untracked = [n for n in git_ok(["ls-files", "--others", "--exclude-standard", "-z"]).split("\0") if n]
+    else:
+        base.append("--cached")
+    paths = [n for n in git_ok(base + ["--name-only", "-z"]).split("\0") if n]
+    hits = [(n, None, "secret file name") for n in paths + untracked if is_secret_name(os.path.basename(n))]
+    scan_added_lines(git_ok(base + ["-U0"]), hits)
+    top = git_ok(["rev-parse", "--show-toplevel"]).strip() or cwd
+    for n in untracked:
+        full = os.path.join(top, n)
+        if not os.path.isfile(full) or os.path.islink(full):
+            continue
+        try:
+            with open(full, "rb") as f:
+                raw = f.read(budget[0] + 1)
+        except OSError:
+            continue
+        if len(raw) > budget[0]:
+            raise ScanSkipped("size")
+        budget[0] -= len(raw)
+        if b"\0" not in raw[:8192]:
+            hits.extend((n, number, kind) for number, kind in value_hits(raw.decode("utf-8", errors="replace")))
+    return hits
+
+
+COMMIT_ROWS_SHOWN = 30
+FORCED_FILES_LIMIT = 20000  # files the scan of a forced folder or wildcard lists
+
+
+def forced_files(base, path):
+    """The files a forced-add path names: the file itself, the files under a folder, the matches of a wildcard (as paths under base)."""
+    import glob
+    full = os.path.join(base, path)
+    found, listed = [], 0
+    for top in glob.glob(full, recursive=True) if re.search(r"[*?\[]", path) else [full]:
+        if os.path.isdir(top) and not os.path.islink(top):
+            for folder, names, files in os.walk(top):
+                names[:] = [n for n in names if n != ".git"]
+                for n in files:
+                    found.append(os.path.join(folder, n))
+                    listed += 1
+                    if listed > FORCED_FILES_LIMIT:
+                        raise ScanSkipped("size")
+        elif os.path.isfile(top) and not os.path.islink(top):
+            found.append(top)
+    return found
+
+
+def read_hits(full, shown, budget):
+    """[(shown, line, kind)] for the key values in one file, read inside the scan's allowance (ScanSkipped when it runs out). A file that
+    is missing, a link or binary gives []."""
+    if os.path.islink(full) or not os.path.isfile(full):
+        return []
+    try:
+        with open(full, "rb") as f:
+            raw = f.read(budget[0] + 1)
+    except OSError:
+        return []
+    if len(raw) > budget[0]:
+        raise ScanSkipped("size")
+    budget[0] -= len(raw)
+    if b"\0" in raw[:8192]:
+        return []
+    return [(shown, number, kind) for number, kind in value_hits(raw.decode("utf-8", errors="replace"))]
+
+
+def forced_findings(forced, with_content):
+    """[(path, line or None, kind)] for the paths of `git add -f` that are given as base folder and path. A name is judged as typed; with
+    with_content the files the path names are read (inside the scan's allowance) for key values and judged by name too."""
+    budget, hits = [SECRET_LIMIT], []
+    for base, path in forced:
+        if path is WHOLE_REPO:
+            top = git_text(base, ["rev-parse", "--show-toplevel"], budget)[1].strip() or base
+            listed = git_text(top, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], budget)[1].split("\0")
+            for name in (n for n in listed if n):
+                if is_secret_name(posixpath.basename(name)):
+                    hits.append((name, None, "secret file name"))
+                if with_content:
+                    hits.extend(read_hits(os.path.join(top, name), name, budget))
+            continue
+        shown = path.replace("\\", "/")
+        if is_secret_name(posixpath.basename(shown)) or secret_glob(shown):
+            hits.append((shown, None, "secret file name"))
+        if os.path.isdir(os.path.join(base, path)) and not os.path.islink(os.path.join(base, path)):
+            listed = git_text(base, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", path], budget)[1].split("\0")
+            for name in (n for n in listed if n):
+                if is_secret_name(posixpath.basename(name)):
+                    hits.append((name, None, "secret file name"))
+                if with_content:
+                    hits.extend(read_hits(os.path.join(base, name), name, budget))
+        if not with_content:
+            continue
+        for full in forced_files(base, path):
+            try:
+                name = os.path.relpath(full, base).replace("\\", "/")
+            except ValueError:
+                name = full.replace("\\", "/")
+            if is_secret_name(os.path.basename(full)):
+                hits.append((name, None, "secret file name"))
+            hits.extend(read_hits(full, name, budget))
+    return hits
+
+
+def commit_scan(event, command):
+    """("block", text, detail) | ("notice", text) | None for a command line that commits or force-adds."""
+    plan = commit_plan(command)
+    if not plan:
+        return None
+    mode, folders, forced = plan
+    cwd = event.get("cwd") if isinstance(event.get("cwd"), str) and os.path.isdir(event.get("cwd")) else project_root()
+    hits, skipped = [], None
+    try:
+        for folder in folders:
+            found = commit_findings(os.path.normpath(os.path.join(cwd, folder)), mode)
+            prefix = folder.replace("\\", "/").rstrip("/") + "/" if folder and folder != "." else ""
+            hits.extend((prefix + p, ln, kind) for p, ln, kind in found or [])
+    except ScanSkipped as why:
+        skipped = str(why)
+    try:
+        hits.extend(forced_findings([(os.path.normpath(os.path.join(cwd, d)), path) for d, path in forced], bool(folders)))
+    except ScanSkipped as why:
+        skipped = skipped or str(why)
+    if not hits and skipped:
+        reason = message("secret-limit-size", notice=True) if skipped == "size" else message("secret-limit-git", notice=True)
+        return "notice", message("secret-notice-limit", notice=True, reason=reason)
+    if not hits:
+        return None
+    hits = sorted(set(hits), key=lambda h: (h[0], h[1] or 0, h[2]))
+    where = lambda p, ln: "%s:%d" % (p, ln) if ln else p
+    rows = [message("secret-commit-row", where=where(p, ln), kind=kind) for p, ln, kind in hits[:COMMIT_ROWS_SHOWN]]
+    if len(hits) > COMMIT_ROWS_SHOWN:
+        rows.append(message("secret-commit-more", rest=len(hits) - COMMIT_ROWS_SHOWN))
+    detail = "; ".join("%s %s" % (where(p, ln), kind) for p, ln, kind in hits[:5])
+    joined = "\n".join(rows)
+    text = message("secret-commit", hits=joined) if mode else message("secret-add", hits=joined)
+    return "block", text, detail
+
+
 def guard(event):
     tool = event.get("tool_name")
     inp = event.get("tool_input") or {}
     if tool not in GUARDED_TOOLS:
         return 0
+    found = secret_access(tool, inp)
+    if found:
+        text = message("secret-read", path=found[1]) if found[0] == "secret-read" else message("secret-file-write", path=found[1])
+        return block_logged(event, found[0], text, found[1])
     if reads_old_log(tool, inp):
         return block_logged(event, "old-log", message("old-log"))
     if not event.get("agent_id") and reveals_closed_doc(tool, inp, INCIDENTS_DOC):
@@ -1095,11 +1680,19 @@ def guard(event):
         return block_logged(event, "incidents-write", message("incidents-write"))
     if writes_protected(command):
         return block_logged(event, "protected-write", message("protected-write"))
+    notice = None
+    scanned = commit_scan(event, command) if command else None
+    if scanned and scanned[0] == "block":
+        return block_logged(event, "secret-commit", scanned[1], scanned[2])
+    if scanned:
+        notice = scanned[1]
     if not event.get("agent_id"):
         if runs_handoff_clear(command):
             return ask_logged(event, "handoff-clear-ask", message("handoff-clear-ask", notice=True))
         if reveals_handoff(tool, inp):
             return ask_logged(event, "handoff-ask", message("handoff-ask", notice=True))
+    if notice:
+        say("PreToolUse", notice)
     return guard_repeat(event)
 
 
@@ -1358,11 +1951,12 @@ def selfcheck():
         print(message("session-settings-unreadable", notice=True, error=error))
         hooks = None
     for event, mode, label in (("PreToolUse", "md-guard", message("session-label-md-guard", notice=True)),
+                               ("PreToolUse", "secret-guard", message("session-label-secret-guard", notice=True)),
                                ("PreToolUse", "dispatch-check", message("session-label-dispatch-check", notice=True)),
                                ("PreToolUse", "guard", message("session-label-guard", notice=True)),
                                ("PostToolUseFailure", "tool-failure", message("session-label-tool-failure", notice=True))) if hooks is not None else ():
         commands = [h.get("command", "") for group in hooks.get(event, []) for h in group.get("hooks", [])]
-        if not any("harness-hook.py" in c and c.rstrip().endswith(mode) for c in commands):
+        if not any("harness-hook.py" in c and c.split()[-1:] == [mode] for c in commands):
             print(message("session-hook-missing", notice=True, event=event, mode=mode, label=label))
     if hooks is not None:
         permissions = settings.get("permissions")
@@ -1408,6 +2002,8 @@ def main():
         event = read_event()
         if mode == "md-guard":
             return md_guard(event)
+        if mode == "secret-guard":
+            return secret_guard(event)
         if mode == "dispatch-check":
             return dispatch_check(event)
         if mode == "guard":

@@ -2,7 +2,6 @@
   "permissions": {
     "deny": [
       "Read(**/.env)",
-      "Read(**/.env.*)",
       "Read(**/env.js)",
       "Bash(git push --force:*)",
       "Bash(git push -f:*)",
@@ -46,6 +45,10 @@
       {
         "matcher": "Edit|Write",
         "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/scripts/harness-hook.py\" md-guard" }]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/scripts/harness-hook.py\" secret-guard" }]
       },
       {
         "matcher": "Agent",

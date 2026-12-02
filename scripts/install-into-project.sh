@@ -17,7 +17,8 @@
 #   claude가 없거나 마켓플레이스가 등록돼 있지 않거나 명령이 실패하면 설치기는 실패하지 않고 직접 할 명령을 출력한다.
 #   --no-plugins 또는 환경변수 HARNESS_NO_PLUGINS=1이면 이 단계를 건너뛴다.
 # - .rgignore(Grep 도구의 검색 제외 파일)는 대상에 있으면 덮어쓰지 않고 HANDOFF.md 줄이 없을 때만 덧붙인다.
-# - 대상의 .gitignore는 고치지 않는다. .scratch/, OPEN_ITEMS/, logs/ 줄이 없으면 알리기만 한다.
+# - 대상의 .gitignore는 비밀정보 묶음(하네스 .gitignore의 "# 비밀정보" 아래 빈 줄 전까지) 가운데 없는 줄만 끝에 덧붙인다. 기존 줄은 건드리지 않고 --force로도 덮어쓰지 않는다.
+#   .gitignore가 없으면 그 묶음만 담아 새로 만든다. .scratch/, OPEN_ITEMS/, logs/ 줄이 없으면 알리기만 한다.
 
 set -e
 
@@ -141,6 +142,38 @@ else
   COPIED=$((COPIED + 1))
 fi
 
+# 비밀정보 묶음(.gitignore) — 하네스 .gitignore의 "# 비밀정보" 줄 아래, 빈 줄 전까지가 묶음이다(줄 목록은 그 파일 한 곳에서만 관리한다).
+# 대상에 .gitignore가 이미 있으면 --force여도 덮어쓰지 않고, 묶음 가운데 없는 줄만 끝에 덧붙인다. 없으면 그 묶음만 담아 새로 만든다.
+if [ -f "$HARNESS/.gitignore" ]; then
+  SECRET_LINES=$(tr -d '\r' < "$HARNESS/.gitignore" | awk '/^# 비밀정보/ {on=1; next} on && /^[[:space:]]*$/ {exit} on && !/^#/ {print}')
+  if [ ! -f "$TARGET/.gitignore" ]; then
+    printf '# 비밀정보\n%s\n' "$SECRET_LINES" > "$TARGET/.gitignore"
+    echo "  복사: .gitignore"
+    COPIED=$((COPIED + 1))
+  else
+    MISSING_SECRET=""
+    ADDED_SECRET=0
+    while IFS= read -r line; do
+      [ -z "$line" ] && continue
+      if ! tr -d '\r' < "$TARGET/.gitignore" | grep -Fxq -- "$line"; then
+        if [ "$ADDED_SECRET" -eq 0 ] && [ -n "$(tail -c1 "$TARGET/.gitignore")" ]; then
+          printf '\n' >> "$TARGET/.gitignore"
+        fi
+        printf '%s\n' "$line" >> "$TARGET/.gitignore"
+        ADDED_SECRET=$((ADDED_SECRET + 1))
+      fi
+    done <<EOF_SECRET
+$SECRET_LINES
+EOF_SECRET
+    if [ "$ADDED_SECRET" -gt 0 ]; then
+      echo "  덧붙임(비밀정보 줄 ${ADDED_SECRET}개): .gitignore"
+      COPIED=$((COPIED + 1))
+    else
+      echo "  그대로 둠(비밀정보 줄이 이미 있음): .gitignore"
+    fi
+  fi
+fi
+
 # 지시 문서 린트와 INCIDENTS 도구 — 설치한 프로젝트에서도 python scripts/lint-harness.py, python scripts/incidents.py list·add·again·close가 돈다.
 copy_one "scripts/lint-harness.py"
 copy_one "scripts/incidents.py"
@@ -235,7 +268,7 @@ for entry in .scratch/ OPEN_ITEMS/ logs/; do
 done
 if [ -n "$MISSING_IGNORE" ]; then
   echo
-  echo "알림: 대상의 .gitignore에 아래 줄이 없습니다(.scratch/ = 에이전트의 임시 작업 폴더, OPEN_ITEMS/ = open-items의 세션별 진행 상태, logs/ = 훅이 쓰는 실패·차단 기록). 스크립트는 .gitignore를 고치지 않으니 직접 추가하세요:"
+  echo "알림: 대상의 .gitignore에 아래 줄이 없습니다(.scratch/ = 에이전트의 임시 작업 폴더, OPEN_ITEMS/ = open-items의 세션별 진행 상태, logs/ = 훅이 쓰는 실패·차단 기록). 아래 줄은 스크립트가 넣지 않으니 .gitignore에 직접 추가하세요:"
   for entry in $MISSING_IGNORE; do
     echo "  $entry"
   done

@@ -90,6 +90,70 @@ INCIDENTS.md는 직접 열지 않습니다 — python scripts/incidents.py list(
 
 지시 문서는 셸이나 스크립트로 고칠 수 없습니다 — Edit·Write 도구로 고치세요(사용자 승인 창이 뜹니다)
 
+## secret-read
+> 시크릿 파일(.env, .env.*, *.pem, *.key, id_rsa 류, credentials.json, *.p12, *.pfx)의 내용을 보여 주거나 다른 곳으로 넘기는 호출 (guard, 규칙 secret-read). 예시 파일(.env.example 등)과 .pub는 해당 없음. 빈칸: 경로
+
+시크릿 가드: 시크릿 파일 이름({path})이라 이 호출을 막았습니다. 시크릿 파일은 내용을 읽지 않습니다.
+값이 필요한 작업이면 어떤 설정이 왜 필요한지를 보고에 적어 사용자가 직접 채우게 합니다. 이름만 담은 예시 파일(.env.example)은 읽을 수 있습니다.
+
+## secret-file-write
+> 시크릿 파일 이름의 파일에 Edit·Write나 셸로 쓰려 할 때 (secret-guard와 guard, 규칙 secret-file-write). 빈칸: 경로
+
+시크릿 가드: 시크릿 파일 이름({path})이라 쓰기를 막았습니다. 시크릿 파일은 사용자가 직접 만들고 채웁니다.
+필요한 설정의 이름만 담은 예시 파일(.env.example)은 쓸 수 있습니다. 어떤 값이 필요한지는 보고에 적습니다.
+
+## secret-write
+> Edit·Write로 쓰는 내용에 접두사가 정해진 키 값이 있을 때 (secret-guard, 규칙 secret-write). 값은 싣지 않는다. 빈칸: 경로, 줄 번호(쓰는 내용 기준), 종류
+
+시크릿 가드: {rel}에 쓰려는 내용의 {line}째 줄에 {kind} 형식의 값이 있어 쓰기를 막았습니다. 값은 문구와 기록에 싣지 않았습니다.
+키 값은 파일에 적지 않고 저장소 밖의 설정이나 환경 변수에서 읽습니다. 테스트나 문서의 가짜 값은 코드에서 문자열을 이어 붙여 실행 때 만듭니다.
+하위 에이전트라면 값을 적지 말고 무엇이 필요한지 보고에 적으세요.
+
+## secret-commit
+> 커밋에 들어갈 내용에 시크릿 파일 이름이나 접두사가 정해진 키 값이 있을 때 (guard, 규칙 secret-commit). 값은 싣지 않는다. 빈칸: 걸린 목록(secret-commit-row 줄들)
+
+시크릿 가드: 커밋에 들어갈 내용에서 다음이 걸려 커밋을 막았습니다.
+{hits}
+값은 문구와 기록에 싣지 않았습니다. 파일이면 .gitignore에 넣고 git rm --cached로 스테이징에서 뺍니다. 값이면 코드에서 지우고 저장소 밖의 설정에서 읽도록 바꾼 뒤 다시 커밋합니다.
+이미 원격에 올라간 값이면 폐기하고 새로 발급받아야 하니 사용자에게 알립니다.
+
+## secret-add
+> 커밋 없이 git add -f만 있는 호출에서 스테이징에 넣으려는 경로에 시크릿 파일 이름이나 접두사가 정해진 키 값이 있을 때 (guard, 규칙 secret-commit). 값은 싣지 않는다. 빈칸: 걸린 목록(secret-commit-row 줄들)
+
+시크릿 가드: 스테이징에 넣으려는 경로에서 다음이 걸려 막았습니다.
+{hits}
+값은 문구와 기록에 싣지 않았습니다. 이 호출은 실행되지 않아 스테이징은 그대로입니다.
+
+## secret-commit-row
+> secret-commit의 걸린 목록에서 한 건을 적는 줄의 틀. 빈칸: 경로(와 줄 번호), 종류
+
+  {where} — {kind}
+
+## secret-commit-more
+> 걸린 건이 30건을 넘을 때 secret-commit 목록 끝에 덧붙이는 줄. 빈칸: 더 있는 건수
+
+  … 외 {rest}건
+
+## secret-notice
+> Edit·Write로 쓰는 내용에 시크릿 이름(password, secret, token, api_key 류)이 붙은 무작위처럼 보이는 값이 있지만 통과시킬 때 (secret-guard, 알림만). 값은 싣지 않는다. 빈칸: 경로, 줄 번호들
+
+시크릿 가드 알림: {rel}에 쓴 내용의 {lines}째 줄에 시크릿 이름이 붙은 20자 이상의 무작위처럼 보이는 값이 있습니다. 쓰기는 통과했고 값은 기록하지 않았습니다. 실제 시크릿이면 파일에서 지우고 저장소 밖의 설정에서 읽도록 바꿉니다.
+
+## secret-notice-limit
+> 커밋 검사가 끝까지 돌지 못해 검사 없이 통과시킬 때 (guard, 알림만). 빈칸: 이유(아래 secret-limit-*)
+
+시크릿 가드 알림: 커밋에 들어갈 내용을 검사하지 못했습니다({reason}). 시크릿 검사 없이 통과했습니다.
+
+## secret-limit-size
+> secret-notice-limit의 {reason} 자리: 읽는 양 상한을 넘었을 때
+
+읽는 양이 2MB를 넘음
+
+## secret-limit-git
+> secret-notice-limit의 {reason} 자리: git이 실패했거나 시간(15초)을 넘었을 때
+
+git 호출이 실패했거나 시간을 넘김
+
 ## session-settings-unreadable
 > 세션 시작 때 .claude/settings.json을 읽지 못했을 때 (selfcheck). 빈칸: 오류 내용
 
@@ -105,6 +169,11 @@ INCIDENTS.md는 직접 열지 않습니다 — python scripts/incidents.py list(
 
 md 가드
 
+## session-label-secret-guard
+> session-hook-missing의 {label} 자리: secret-guard 훅이 없을 때 꺼지는 기능
+
+시크릿 가드(키 값·시크릿 파일 쓰기 차단)
+
 ## session-label-dispatch-check
 > session-hook-missing의 {label} 자리: dispatch-check 훅이 없을 때 꺼지는 기능
 
@@ -113,7 +182,7 @@ md 가드
 ## session-label-guard
 > session-hook-missing의 {label} 자리: guard 훅이 없을 때 꺼지는 기능
 
-INCIDENTS·옛 RUN_LOG·지시 문서 보호와 반복 실패 차단
+INCIDENTS·옛 RUN_LOG·지시 문서 보호, 시크릿 파일 읽기·커밋 검사, 반복 실패 차단
 
 ## session-label-tool-failure
 > session-hook-missing의 {label} 자리: tool-failure 훅이 없을 때 꺼지는 기능
