@@ -507,7 +507,7 @@ def selfcheck():
             if not isinstance(deny, list) or rule not in deny:
                 print(message("session-deny-missing", notice=True, rule=rule))
     if not os.path.isfile(os.path.join(root, MESSAGES)):  # the one text kept in code: it must show when the file is missing
-        print("하네스 훅 경고: %s가 없습니다 — 훅이 막을 때 이유 대신 짧은 기본 문구만 나옵니다. 하네스 저장소의 같은 파일을 복사해 두세요." % MESSAGES)
+        print("하네스 훅 경고: %s가 없습니다 — 훅이 막을 때 이유 대신 짧은 기본 문구만 나옵니다. 하네스 저장소의 같은 파일을 복사해 두면 해소됩니다." % MESSAGES)
     try:
         for line in plugin_warnings():
             print(line)

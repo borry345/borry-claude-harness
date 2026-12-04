@@ -651,7 +651,7 @@ def main():
             proj_settings = os.path.join(proj2, ".claude", "settings.json")
             local_settings = os.path.join(proj2, ".claude", "settings.local.json")
             MSG_OPEN = ("하네스 경고: open-items 플러그인이 이 프로젝트 설정에서 켜져 있지 않습니다 — 진행 상태를 넘길 곳이 없습니다. "
-                        "프로젝트 루트에서: claude plugin install open-items@borry-claude-harness --scope local (--plugin-dir로 시작했다면 설정에 흔적이 없으니 무시하세요)")
+                        "프로젝트 루트에서: claude plugin install open-items@borry-claude-harness --scope local (--plugin-dir로 시작했다면 설정에 흔적이 없어 이 알림은 해당하지 않습니다)")
 
             def write_json(path, data):
                 with open(path, "w", encoding="utf-8") as f:
@@ -829,12 +829,12 @@ def main():
             def after(n):
                 return "그 뒤 커밋 %d건(쪽지를 담은 커밋 포함)" % n
 
-            MSG_H_UNSTAMPED = ("하네스 안내: HANDOFF.md에 본문이 있는데 작성 시각이 없습니다 — 사용자에게 알리세요. "
+            MSG_H_UNSTAMPED = ("하네스 안내: HANDOFF.md에 본문이 있는데 작성 시각이 없습니다 — 사용자에게 알릴 일입니다. "
                                "방금 쓴 쪽지라면 python scripts/handoff.py written --session <목록 id> 를 실행합니다.")
             MSG_H_OLD = "하네스 안내: HANDOFF.md가 옛 형식입니다(작성 시각·쓴 세션 줄이 없음). 새 양식으로 바꾸는 방법은 README의 설치 절에 있습니다."
 
             def msg_h_long(n):
-                return "하네스 안내: HANDOFF.md가 %d줄입니다(권장 24줄 안쪽). 다음 인수인계 때 통째로 고쳐 쓰고 지난 내용은 지우세요." % n
+                return "하네스 안내: HANDOFF.md가 %d줄입니다(권장 24줄 안쪽). 다음 인수인계 때 통째로 고쳐 쓰고 지난 내용을 지우면 줄어듭니다." % n
 
             # the hproj folder is no repository yet (a git folder above the temp dir must not count): commits are unknown
             drop_note()
@@ -1135,10 +1135,10 @@ def main():
                 check("incidents selfcheck: twelve entries stay within ten lines", len(lines) == 10 and lines[9] == "… 외 4건", str(lines))
                 put_inc([(1, "하나", 1)], old=2)
                 check("incidents selfcheck: old-format entries are not counted and get their own line",
-                      inc_out()[1] == [HEAD_I % (1, ""), "#1 하나 — 1회", "하네스 안내: INCIDENTS.md에 옛 양식 항목이 2건 있습니다. close로 지우세요."], str(inc_out()[1]))
+                      inc_out()[1] == [HEAD_I % (1, ""), "#1 하나 — 1회", "하네스 안내: INCIDENTS.md에 옛 양식 항목이 2건 있습니다. close로 지울 수 있습니다."], str(inc_out()[1]))
                 put_inc([], old=1)
                 check("incidents selfcheck: only an old-format entry gives only the old line",
-                      inc_out()[1] == ["하네스 안내: INCIDENTS.md에 옛 양식 항목이 1건 있습니다. close로 지우세요."], str(inc_out()[1]))
+                      inc_out()[1] == ["하네스 안내: INCIDENTS.md에 옛 양식 항목이 1건 있습니다. close로 지울 수 있습니다."], str(inc_out()[1]))
                 put_inc([(1, "하나", 1)])
                 put_fake("def open_entries(path):\n    raise RuntimeError('boom')\n")
                 code, lines, err = inc_out()

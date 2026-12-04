@@ -162,7 +162,7 @@ git 호출이 실패했거나 시간을 넘김
 ## session-hook-missing
 > 세션 시작 때 settings.json에 하네스 훅 하나가 연결돼 있지 않을 때 (selfcheck). 빈칸: 이벤트, 훅 모드, 꺼지는 기능 이름(아래 session-label-*)
 
-하네스 훅 경고: .claude/settings.json의 {event}에 {mode} 훅이 없습니다. {label} 기능이 꺼져 있습니다 — 하네스의 settings.json과 병합하세요.
+하네스 훅 경고: .claude/settings.json의 {event}에 {mode} 훅이 없습니다. {label} 기능이 꺼져 있습니다 — 하네스의 settings.json과 병합하면 켜집니다.
 
 ## session-label-md-guard
 > session-hook-missing의 {label} 자리: md-guard 훅이 없을 때 꺼지는 기능
@@ -192,7 +192,7 @@ INCIDENTS·옛 RUN_LOG·지시 문서 보호, 시크릿 파일 읽기·커밋 �
 ## session-deny-missing
 > 세션 시작 때 settings.json의 deny에 에이전트 거부 규칙이 없을 때 (selfcheck). 빈칸: 규칙
 
-하네스 훅 경고: .claude/settings.json의 permissions.deny에 {rule}이 없습니다. 정의가 없는 범용 에이전트가 CLAUDE.md를 받고 일할 수 있습니다 — 하네스의 settings.json과 병합하세요.
+하네스 훅 경고: .claude/settings.json의 permissions.deny에 {rule}이 없습니다. 정의가 없는 범용 에이전트가 CLAUDE.md를 받고 일할 수 있습니다 — 하네스의 settings.json과 병합하면 규칙이 들어갑니다.
 
 ## session-plugin-off-required
 > 세션 시작 때 꼭 필요한 하네스 플러그인이 이 프로젝트에서 꺼져 있을 때 (selfcheck). 빈칸: 플러그인 이름, 없으면 안 되는 이유, 켜는 명령, 아래 session-plugin-note
@@ -207,7 +207,7 @@ INCIDENTS·옛 RUN_LOG·지시 문서 보호, 시크릿 파일 읽기·커밋 �
 ## session-plugin-note
 > 플러그인 꺼짐 알림 끝에 붙는 말
 
---plugin-dir로 시작했다면 설정에 흔적이 없으니 무시하세요
+--plugin-dir로 시작했다면 설정에 흔적이 없어 이 알림은 해당하지 않습니다
 
 ## session-plugin-open-items-missing
 > open-items 플러그인이 꺼져 있을 때 "없으면 안 되는 이유" 자리에 들어가는 말
@@ -242,7 +242,7 @@ git을 쓸 수 없거나 저장소가 아님
 ## session-handoff-unstamped
 > 인수인계 쪽지에 본문은 있는데 작성 시각이 없을 때 (selfcheck)
 
-하네스 안내: HANDOFF.md에 본문이 있는데 작성 시각이 없습니다 — 사용자에게 알리세요. 방금 쓴 쪽지라면 python scripts/handoff.py written --session <목록 id> 를 실행합니다.
+하네스 안내: HANDOFF.md에 본문이 있는데 작성 시각이 없습니다 — 사용자에게 알릴 일입니다. 방금 쓴 쪽지라면 python scripts/handoff.py written --session <목록 id> 를 실행합니다.
 
 ## session-handoff-old-format
 > HANDOFF.md가 옛 형식일 때 (selfcheck)
@@ -252,7 +252,7 @@ git을 쓸 수 없거나 저장소가 아님
 ## session-handoff-long
 > HANDOFF.md가 권장 줄 수를 넘을 때 (selfcheck). 빈칸: 파일 이름, 줄 수, 권장 줄 수
 
-하네스 안내: {file}가 {count}줄입니다(권장 {max}줄 안쪽). 다음 인수인계 때 통째로 고쳐 쓰고 지난 내용은 지우세요.
+하네스 안내: {file}가 {count}줄입니다(권장 {max}줄 안쪽). 다음 인수인계 때 통째로 고쳐 쓰고 지난 내용을 지우면 줄어듭니다.
 
 ## session-incidents-count
 > 세션 시작 때 INCIDENTS.md에 새 양식의 열린 사고가 있을 때 첫 줄 (selfcheck). 빈칸: 건수, session-incidents-again
@@ -277,4 +277,4 @@ git을 쓸 수 없거나 저장소가 아님
 ## session-incidents-old
 > INCIDENTS.md에 옛 양식 항목이 있을 때 (selfcheck). 빈칸: 건수
 
-하네스 안내: INCIDENTS.md에 옛 양식 항목이 {count}건 있습니다. close로 지우세요.
+하네스 안내: INCIDENTS.md에 옛 양식 항목이 {count}건 있습니다. close로 지울 수 있습니다.
