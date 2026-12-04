@@ -120,6 +120,10 @@ copy_one ".claude/settings.json"
 copy_one "scripts/checkpoint-commit.sh"
 
 # 훅 스크립트(md 가드 등) — settings.json의 hooks가 이 경로를 부른다. python이 PATH에 있어야 한다.
+# 입구(harness-hook.py)와 부품 폴더(scripts/harness_hook/*.py)는 한 묶음이다. 부품이 없거나 깨지면 세션 시작 때 경고가 뜬다.
+for f in "$HARNESS"/scripts/harness_hook/*.py; do
+  [ -f "$f" ] && copy_one "scripts/harness_hook/$(basename "$f")"
+done
 copy_one "scripts/harness-hook.py"
 # 훅 문구 — 훅이 모델과 사용자에게 내보내는 말이 여기 있다(없으면 막을 때 이유 대신 짧은 기본 문구만 나오고, 세션 시작 때 알린다).
 copy_one ".claude/hook-messages.md"

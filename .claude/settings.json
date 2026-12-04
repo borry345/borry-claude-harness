@@ -38,7 +38,7 @@
   "hooks": {
     "SessionStart": [
       {
-        "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/scripts/harness-hook.py\" selfcheck 2>/dev/null || echo \"하네스 훅 경고: 훅 스크립트를 실행하지 못했습니다(python이 없거나 scripts/harness-hook.py에 오류). md 가드가 동작하지 않습니다.\"" }]
+        "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/scripts/harness-hook.py\" selfcheck 2>/dev/null || echo \"하네스 훅 경고: 훅 스크립트를 실행하지 못했습니다(python이 없거나 scripts/harness-hook.py 또는 scripts/harness_hook/에 오류). md 가드가 동작하지 않습니다.\"" }]
       }
     ],
     "PreToolUse": [

@@ -439,6 +439,12 @@ def check_hooks():
                     compile(read(script)[1], script, "exec")
                 except SyntaxError as error:
                     errors.append("%s:%s: 훅 스크립트 문법 오류 — %s" % (script, error.lineno, error.msg))
+    # The entrance file only picks a mode; the parts in scripts/harness_hook/ hold the code. A part that does not compile makes guard pass silently.
+    for part in sorted(glob.glob("scripts/harness_hook/*.py")):
+        try:
+            compile(read(part)[1], part, "exec")
+        except SyntaxError as error:
+            errors.append("%s:%s: 훅 부품 문법 오류 — %s" % (part, error.lineno, error.msg))
     for mode in ("selfcheck", "md-guard", "secret-guard", "dispatch-check", "guard", "tool-failure"):
         if not any("harness-hook.py" in c and (" " + mode) in c for c in commands):
             errors.append(".claude/settings.json: `harness-hook.py %s` 훅이 연결돼 있지 않다" % mode)
@@ -460,6 +466,7 @@ def check_hooks():
 
 MESSAGES_FILE = ".claude/hook-messages.md"
 HOOK_FILE = "scripts/harness-hook.py"
+HOOK_CODE = "scripts/harness-hook.py와 scripts/harness_hook/"
 MESSAGE_CALL = re.compile(r"(?<![\w.])message\((\s*\"[^\"]*\")?")
 MESSAGE_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
@@ -469,7 +476,7 @@ def check_messages():
     .claude/hook-messages.md, no section is unused, each has a "> " description line right under its heading, and names are not repeated."""
     if not os.path.isfile(HOOK_FILE):
         return
-    code = read(HOOK_FILE)[1]
+    code = read(HOOK_FILE)[1] + "".join(read(part)[1] for part in sorted(glob.glob("scripts/harness_hook/*.py")))  # the entrance and its parts
     used, nonliteral = set(), 0
     for m in MESSAGE_CALL.finditer(code):
         if m.group(1):
@@ -477,7 +484,7 @@ def check_messages():
         elif not code[:m.start()].endswith("def "):
             nonliteral += 1
     if nonliteral:
-        errors.append("%s: message(...)의 첫 인자가 문자열 리터럴이 아닌 호출이 %d곳 있다 — 문구 이름은 리터럴로만 쓴다(%s와 짝을 검사할 수 없다)" % (HOOK_FILE, nonliteral, MESSAGES_FILE))
+        errors.append("%s: message(...)의 첫 인자가 문자열 리터럴이 아닌 호출이 %d곳 있다 — 문구 이름은 리터럴로만 쓴다(%s와 짝을 검사할 수 없다)" % (HOOK_CODE, nonliteral, MESSAGES_FILE))
     if not os.path.isfile(MESSAGES_FILE):
         errors.append("%s: 없다 — 훅이 내보내는 문구는 이 파일 하나가 맡는다" % MESSAGES_FILE)
         return
@@ -498,9 +505,9 @@ def check_messages():
         if not nxt.startswith("> ") or not rest:
             errors.append("%s:%d: `%s` 절 제목 바로 아래에 `> ` 설명 줄(언제 나오는가)이 없다" % (MESSAGES_FILE, i + 1, name))
     for name in sorted(used - seen):
-        errors.append("%s: 코드(%s)가 쓰는 문구 `%s`의 절이 없다" % (MESSAGES_FILE, HOOK_FILE, name))
+        errors.append("%s: 코드(%s)가 쓰는 문구 `%s`의 절이 없다" % (MESSAGES_FILE, HOOK_CODE, name))
     for name in sorted(seen - used):
-        errors.append("%s: `%s` 절을 코드(%s)가 쓰지 않는다 — 지우거나 코드에 쓴다" % (MESSAGES_FILE, name, HOOK_FILE))
+        errors.append("%s: `%s` 절을 코드(%s)가 쓰지 않는다 — 지우거나 코드에 쓴다" % (MESSAGES_FILE, name, HOOK_CODE))
     notes.append("훅 문구 %d절 검사 (코드가 쓰는 이름 %d개)" % (len(names), len(used)))
 
 

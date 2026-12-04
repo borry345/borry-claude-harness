@@ -13,7 +13,7 @@ INCIDENTS.md는 아직 장치(훅·스킬·규칙)로 옮기지 못한 실수의
 파일의 줄바꿈(CRLF/LF)을 그대로 따른다. 옛 양식 항목(머리줄에 상태·범위가 붙은 것)은 list에 `옛 양식`으로
 보이고 close로만 지운다.
 
-`open_entries(path)`는 다른 모듈(harness-hook.py)이 경로로 불러 쓰는 함수다.
+`open_entries(path)`는 다른 모듈(scripts/harness_hook/modes.py)이 경로로 불러 쓰는 함수다.
 """
 import argparse
 import datetime

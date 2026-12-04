@@ -12,7 +12,7 @@ given: a date-only value stays date-only, so only a missing --today stamps the c
 sentence and empties the three cells.
 
 Only the three header lines (and, for clear, the body) are ever rewritten: every other byte (line endings, final newline) is kept, and the
-result is verified after writing (the original is restored on a mismatch). scripts/harness-hook.py imports parse() and commits_since()
+result is verified after writing (the original is restored on a mismatch). scripts/harness_hook/modes.py (the selfcheck mode) imports parse() and commits_since()
 from this file, so the state rules live here only.
 """
 import argparse

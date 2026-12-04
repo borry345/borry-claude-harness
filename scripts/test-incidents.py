@@ -528,7 +528,7 @@ def t_write_verification():
         check("readback fail removes new file", rc == 1 and not os.path.exists(path), o)
 
 
-# ---- open_entries (contract used by harness-hook.py) ----
+# ---- open_entries (contract used by scripts/harness_hook/modes.py) ----
 
 def t_open_entries():
     mod = load_module()

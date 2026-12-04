@@ -30,6 +30,15 @@ def put_messages(project):
         shutil.copyfile(MESSAGES_SRC, path)
 
 
+def copy_hook(dst):
+    """Copy the entrance file and the harness_hook folder next to it (a copy of the entrance alone cannot run)."""
+    shutil.copyfile(HOOK, dst)
+    parts_src = os.path.join(os.path.dirname(HOOK), "harness_hook")
+    parts_dst = os.path.join(os.path.dirname(dst), "harness_hook")
+    shutil.rmtree(parts_dst, ignore_errors=True)
+    shutil.copytree(parts_src, parts_dst, ignore=shutil.ignore_patterns("__pycache__"))
+
+
 def run(mode, event, project, raw=None, extra_env=None, messages=True):
     if messages:
         put_messages(project)
@@ -939,7 +948,7 @@ def main():
             alone = tempfile.mkdtemp(prefix="hookalone-")
             try:
                 lone_hook = os.path.join(alone, "harness-hook.py")
-                shutil.copyfile(HOOK, lone_hook)
+                copy_hook(lone_hook)
                 p = subprocess.run([sys.executable, lone_hook, "selfcheck"], capture_output=True, input=b"",
                                    env=dict(os.environ, CLAUDE_PROJECT_DIR=hproj, CLAUDE_CONFIG_DIR=hconfig), cwd=hproj)
                 check("handoff selfcheck is silent when handoff.py cannot be loaded", p.returncode == 0 and "인수인계 쪽지".encode("utf-8") not in p.stdout
@@ -1055,7 +1064,7 @@ def main():
                 with open(os.path.join(iproj, ".claude", "settings.local.json"), "w", encoding="utf-8") as f:
                     json.dump({"enabledPlugins": {"open-items@borry-claude-harness": True}}, f)
                 ihook = os.path.join(iproj, "scripts", "harness-hook.py")
-                shutil.copyfile(HOOK, ihook)
+                copy_hook(ihook)
                 inc_path = os.path.join(iproj, "INCIDENTS.md")
                 fake_path = os.path.join(iproj, "scripts", "incidents.py")
                 FAKE_OK = (
@@ -1348,7 +1357,7 @@ def main():
                 lint = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lint-harness.py")
                 os.makedirs(os.path.join(lroot, "scripts"))
                 os.makedirs(os.path.join(lroot, ".claude"))
-                shutil.copyfile(HOOK, os.path.join(lroot, "scripts", "harness-hook.py"))
+                copy_hook(os.path.join(lroot, "scripts", "harness-hook.py"))
                 lint_path = os.path.join(lroot, MESSAGES_REL)
 
                 def lint_lines(text):
