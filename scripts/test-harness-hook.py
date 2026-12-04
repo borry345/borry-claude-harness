@@ -96,6 +96,250 @@ FULL_PROMPT = "[구현 디스패치]\n" + "\n".join("## " + h for h in
               ["역할", "파일 소유권", "검증 재현성", "결정성", "기준선", "금지", "보고 형식", "읽기 범위"])
 
 
+def stale_ref_tests(repo):
+    """lint-harness.py's stale-reference checks, on copies of the harness: each case changes one thing in a copy and compares the
+    lint output with the output of the copy before the change (so findings the repository already has do not count)."""
+    ignore = shutil.ignore_patterns(".git", "__pycache__", "logs", ".scratch", "node_modules", "OPEN_ITEMS")
+
+    def lint(copy):
+        p = subprocess.run([sys.executable, os.path.join(copy, "scripts", "lint-harness.py"), copy], capture_output=True, cwd=copy)
+        section, found = "", []
+        out = p.stdout.decode("utf-8")
+        for line in out.splitlines():
+            if line.startswith("["):
+                section = line[1:line.index("]")]
+            elif line.startswith("  ") and section in ("ERROR", "BUDGET"):
+                found.append((section, line.strip()))
+        return found, p.returncode if "결과:" in out else None
+
+    def delta(mutate, prep=None):
+        base = tempfile.mkdtemp(prefix="stalecopy-")
+        try:
+            copy = os.path.join(base, "repo")
+            shutil.copytree(repo, copy, ignore=ignore)
+            if prep:
+                prep(copy)
+            before, _ = lint(copy)
+            mutate(copy)
+            after, code = lint(copy)
+            return [x for x in after if x not in before], code
+        finally:
+            shutil.rmtree(base, ignore_errors=True)
+
+    def put(copy, rel, text, mode="ab"):
+        with open(os.path.join(copy, rel), mode) as f:
+            f.write(text.encode("utf-8"))
+
+    def add(rel, text):
+        return lambda copy: put(copy, rel, "\n" + text + "\n")
+
+    def move(old, new):
+        def go(copy):
+            os.rename(os.path.join(copy, old), os.path.join(copy, new))
+        return go
+
+    def seq(*steps):
+        def go(copy):
+            for step in steps:
+                step(copy)
+        return go
+
+    def hit(found, section, where, name):
+        """A finding of the section that names where as 'file:line:' and carries the name."""
+        return any(s == section and re.match(r"%s:\d+: " % re.escape(where), l) and name in l for s, l in found)
+
+    base = tempfile.mkdtemp(prefix="stalecopy-")
+    try:
+        copy = os.path.join(base, "repo")
+        shutil.copytree(repo, copy, ignore=ignore)
+        found, code = lint(copy)
+        check("stale: a copy of the harness has no error and passes", code == 0 and not [l for s, l in found if s == "ERROR"], str(found))
+        check("stale: a copy of the harness has no name-moved finding", not any("에 없는 이름" in l for s, l in found), str(found))
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+    # --- what each check catches
+    found, _ = delta(move("scripts/incidents.py", "scripts/incident-log.py"))
+    errs = [l for s, l in found if s == "ERROR"]
+    check("stale: a renamed script is caught in README.md (path, with line and name)", hit(found, "ERROR", "README.md", "`scripts/incidents.py`"), str(errs))
+    check("stale: a renamed script is caught in a .py file", hit(found, "ERROR", "scripts/harness_hook/docs_rules.py", "`scripts/incidents.py`"), str(errs))
+    check("stale: a renamed script is caught in the installer (.sh)", hit(found, "ERROR", "scripts/install-into-project.sh", "`scripts/incidents.py`"), str(errs))
+    check("stale: a script the installer does not copy is caught", any(l.startswith("scripts/incident-log.py:") and "설치" in l for l in errs), str(errs))
+    found, _ = delta(move("scripts/harness_hook/modes.py", "scripts/harness_hook/mode_bodies.py"))
+    errs = [l for s, l in found if s == "ERROR"]
+    check("stale: a renamed part file is caught in the .py files that name it",
+          hit(found, "ERROR", "scripts/incidents.py", "`scripts/harness_hook/modes.py`") and hit(found, "ERROR", "scripts/handoff.py", "`scripts/harness_hook/modes.py`"), str(errs))
+    found, _ = delta(move(".claude/hook-messages.md", ".claude/hook-texts.md"))
+    errs = [l for s, l in found if s == "ERROR"]
+    check("stale: a renamed hook-messages.md is caught as a permission-rule path in settings.json",
+          hit(found, "ERROR", ".claude/settings.json", "`.claude/hook-messages.md`") and any("권한 규칙" in l for l in errs), str(errs))
+    check("stale: a renamed hook-messages.md is caught in README.md and a .py file",
+          hit(found, "ERROR", "README.md", "`.claude/hook-messages.md`") and hit(found, "ERROR", "scripts/harness_hook/common.py", "`.claude/hook-messages.md`"), str(errs))
+    found, _ = delta(move(".claude/skills/incidents", ".claude/skills/incident-queue"))
+    errs = [l for s, l in found if s == "ERROR"]
+    check("stale: a renamed skill folder is caught in README.md (a file the old check did not read)", hit(found, "ERROR", "README.md", "`incidents`"), str(errs))
+    found, _ = delta(move(".claude/skills/ui-mockup", ".claude/skills/ui-mockups"))
+    errs = [l for s, l in found if s == "ERROR"]
+    check("stale: a skill gone from the folder but named in README.md is caught", any(l.startswith("README.md:") and "ui-mockup" in l for l in errs), str(errs))
+    found, _ = delta(move(".claude/agents/tester.md", ".claude/agents/qa-tester.md"),
+                     prep=seq(add("README.md", "`tester` 에이전트가 검증한다."), add("scripts/handoff.py", "# subagent_type: tester"),
+                              add("scripts/harness_hook/common.py", "# .claude/agents/tester.md is the verifier")))
+    errs = [l for s, l in found if s == "ERROR"]
+    check("stale: a renamed agent file is caught by name in README.md", hit(found, "ERROR", "README.md", "`tester`") and any("에이전트" in l for l in errs), str(errs))
+    check("stale: a renamed agent file is caught by name in a .py file", hit(found, "ERROR", "scripts/handoff.py", "`tester`"), str(errs))
+    check("stale: a renamed agent file is caught by path in a .py file", hit(found, "ERROR", "scripts/harness_hook/common.py", "`.claude/agents/tester.md`"), str(errs))
+    found, _ = delta(seq(add("README.md", "`ghost-skill` 스킬을 쓴다."), add("DESIGN_NOTES.md", "`ghost-skill` 스킬을 쓴다.")))
+    errs = [l for s, l in found if s == "ERROR"]
+    check("stale: a skill that does not exist is caught in README.md and DESIGN_NOTES.md",
+          hit(found, "ERROR", "README.md", "`ghost-skill`") and hit(found, "ERROR", "DESIGN_NOTES.md", "`ghost-skill`"), str(errs))
+    found, _ = delta(seq(add("README.md", "`scripts/ghost-file.py`를 돌린다. scripts/ghost-bare.py를 돌린다."), add(".claude/hook-messages.md", "scripts/ghost-doc.py"),
+                         add("plugins/open-items/README.md", "`scripts/ghost-plugin.py`")))
+    errs = [l for s, l in found if s == "ERROR"]
+    check("stale: a path that does not exist is caught in README.md, hook-messages.md and a plugin README",
+          hit(found, "ERROR", "README.md", "`scripts/ghost-file.py`") and hit(found, "ERROR", ".claude/hook-messages.md", "`scripts/ghost-doc.py`")
+          and hit(found, "ERROR", "plugins/open-items/README.md", "`scripts/ghost-plugin.py`"), str(errs))
+    check("stale: a path followed by a Hangul particle is cut at the particle (the error names the bare path)", hit(found, "ERROR", "README.md", "`scripts/ghost-bare.py`"), str(errs))
+    found, _ = delta(add("scripts/harness_hook/shell.py", "# see scripts/ghost-comment.py"))
+    check("stale: a comment in a .py file naming a missing path is caught", hit(found, "ERROR", "scripts/harness_hook/shell.py", "`scripts/ghost-comment.py`"), str(found))
+    found, _ = delta(add("scripts/test-handoff.py", "# see scripts/ghost-test-comment.py"))
+    check("stale: a comment in a test file naming a missing path is caught", hit(found, "ERROR", "scripts/test-handoff.py", "`scripts/ghost-test-comment.py`"), str(found))
+    found, _ = delta(add("scripts/test-handoff.py", "# scripts/zzz-*.py and .claude/zzz/"))
+    check("stale: a glob that matches nothing and a missing folder are caught",
+          hit(found, "ERROR", "scripts/test-handoff.py", "`scripts/zzz-*.py`") and hit(found, "ERROR", "scripts/test-handoff.py", "`.claude/zzz/`"), str(found))
+    found, _ = delta(move("scripts/harness_hook", "scripts/hook_parts"))
+    check("stale: a renamed parts folder is caught", any(s == "ERROR" and "scripts/harness_hook" in l for s, l in found), str([l for s, l in found][:6]))
+
+    def lone(copy):
+        put(copy, "scripts/new-tool.py", "print(1)\n")
+        put(copy, "scripts/test-new.py", "print(1)\n")
+        os.makedirs(os.path.join(copy, "scripts", "newpkg"))
+        put(copy, "scripts/newpkg/mod.py", "x = 1\n")
+        os.makedirs(os.path.join(copy, "scripts", "__pycache__"), exist_ok=True)
+        put(copy, "scripts/__pycache__/x.pyc", "")
+    found, _ = delta(lone)
+    errs = [l for s, l in found if s == "ERROR"]
+    check("stale: a new script the installer does not copy is caught, with its name", any(l.startswith("scripts/new-tool.py:") for l in errs), str(errs))
+    check("stale: a new folder the installer does not copy is caught", any(l.startswith("scripts/newpkg:") for l in errs), str(errs))
+    check("stale: test files and __pycache__ are not asked of the installer", not any("test-new" in l or "__pycache__" in l for l in errs), str(errs))
+
+    found, _ = delta(add("scripts/handoff.py", "# scripts/harness-hook.py imports parse() and commits_since()"))
+    check("stale: a comment naming file P and a name that lives in another file is a budget finding with line and names",
+          hit(found, "BUDGET", "scripts/handoff.py", "commits_since") and any("scripts/harness-hook.py" in l for s, l in found if s == "BUDGET"), str(found))
+    check("stale: the moved-name finding does not fail the lint", not any(s == "ERROR" and "commits_since" in l for s, l in found), str(found))
+    found, _ = delta(add("scripts/incidents.py", "# scripts/handoff.py calls commits_since() and scripts/harness-hook.py calls open_entries()"))
+    check("stale: a line naming two files is not judged", not any("에 없는 이름" in l for s, l in found), str(found))
+    found, _ = delta(add("scripts/incidents.py", "# scripts/handoff.py defines commits_since()"))
+    check("stale: a name the named file does define is fine", found == [], str(found))
+
+    # --- what is left alone
+    def negative(label, mutate, prep=None):
+        found, code = delta(mutate, prep)
+        check("stale: %s is left alone" % label, code is not None and found == [], "code %s %s" % (code, found))
+
+    negative("a path the .gitignore filters", add("README.md", "`.claude/settings.local.json` is personal."))
+    negative("a path followed by a Hangul particle", add("README.md", "scripts/lint-harness.py를 돌린다. `scripts/lint-harness.py`의 설명, .claude/hook-messages.md는 문구 파일이다."))
+    negative("an escaped path inside a regular expression", add("scripts/harness_hook/common.py", '# re.compile(r".claude/hook-messages\\.md|.claude/settings\\.json")'))
+    negative("an escaped path with an extension inside a regular expression", add("scripts/harness_hook/common.py", '# re.compile(r"scripts/ghost.v2\\.py|.claude/ghost.v2\\.json")'))
+    negative("a fake string in a test file", add("scripts/test-handoff.py", 'FAKE = "scripts/nope-script.py"\nFAKE2 = ".claude/agents/nobody.md"'))
+    negative("a glob that matches files", add("README.md", "`scripts/*.py`, `.claude/skills/*/SKILL.md`, `scripts/harness_hook/*.py`"))
+    negative("a token with neither extension nor slash", add("README.md", "`plugins/mods/events` and `.claude/nothing`"))
+    negative("a project-owned path", add("README.md", "`.claude/md-allowlist.txt`"))
+    negative("a name that is too short or the permission-rule form",
+             add("README.md", "`x` 스킬 and `y` 에이전트 and Agent(general-purpose) and Agent(claude) and `Agent(ghost-agent)`"))
+    negative("a stale name inside a review", lambda copy: put(copy, "reviews/2026-01-01-v0-r1-pm.md", "`scripts/old-name.py` `ghost-skill` 스킬 `ghost-agent` 에이전트\n", mode="wb"))
+    negative("a stale name in RUN_LOG.md", lambda copy: put(copy, "RUN_LOG.md", "`scripts/old-name.py` `ghost-skill` 스킬 `ghost-agent` 에이전트\n", mode="wb"))
+
+    def unread(copy):
+        for name in ("HANDOFF.md", "INCIDENTS.md"):
+            put(copy, name, "see `ghost-agent` 에이전트 and subagent_type: ghost-agent\n", mode="wb")
+    found, code = delta(unread)
+    check("stale: HANDOFF.md and INCIDENTS.md are not read", code is not None and found == [], "code %s %s" % (code, found))
+
+    # --- defects found by the independent check
+    def putb(copy, rel, data):
+        with open(os.path.join(copy, rel), "wb") as f:
+            f.write(data)
+
+    def settings_rules(*rules):
+        def go(copy):
+            path = os.path.join(copy, ".claude", "settings.json")
+            with open(path, "rb") as f:
+                text = f.read().decode("utf-8")
+            assert text.count('"ask": [') == 1
+            with open(path, "wb") as f:
+                f.write(text.replace('"ask": [', '"ask": [' + "".join(r + ", " for r in rules)).encode("utf-8"))
+        return go
+
+    def not_dead(label, mutate):
+        found, code = delta(mutate)
+        check("stale: %s does not kill the lint" % label, code == 0 and found == [], "code %s %s" % (code, found))
+
+    def raw_files(copy):
+        for rel in ("plugins/open-items/bad.py", "plugins/open-items/bad.sh", "plugins/open-items/bad.json"):
+            putb(copy, rel, b"# \xff\xfe\n")
+    not_dead("a .py, .sh and .json file that is not UTF-8", raw_files)
+
+    def raw_installer(copy):
+        with open(os.path.join(copy, "scripts", "install-into-project.sh"), "ab") as f:
+            f.write(b"\n# \xff\xfe\n")
+    not_dead("an installer script that is not UTF-8", raw_installer)
+    not_dead("a permission rule that is not a string", settings_rules("5", "null", "[]", "{}"))
+
+    negative("a rule that blocks a file that does not exist (Read(.env), a project-owned file, a gitignored file)",
+             settings_rules('"Read(.env)"', '"Edit(.claude/md-allowlist.txt)"', '"Edit(.claude/settings.local.json)"', '"Write(.env.local)"'))
+    found, _ = delta(settings_rules('"Edit(.claude/agent/**)"', '"Edit(scripts/ghost-dir/*.py)"', '"Write(scripts/ghost-file.py)"', '"Edit(scripts/ghostdir)"'))
+    errs = [l for s, l in found if s == "ERROR"]
+    check("stale: a rule whose path has neither extension nor slash is caught", hit(found, "ERROR", ".claude/settings.json", "`scripts/ghostdir`"), str(errs))
+    check("stale: a rule ending in /** whose folder does not exist is caught", hit(found, "ERROR", ".claude/settings.json", "`.claude/agent/**`"), str(errs))
+    check("stale: a rule with a missing folder and a glob, and one with a missing file, are caught",
+          hit(found, "ERROR", ".claude/settings.json", "`scripts/ghost-dir/*.py`") and hit(found, "ERROR", ".claude/settings.json", "`scripts/ghost-file.py`"), str(errs))
+
+    found, _ = delta(seq(add("README.md", "`./scripts/ghost-dot.py` and ./scripts/ghost-dot2.py"), add("scripts/harness_hook/shell.py", '# "$CLAUDE_PROJECT_DIR/scripts/ghost-var.py" and ${CLAUDE_PROJECT_DIR}/.claude/ghost-brace/'),
+                         add(".claude-plugin/marketplace.json", '"./plugins/ghost-plugin/"')))
+    errs = [l for s, l in found if s == "ERROR"]
+    check("stale: a path behind ./ is caught in README.md and in a .json file",
+          hit(found, "ERROR", "README.md", "`scripts/ghost-dot.py`") and hit(found, "ERROR", "README.md", "`scripts/ghost-dot2.py`")
+          and hit(found, "ERROR", ".claude-plugin/marketplace.json", "`plugins/ghost-plugin/`"), str(errs))
+    check("stale: a path behind $CLAUDE_PROJECT_DIR/ and ${CLAUDE_PROJECT_DIR}/ is caught", hit(found, "ERROR", "scripts/harness_hook/shell.py", "`scripts/ghost-var.py`")
+          and hit(found, "ERROR", "scripts/harness_hook/shell.py", "`.claude/ghost-brace/`"), str(errs))
+    negative("an existing path behind ./ and $CLAUDE_PROJECT_DIR/", add("README.md", '`./scripts/lint-harness.py` "$CLAUDE_PROJECT_DIR/scripts/lint-harness.py" ${CLAUDE_PROJECT_DIR}/.claude/hook-messages.md'))
+    negative("a path behind any other $VAR/ or ${VAR}/ (another folder: home, target, harness)",
+             add("README.md", '"$HOME/.claude/skills/ghost/SKILL.md" ${HOME}/.claude/agents/ghost.md $USERPROFILE/.claude/ghost.md $TARGET/.claude/ghost.md $HOME/scripts/ghost.py $ROOT/scripts/ghost.py $HARNESS/scripts/q.py'))
+    negative("a permission rule with a path behind another $VAR/", settings_rules('"Edit($HOME/.claude/x.md)"', '"Read($HARNESS/scripts/q.py)"', '"Write($TARGET/.claude/ghostdir)"'))
+    found, _ = delta(seq(settings_rules('"Edit($CLAUDE_PROJECT_DIR/scripts/ghost-rule.py)"', '"Write(${CLAUDE_PROJECT_DIR}/scripts/ghost-rule2.py)"'),
+                         add("README.md", "$CLAUDE_PROJECT_DIR/scripts/ghost-a.py ${CLAUDE_PROJECT_DIR}/scripts/ghost-b.py ./scripts/ghost-c.py")))
+    errs = [l for s, l in found if s == "ERROR"]
+    check("stale: a path behind $CLAUDE_PROJECT_DIR/ or ${CLAUDE_PROJECT_DIR}/ is caught in prose and in a permission rule",
+          all(hit(found, "ERROR", w, "`scripts/ghost-%s.py`" % n) for w, n in (("README.md", "a"), ("README.md", "b"), ("README.md", "c"), (".claude/settings.json", "rule"), (".claude/settings.json", "rule2"))), str(errs))
+    negative("a path that only looks like a repository path (URL piece, myscripts/, Windows paths, ../, file-relative ./)",
+             add("README.md", r"https://example.com/scripts/ghost.py myscripts/ghost.py C:\x\scripts\ghost.py D:/x/scripts/ghost.py ../scripts/ghost.py ./register.tsx ./ghost.py"))
+
+    def lookalikes(copy):
+        put(copy, "scripts/hook.py", "print(1)\n")
+        put(copy, "scripts/commit.sh", "echo 1\n")
+    found, _ = delta(lookalikes)
+    errs = [l for s, l in found if s == "ERROR"]
+    check("stale: a new script whose name sits inside a copied script's name is caught",
+          any(l.startswith("scripts/hook.py:") for l in errs) and any(l.startswith("scripts/commit.sh:") for l in errs), str(errs))
+
+    negative("paths under folders the .gitignore names with a trailing slash",
+             add("README.md", "`.claude/logs/x.tsv` `plugins/open-items/OPEN_ITEMS/s.json` `scripts/__pycache__/x.pyc` `.claude/.scratch/x.py`"))
+    found, _ = delta(add("README.md", "`scripts/.env.example` and `scripts/.env.local`"))
+    errs = [l for s, l in found if s == "ERROR"]
+    check("stale: a path a ! line of the .gitignore lets through is checked (and an ignored one is not)",
+          hit(found, "ERROR", "README.md", "`scripts/.env.example`") and not any(".env.local" in l for l in errs), str(errs))
+
+    # --- a project the harness is installed in (no installer script): the new checks do not run
+    def installed(copy):
+        os.remove(os.path.join(copy, "scripts", "install-into-project.sh"))
+        os.rename(os.path.join(copy, "scripts", "incidents.py"), os.path.join(copy, "scripts", "incident-log.py"))
+        put(copy, "README.md", "\n`scripts/ghost-file.py` `ghost-skill` 스킬 `ghost-agent` 에이전트\n")
+        put(copy, "scripts/new-tool.py", "print(1)\n")
+    found, _ = delta(installed)
+    mine = [l for s, l in found if re.match(r"(README\.md|DESIGN_NOTES\.md|plugins/|scripts/|\.claude/settings\.json|\.claude/hook-messages\.md)", l)]
+    check("stale: where the harness is installed (no installer script) the new checks do not run", mine == [], str(mine))
+
+
 def main():
     sys.stdout.reconfigure(errors="replace")  # a failure line with Korean text must not crash a cp949 console
     project = tempfile.mkdtemp(prefix="hooktest-")
@@ -1427,6 +1671,9 @@ def main():
                     check("lint: an agent whose omitClaudeMd is %s is an error" % label, any("tester.md" in l and "omitClaudeMd" in l for l in found), str(found))
             finally:
                 shutil.rmtree(croot, ignore_errors=True)
+
+            # (아) lint's stale-reference checks (paths, skill and agent names, permission rules, installer list, moved names)
+            stale_ref_tests(repo)
         finally:
             shutil.rmtree(mproj, ignore_errors=True)
             shutil.rmtree(mconfig, ignore_errors=True)

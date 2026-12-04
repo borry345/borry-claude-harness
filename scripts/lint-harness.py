@@ -8,17 +8,23 @@ ERROR  : something is broken (dangling reference, bad frontmatter, mixed line en
          a markdown file outside the allowed places, an unlisted skill).
 BUDGET : something is growing or drifting (always-read size, history markers, small skills (by characters),
          total skill descriptions, sentences or cited figures duplicated across files,
-         two languages mixed in one file).
+         two languages mixed in one file, a name that moved to another file).
 Exit code is 1 on any ERROR. With --strict, BUDGET findings also fail.
 
-The file-placement rules apply only to the harness repository itself;
+The file-placement rules and the stale-reference checks (paths, skill and agent names, permission-rule paths, the installer's
+copy list, names that moved to another file) apply only to the harness repository itself;
 in a project where the harness is installed they are skipped.
 """
+import builtins
+import fnmatch
 import glob
+import io
 import json
+import keyword
 import os
 import re
 import sys
+import tokenize
 
 sys.stdout.reconfigure(encoding="utf-8")
 
@@ -511,6 +517,220 @@ def check_messages():
     notes.append("훅 문구 %d절 검사 (코드가 쓰는 이름 %d개)" % (len(names), len(used)))
 
 
+STALE_ROOTS = (".claude", ".claude-plugin", "scripts", "reviews", "plugins")
+STALE_PATH = re.compile(r"(?<![\w./~$%-])(?:\./|\$CLAUDE_PROJECT_DIR/|\$\{CLAUDE_PROJECT_DIR\}/)?((?:" + "|".join(re.escape(p) for p in STALE_ROOTS) + r")/[A-Za-z0-9_./*?<>{}$%\[\]-]*)")
+STALE_SKILL = [re.compile(r"`([a-z][a-z0-9]*(?:-[a-z0-9]+)*)` ?(?:스킬|skill)"),
+               re.compile(r"(?<![\w`/-])([a-z][a-z0-9]*(?:-[a-z0-9]+)+) (?:스킬|skill)(?![\w-])")]
+STALE_AGENT = [re.compile(r"`([a-z][a-z0-9]*(?:-[a-z0-9]+)*)` ?(?:에이전트|agent)"),
+               re.compile(r"subagent_type[\"']?\s*[:=]\s*[\"']?([A-Za-z][\w-]*)")]
+STALE_FILE_RULE = re.compile(r"(Read|Edit|Write|NotebookEdit)\((.*)\)")
+STALE_DEF = re.compile(r"^\s*(?:async\s+def|def|class)\s+([A-Za-z_]\w*)", re.M)
+STALE_CODE_FILE = re.compile(r"(?<![\w.~$%-])((?:scripts/[\w./-]*|[\w-]+)\.(?:py|sh))(?![\w/])")
+STALE_IDENT = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\(|`([a-z][a-z0-9]*_[a-z0-9_]+)`|(?<![\w/.-])([a-z][a-z0-9]*_[a-z0-9_]+)(?![\w/.-])")
+# Files whose content is never read by the stale-reference checks: history, and the two documents other tools own.
+STALE_UNREAD = {"HANDOFF.md", "INCIDENTS.md", "RUN_LOG.md"}
+
+
+def gitignored(path, patterns):
+    """The last matching line wins: a name pattern matches the whole path or any component, a pattern ending in / any folder."""
+    parts = path.rstrip("/").split("/")
+    ignored = False
+    for p in patterns:
+        negated = p.startswith("!")
+        p = p.lstrip("!")
+        if p.endswith("/"):
+            hit = any(fnmatch.fnmatch(part, p[:-1]) for part in parts)
+        else:
+            hit = fnmatch.fnmatch(path, p) or any(fnmatch.fnmatch(part, p) for part in parts)
+        if hit:
+            ignored = not negated
+    return ignored
+
+
+def read_loose(path):
+    """Text of a file that may not be UTF-8: a broken byte becomes U+FFFD."""
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8", errors="replace")
+
+
+def stale_segments(rel, text):
+    """Yield (line number, line, kind): kind is "fence" inside a markdown code block, "comment"/"docstring"/"string" in a .py file."""
+    if rel.endswith(".py"):
+        try:
+            tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+        except (tokenize.TokenError, SyntaxError):
+            if not os.path.basename(rel).startswith("test-"):
+                for n, line in enumerate(text.splitlines(), 1):
+                    yield n, line, "code"
+            return
+        previous = None
+        for tok in tokens:
+            if tok.type == tokenize.COMMENT:
+                yield tok.start[0], tok.string, "comment"
+            elif tok.type == tokenize.STRING:
+                kind = "docstring" if previous in (None, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT) else "string"
+                for i, line in enumerate(tok.string.split("\n")):
+                    yield tok.start[0] + i, line, kind
+            if tok.type not in (tokenize.NL, tokenize.COMMENT):
+                previous = tok.type
+    elif rel.endswith(".md"):
+        fenced = False
+        for n, line in enumerate(text.splitlines(), 1):
+            if line.strip().startswith("```"):
+                fenced = not fenced
+                continue
+            yield n, line, "fence" if fenced else "text"
+    else:
+        for n, line in enumerate(text.splitlines(), 1):
+            yield n, line, "text"
+
+
+def check_stale_refs(scanned, skills, agents):
+    """Harness repository only. A name or path written in a file that no longer exists (renamed, moved, deleted) is an ERROR:
+    paths and skill/agent names in README.md, hook-messages.md, DESIGN_NOTES.md, plugin READMEs and .py/.sh/.json files, the paths in
+    settings.json permission rules, a scripts/ entry the installer does not copy. A line naming file P and a name that is defined
+    in another file but not in P is a BUDGET finding."""
+    files, dirs = set(), set()
+    for root, dnames, fnames in os.walk("."):
+        dnames[:] = [d for d in dnames if d not in SKIP_DIRS and d != "__pycache__"]
+        for d in dnames:
+            dirs.add(posix(os.path.relpath(os.path.join(root, d), ".")))
+        for name in fnames:
+            files.add(posix(os.path.relpath(os.path.join(root, name), ".")))
+    ignore = []
+    if ".gitignore" in files:
+        ignore = [l.strip() for l in read_loose(".gitignore").splitlines() if l.strip() and l.strip()[0] != "#"]
+    skill_names = {os.path.basename(os.path.dirname(p)) for p in skills}
+    agent_names = {os.path.splitext(os.path.basename(p))[0] for p in agents}
+    scanned = {posix(p) for p in scanned}
+
+    def missing(token):
+        if token.endswith("/"):
+            return token.rstrip("/") not in dirs
+        if any(c in token for c in "*?["):
+            fixed = []
+            for part in token.split("/"):
+                if any(c in part for c in "*?["):
+                    break
+                fixed.append(part)
+            if fixed and "/".join(fixed) not in dirs:
+                return True
+            return not glob.glob(token, recursive=True)
+        return token not in files and token not in dirs
+
+    def path_tokens(line, bare=False):
+        """Repository paths on a line; Hangul particles and a trailing '\\' (an escaped regular expression) do not make a path.
+        bare: a name with neither extension nor slash counts too (the argument of a permission rule)."""
+        for m in STALE_PATH.finditer(line):
+            token = m.group(1).rstrip(".:,)]}")
+            if line[m.end(1):m.end(1) + 1] == "\\" or token in PROJECT_PATHS or gitignored(token, ignore) or any(c in token for c in "<>{}$%"):
+                continue
+            if not bare and not token.endswith("/") and not os.path.splitext(token)[1] and "*" not in token:
+                continue
+            yield token
+
+    rule_lines = {}
+    settings = ".claude/settings.json"
+    if settings in files:
+        try:
+            permissions = json.loads(read_loose(settings)).get("permissions", {})
+        except ValueError:
+            permissions = {}
+        text_lines = read_loose(settings).splitlines()
+        for kind in ("allow", "ask", "deny"):
+            rules = permissions.get(kind) if isinstance(permissions, dict) else None
+            for rule in rules if isinstance(rules, list) else []:
+                if not isinstance(rule, str):
+                    continue
+                n = next((i for i, l in enumerate(text_lines, 1) if '"%s"' % rule in l), 0)
+                m = STALE_FILE_RULE.fullmatch(rule)
+                if m:
+                    tokens = list(path_tokens(m.group(2), bare=True))
+                else:
+                    tokens = list(path_tokens(rule))
+                rule_lines[n] = True
+                for token in tokens:
+                    if missing(token):
+                        errors.append("%s:%d: 권한 규칙의 경로가 없다 `%s`" % (settings, n, token))
+
+    targets = []
+    for rel in sorted(files):
+        if rel in STALE_UNREAD or rel.startswith("reviews/") or gitignored(rel, ignore):
+            continue
+        if (rel in ("README.md", "DESIGN_NOTES.md", ".claude/hook-messages.md") or rel in scanned
+                or (rel.startswith("plugins/") and rel.endswith("/README.md")) or rel.endswith((".py", ".sh", ".json"))):
+            targets.append(rel)
+    texts = {rel: read_loose(rel) for rel in targets}
+    defined = {}
+    for rel in targets:
+        if rel.endswith(".py"):
+            for name in STALE_DEF.findall(texts[rel]):
+                defined.setdefault(name, set()).add(rel)
+    basenames = {}
+    for rel in files:
+        basenames.setdefault(os.path.basename(rel), []).append(rel)
+    known = set(dir(builtins)) | set(keyword.kwlist)
+
+    for rel in targets:
+        is_test = os.path.basename(rel).startswith("test-")
+        in_table = False
+        for n, line, kind in stale_segments(rel, texts[rel]):
+            if is_test and kind not in ("comment", "docstring"):
+                continue
+            where = "%s:%d" % (rel, n)
+            if rel not in scanned and not (rel == settings and n in rule_lines):
+                for token in path_tokens(line):
+                    if missing(token):
+                        errors.append("%s: 없는 경로 `%s`" % (where, token))
+            if rel not in scanned:
+                for rx in STALE_SKILL:
+                    for name in rx.findall(line):
+                        if len(name) >= 2 and name not in skill_names:
+                            errors.append("%s: 없는 스킬 `%s`" % (where, name))
+            for rx in STALE_AGENT:
+                for name in rx.findall(line):
+                    if len(name) >= 2 and name not in agent_names:
+                        errors.append("%s: 없는 에이전트 `%s`" % (where, name))
+            if kind == "text" and rel.endswith(".md"):
+                if line.startswith("|"):
+                    cells = [c.strip() for c in line.strip().strip("|").split("|")]
+                    if cells[0] in ("스킬", "skill", "Skill"):
+                        in_table = True
+                    elif in_table:
+                        m = re.fullmatch(r"`([a-z][a-z0-9-]+)`", cells[0])
+                        if m and m.group(1) not in skill_names:
+                            errors.append("%s: 스킬 표에 있는 없는 스킬 `%s`" % (where, m.group(1)))
+                else:
+                    in_table = False
+            if kind != "code" and not rel.endswith(".json"):
+                named = set()
+                for p in STALE_CODE_FILE.findall(line):
+                    if p in files:
+                        named.add(p)
+                    elif "/" not in p and len(basenames.get(p, [])) == 1:
+                        named.add(basenames[p][0])
+                if len(named) != 1:
+                    continue
+                code_file = next(iter(named))
+                if code_file == rel or code_file not in texts:
+                    continue
+                for groups in STALE_IDENT.findall(line):
+                    name = next(g for g in groups if g)
+                    if len(name) < 5 or name in known or name not in defined or defined[name] <= {code_file}:
+                        continue
+                    if not re.search(r"\b%s\b" % re.escape(name), texts[code_file]):
+                        budget.append("%s: %s에 없는 이름 `%s` — 정의는 %s에 있다" % (where, code_file, name, ", ".join(sorted(defined[name]))))
+
+    installer = [l for l in read_loose("scripts/install-into-project.sh").splitlines() if not l.lstrip().startswith("#")]
+    installer_text = "\n".join(installer)
+    for entry in sorted({f.split("/")[1] for f in files if f.startswith("scripts/") and f.count("/") >= 1}):
+        if entry.startswith("test-") or "scripts/" + entry in HARNESS_ONLY_PATHS:
+            continue
+        if not re.search(r"(?<![\w.-])%s(?![\w-]|\.\w)" % re.escape(entry), installer_text):
+            errors.append("scripts/%s: 설치 스크립트(scripts/install-into-project.sh)가 복사하지 않는다 — 설치본에 빠진다" % entry)
+    notes.append("낡은 참조 검사: 파일 %d개 (경로, 스킬·에이전트 이름, 권한 규칙, 설치 목록, 옮겨 간 이름)" % len(targets))
+
+
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--slugs":
         print_slugs(sys.argv[2])
@@ -539,6 +759,7 @@ def main():
     if is_harness_repo:
         check_placement(skills)
         check_hooks()
+        check_stale_refs(scanned, skills, agents)
     else:
         notes.append("하네스 저장소가 아니라서 md 허용 목록 검사를 건너뛰었다")
 

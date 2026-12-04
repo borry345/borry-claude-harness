@@ -48,7 +48,7 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 | `scripts/checkpoint-commit.sh` | team-lead가 통합 직후 남기는 체크포인트 커밋 스크립트 |
 | `scripts/harness-hook.py`, `scripts/harness_hook/` | `settings.json`의 훅이 부르는 스크립트(`python` 필요)와 그 부품 폴더. 무엇을 하는지는 2-6 |
 | `scripts/handoff.py` | `HANDOFF.md`의 윗줄 세 칸(작성 시각, 쓴 세션, 기준 커밋)을 찍는 도구. `status`, `written --session <id 앞 8자>`(그때의 `git rev-parse HEAD`도 찍는다), `clear`(본문을 빈 양식 문장으로 되돌리고 세 칸을 비운다). 훅이 상태 판정과 커밋 수 세기를 이 파일에서 불러 쓴다 |
-| `scripts/lint-harness.py` | 지시 문서 린트 — 없는 스킬·경로·절 참조, 머리말 결함, 섞인 줄바꿈 등(ERROR)과 분량·중복(BUDGET). `python scripts/lint-harness.py` |
+| `scripts/lint-harness.py` | 지시 문서 린트 — 없는 스킬·경로·절 참조, 머리말 결함, 섞인 줄바꿈 등(ERROR)과 분량·중복(BUDGET). 하네스 저장소에서는 스크립트·설정·README에 적힌 낡은 경로와 이름, 설치 스크립트가 빠뜨린 `scripts/` 항목도 본다. `python scripts/lint-harness.py` |
 | `scripts/incidents.py` | 장치로 옮기지 못한 실수의 대기열을 다루는 도구. list, add, again, close |
 | `scripts/split-doc.py` | 큰 기획 문서를 제목 단위로 폴더에 나누는 도구. 기본 실행은 자를 곳만 보여 주고 쓰지 않는다. 쓴 뒤 다시 이어 붙여 원본과 바이트 단위로 같은지 확인한다. `python scripts/split-doc.py SPEC.md --out spec` |
 
