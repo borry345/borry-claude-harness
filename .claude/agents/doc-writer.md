@@ -1,7 +1,7 @@
 ---
 name: doc-writer
 description: Writes and formats project documentation — specs, decision logs, task write-ups, agent handoff notes — in Markdown, from information already gathered by the caller. Use whenever a summary or set of findings needs to become a clean, consistent markdown document. Does NOT explore the codebase, run commands, or research anything itself — the caller must supply the content.
-tools: Read, Edit, Write
+tools: Read, Edit, Write, mcp__open-items__open_items
 model: haiku
 omitClaudeMd: true
 ---

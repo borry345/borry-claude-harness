@@ -28,12 +28,10 @@ import {
   removeExact,
   changesLine,
   GATE_DENY,
+  GATE_DENY_AGENT,
+  TASK_DENY,
   hasOpenStep,
   isGated,
-  mirrorAdd,
-  mirrorDone,
-  mirrorRemove,
-  mirrorTodos,
   FOLD_KEY,
   paneLines,
   pathKey,
@@ -355,31 +353,6 @@ test('the changes line names each kind, caps names, and an undo cancels the chec
   expect(changesLine([{ kind: 'answered', text: 'A?' }])).toBe('사용자가 직접 결정 대기에서 지움: A?')
 })
 
-test('the task mirror adds, marks done and removes only its own steps', async () => {
-  const hand = base() // 요리하기 (3 children), 컴퓨터로 놀기, 마무리 숙제하기 (2 children)
-  // add: new step at the end; an existing text (any depth) is left alone and not ours
-  const a = mirrorAdd(hand, '테스트 돌리기')
-  expect(a.isOwn).toBe(true)
-  expect(a.doc.plan.map(n => n.text)).toEqual(['요리하기', '컴퓨터로 놀기', '마무리 숙제하기', '테스트 돌리기'])
-  expect(mirrorAdd(hand, '컴퓨터로 놀기')).toEqual({ doc: hand, isOwn: false })
-  expect(mirrorAdd(hand, '수학')).toEqual({ doc: hand, isOwn: false })
-  // done
-  expect(mirrorDone(a.doc, '테스트 돌리기').plan[3]?.isDone).toBe(true)
-  expect(mirrorDone(hand, '없는 일')).toBe(hand)
-  // remove: ours goes, order of the rest kept; a step with substeps stays
-  expect(mirrorRemove(a.doc, '테스트 돌리기').plan.map(n => n.text)).toEqual(['요리하기', '컴퓨터로 놀기', '마무리 숙제하기'])
-  expect(mirrorRemove(hand, '요리하기')).toBe(hand)
-  // todos: add missing, done when completed, no replace
-  const t = mirrorTodos(hand, [
-    { content: '컴퓨터로 놀기', status: 'completed' },
-    { content: '새 할 일', status: 'pending' },
-  ])
-  expect(t.plan.map(n => n.text)).toEqual(['요리하기', '컴퓨터로 놀기', '마무리 숙제하기', '새 할 일'])
-  expect(t.plan[1]?.isDone).toBe(true)
-  expect(t.plan[0]).toEqual(hand.plan[0])
-  expect(mirrorTodos(t, []).plan).toEqual(t.plan)
-})
-
 test('an open step is what opens the gate', async () => {
   expect(hasOpenStep(emptyDoc())).toBe(false)
   expect(hasOpenStep(base())).toBe(true)
@@ -387,6 +360,10 @@ test('an open step is what opens the gate', async () => {
   expect(hasOpenStep(markDone(base(), '1 3').doc)).toBe(true) // 2 is still open
   expect(hasOpenStep({ ...emptyDoc(), decisions: ['A?'], deferred: ['x'], focus: 'f' })).toBe(false) // only plan steps count
   expect(GATE_DENY.length).toBeLessThan(120)
+  expect(GATE_DENY_AGENT.length).toBeLessThan(200)
+  expect(TASK_DENY.length).toBeLessThan(120)
+  expect(GATE_DENY_AGENT).toBe('이 에이전트의 계획에 열린 단계가 없으면 Edit·Write·NotebookEdit는 거부됩니다. open_items의 plan(또는 add)으로 할 일을 올리면 열립니다. open_items 도구가 없으면 쓸 수 없다고 호출자에게 보고합니다.')
+  expect(TASK_DENY).toBe('TaskCreate·TaskUpdate·TodoWrite는 이 환경에서 거부됩니다. 할 일은 open_items의 plan·add·done으로 적습니다.')
 })
 
 test('which paths the gate covers: inside the root only, never OPEN_ITEMS, Windows-safe', async () => {

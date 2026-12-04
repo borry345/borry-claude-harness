@@ -1,7 +1,7 @@
 ---
 name: implementer
 description: Writes or changes code, tests and static pages exactly as a PM dispatch brief says — the files it owns, its scratch directory, the interface contract, how to verify and what to report. Use for any implementation, bug fix, test-writing or mock-up job the PM hands out. Does NOT integrate other implementers' work (team-lead), does NOT decide that its own work is verified (tester), does NOT choose scope or interfaces, and does NOT commit, tag, push or install packages.
-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, mcp__open-items__open_items
 model: opus
 omitClaudeMd: true
 skills: coding-guide

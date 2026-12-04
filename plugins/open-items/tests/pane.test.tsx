@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import { markDone, setPlan, emptyDoc, paneLines, parse, parseHistory, pathKey, serialise, GATE_DENY } from '../hooks/store'
+import { markDone, setPlan, emptyDoc, paneLines, parse, parseHistory, pathKey, serialise, GATE_DENY, GATE_DENY_AGENT, TASK_DENY } from '../hooks/store'
 import type { Doc } from '../hooks/store'
 
 const PANE = {
@@ -225,54 +225,19 @@ test('pressing a decision or a deferred row removes it and reports it', async ($
   expect(r.context).toContain('사용자가 직접 결정 대기에서 지움: A로 갈까요? / 사용자가 직접 미룬 일에서 지움: 린트')
 })
 
-// The engine under the tools: the answers TaskCreate, TaskUpdate, TodoWrite and AskUserQuestion get.
+// The engine under the tools: the answer AskUserQuestion gets.
 function tools(on: unknown) {
   const o = on as (e: string, h: (...a: any[]) => unknown) => void
-  let n = 0
   o('tool.call', (_: unknown, e: Record<string, any>) => ({
     result:
-      e.tool === 'TaskCreate'
-        ? { task: { id: `t${++n}`, subject: e.subject } }
-        : e.tool === 'TaskUpdate'
-          ? { success: true, taskId: e.taskId, updatedFields: ['status'] }
-          : e.tool === 'TodoWrite'
-            ? { oldTodos: [], newTodos: e.todos }
-            : e.tool === 'AskUserQuestion'
-              ? { answers: Object.fromEntries((e.questions ?? []).map((q: { question: string }) => [q.question, '예, 푸시 뒤'])) }
-              : {},
+      e.tool === 'AskUserQuestion'
+        ? { answers: Object.fromEntries((e.questions ?? []).map((q: { question: string }) => [q.question, '예, 푸시 뒤'])) }
+        : {},
   }))
 }
 
-test('built-in tasks are mirrored into the plan', async ($, on) => {
-  const w = world(on, setPlan(emptyDoc(), OUTLINE))
-  tools(on)
-  const create = (subject: string) => $.tool.call({ tool: 'TaskCreate', subject, description: '' } as never)
-  await create('테스트 돌리기') // t1
-  await create('컴퓨터로 놀기') // t2: already a step, not ours
-  expect(w.file().plan.map(n => n.text)).toEqual(['요리하기', '컴퓨터로 놀기', '마무리 숙제하기', '테스트 돌리기'])
-  await $.tool.call({ tool: 'TaskUpdate', taskId: 't1', status: 'completed' } as never)
-  expect(w.file().plan[3]?.isDone).toBe(true)
-  await $.tool.call({ tool: 'TaskUpdate', taskId: 't2', status: 'deleted' } as never)
-  expect(w.file().plan.map(n => n.text)).toContain('컴퓨터로 놀기') // not created by the mirror
-  await create('임시 일') // t3
-  await $.tool.call({ tool: 'TaskUpdate', taskId: 't3', status: 'deleted' } as never)
-  expect(w.file().plan.map(n => n.text)).toEqual(['요리하기', '컴퓨터로 놀기', '마무리 숙제하기', '테스트 돌리기'])
-  await $.tool.call({ tool: 'TaskUpdate', taskId: 'unknown', status: 'completed' } as never)
-  await $.tool.call({ tool: 'TodoWrite', todos: [{ content: '할 일 하나', status: 'completed', activeForm: '' }, { content: '요리하기', status: 'pending', activeForm: '' }] } as never)
-  const plan = w.file().plan
-  expect(plan.map(n => n.text)).toEqual(['요리하기', '컴퓨터로 놀기', '마무리 숙제하기', '테스트 돌리기', '할 일 하나'])
-  expect(plan[4]?.isDone).toBe(true)
-  expect(plan[0]?.children.length).toBe(3)
-})
-
-test('a task call from a subagent is not mirrored', async ($, on) => {
-  const w = world(on, emptyDoc())
-  tools(on)
-  await $.tool.call({ tool: 'TaskCreate', subject: '서브 일', description: '', agentId: 'sub1' } as never)
-  expect(w.file().plan).toEqual([])
-})
-
-// The plan gate: Edit, Write, NotebookEdit and Agent are refused while no step is open.
+// The plan gate: Edit, Write, NotebookEdit and Agent are refused while no step is open
+// (a subagent: Edit, Write and NotebookEdit, by its own list).
 const callTool = ($: Engine, input: Record<string, unknown>) => $.tool.call(input as never)
 
 // The fake session's root is /proj.
@@ -304,11 +269,9 @@ test('with an open step the call goes through; with every step done it is refuse
   expect((await edit($, p)).deny).toBe(GATE_DENY)
 })
 
-test('a subagent, a path outside the root and the OPEN_ITEMS folder are never gated', async ($, on) => {
+test('a path outside the root and the OPEN_ITEMS folder are never gated', async ($, on) => {
   world(on, emptyDoc())
   tools(on)
-  expect((await edit($, await inside($, 'src/a.ts'), { agentId: 'sub1' })).deny).toBeUndefined()
-  expect((await callTool($, { tool: 'Agent', description: 'd', prompt: 'p', agentId: 'sub1' })).deny).toBeUndefined()
   expect((await edit($, '/somewhere/else/temp.txt')).deny).toBeUndefined()
   expect((await edit($, 'C:\\Users\\x\\AppData\\Local\\Temp\\t.txt')).deny).toBeUndefined()
   expect((await edit($, await inside($, 'OPEN_ITEMS/2026-11-23-abcdef12.md'))).deny).toBeUndefined()
@@ -319,15 +282,6 @@ test('an unreadable list never locks the session (fails open)', async ($, on) =>
   tools(on)
   w.breakRead()
   expect((await edit($, await inside($, 'src/a.ts'))).deny).toBeUndefined()
-})
-
-test('a task mirrored by TaskCreate opens the gate', async ($, on) => {
-  world(on, emptyDoc())
-  tools(on)
-  const p = await inside($, 'src/a.ts')
-  expect((await edit($, p)).deny).toBe(GATE_DENY)
-  await callTool($, { tool: 'TaskCreate', subject: '테스트 돌리기', description: '' })
-  expect((await edit($, p)).deny).toBeUndefined()
 })
 
 // Pressing a mark twice: the row must still be there after the first press, and the second
@@ -430,6 +384,102 @@ test('a subagent call never touches the main list; it gets its own file, lazily'
   await call($, { done: '1.1' })
   expect(w.file().plan[0]?.children[0]?.isDone).toBe(true)
   expect(w.has(AGENT_FILE('ag1'))).toBe(true)
+})
+
+// The plan gate for a subagent: Edit, Write and NotebookEdit by the agent's own list.
+const agentWrites = (agentId: string, path = '/proj/src/a.ts'): Record<string, unknown>[] => [
+  { tool: 'Edit', file_path: path, old_string: 'a', new_string: 'b', agentId },
+  { tool: 'Write', file_path: path, content: 'x', agentId },
+  { tool: 'NotebookEdit', notebook_path: path, new_source: 'x', agentId },
+]
+const denies = async ($: Engine, calls: Record<string, unknown>[]): Promise<unknown[]> => {
+  const out: unknown[] = []
+  for (const c of calls) out.push((await callTool($, c)).deny)
+  return out
+}
+const all = (deny: unknown): unknown[] => [deny, deny, deny]
+
+test('a subagent with no list, an empty list or only finished steps is refused Edit, Write and NotebookEdit; nothing is created', async ($, on) => {
+  const w = agentsWorld(on, setPlan(emptyDoc(), OUTLINE)) // the PM has open steps: no help to an agent
+  tools(on)
+  expect(await denies($, agentWrites('ag1'))).toEqual(all(GATE_DENY_AGENT))
+  expect(w.has(AGENT_FILE('ag1'))).toBe(false) // the gate only reads
+  w.put(AGENT_FILE('ag2'), '')
+  expect(await denies($, agentWrites('ag2'))).toEqual(all(GATE_DENY_AGENT))
+  expect(w.text(AGENT_FILE('ag2'))).toBe('')
+  await agentCall($, 'ag3', { plan: '가\n나', done: '1 2' })
+  expect(await denies($, agentWrites('ag3'))).toEqual(all(GATE_DENY_AGENT))
+})
+
+test('a subagent with an open step in its own list goes through; finishing the last step closes it again', async ($, on) => {
+  agentsWorld(on, emptyDoc())
+  tools(on)
+  expect(await denies($, agentWrites('ag1'))).toEqual(all(GATE_DENY_AGENT))
+  await agentCall($, 'ag1', { plan: '자료 찾기\n요약 쓰기' })
+  expect(await denies($, agentWrites('ag1'))).toEqual(all(undefined))
+  await agentCall($, 'ag1', { done: '1' })
+  expect(await denies($, agentWrites('ag1'))).toEqual(all(undefined))
+  await agentCall($, 'ag1', { done: '2' })
+  expect(await denies($, agentWrites('ag1'))).toEqual(all(GATE_DENY_AGENT))
+  await agentCall($, 'ag1', { add: '다시' })
+  expect(await denies($, agentWrites('ag1'))).toEqual(all(undefined))
+})
+
+test('plans do not open each other: agent A, agent B and the main thread are gated by their own lists', async ($, on) => {
+  const w = agentsWorld(on, emptyDoc())
+  tools(on)
+  await agentCall($, 'ag1', { plan: '가' })
+  expect(await denies($, agentWrites('ag1'))).toEqual(all(undefined))
+  expect(await denies($, agentWrites('ag2'))).toEqual(all(GATE_DENY_AGENT)) // another agent
+  expect((await edit($, '/proj/src/a.ts')).deny).toBe(GATE_DENY) // the main thread, its list is empty
+  expect(w.file().plan).toEqual([])
+  // the other way: the main thread's open step does not open an agent
+  await call($, { plan: '메인 일' })
+  expect((await edit($, '/proj/src/a.ts')).deny).toBeUndefined()
+  expect(await denies($, agentWrites('ag2'))).toEqual(all(GATE_DENY_AGENT))
+  // and finishing the agent's steps does not close the main thread
+  await agentCall($, 'ag1', { done: '1' })
+  expect(await denies($, agentWrites('ag1'))).toEqual(all(GATE_DENY_AGENT))
+  expect((await edit($, '/proj/src/a.ts')).deny).toBeUndefined()
+})
+
+test('for a subagent: outside the root and OPEN_ITEMS/ are free, .scratch/ is gated, an Agent call goes through', async ($, on) => {
+  const w = agentsWorld(on, emptyDoc())
+  tools(on)
+  expect(await denies($, agentWrites('ag1', '/somewhere/else/temp.txt'))).toEqual(all(undefined))
+  expect(await denies($, agentWrites('ag1', 'C:\\Users\\x\\AppData\\Local\\Temp\\t.txt'))).toEqual(all(undefined))
+  expect(await denies($, agentWrites('ag1', '/proj/OPEN_ITEMS/agents/abcdef12-ag1.md'))).toEqual(all(undefined))
+  expect(await denies($, agentWrites('ag1', '/proj/.scratch/t.txt'))).toEqual(all(GATE_DENY_AGENT))
+  expect(await denies($, agentWrites('ag1', '.scratch/t.txt'))).toEqual(all(GATE_DENY_AGENT))
+  expect((await callTool($, { tool: 'Agent', description: 'd', prompt: 'p', agentId: 'ag1' })).deny).toBeUndefined()
+  expect((await callTool($, { tool: 'Agent', description: 'd', prompt: 'p' })).deny).toBe(GATE_DENY) // the main thread is still gated
+  expect(w.has(AGENT_FILE('ag1'))).toBe(false)
+})
+
+test('a subagent whose list cannot be read is let through (fails open)', async ($, on) => {
+  const w = agentsWorld(on, emptyDoc())
+  tools(on)
+  w.put(AGENT_FILE('ag1'), serialise(emptyDoc(), '\n')) // readable, this would be a refusal
+  expect(await denies($, agentWrites('ag1'))).toEqual(all(GATE_DENY_AGENT))
+  w.breakRead()
+  expect(await denies($, agentWrites('ag1'))).toEqual(all(undefined))
+})
+
+test('a built-in task tool is refused with the same words for the main thread and a subagent; no list changes', async ($, on) => {
+  const w = agentsWorld(on, setPlan(emptyDoc(), OUTLINE))
+  tools(on)
+  const before = w.raw()
+  const calls: Record<string, unknown>[] = [
+    { tool: 'TaskCreate', subject: '테스트 돌리기', description: '' },
+    { tool: 'TaskUpdate', taskId: 't1', status: 'completed' },
+    { tool: 'TodoWrite', todos: [{ content: '할 일', status: 'pending', activeForm: '' }] },
+  ]
+  for (const c of calls) {
+    expect((await callTool($, c)).deny).toBe(TASK_DENY)
+    expect((await callTool($, { ...c, agentId: 'ag1' })).deny).toBe(TASK_DENY)
+  }
+  expect(w.raw()).toBe(before)
+  expect(w.has(AGENT_FILE('ag1'))).toBe(false)
 })
 
 test('two agents keep two lists; adopt is refused for an agent', async ($, on) => {

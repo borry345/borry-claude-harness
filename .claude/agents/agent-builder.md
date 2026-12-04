@@ -1,7 +1,7 @@
 ---
 name: agent-builder
 description: Creates or edits subagent definition files under .claude/agents/*.md, given a role description from the PM (name, responsibility, scope boundaries). Use when a new specialized subagent needs to be defined, or an existing one's tool grants/scope need updating. Does NOT explore the codebase, write project code, or gather requirements on its own — the caller must supply the role spec.
-tools: Read, Edit, Write, Glob
+tools: Read, Edit, Write, Glob, mcp__open-items__open_items
 model: sonnet
 omitClaudeMd: true
 ---
@@ -70,6 +70,7 @@ After writing the file, report back in 3 lines max:
 - When scoping tools for a NEW agent: an agent that modifies existing files needs `Edit`. Grant
   `Write` only when it must create new files. `Write` on an existing file is a full overwrite, so it
   is the more dangerous of the two grants.
+- An agent granted `Edit` or `Write` also gets `mcp__open-items__open_items`: the open-items plugin refuses an agent's write calls until that agent has an open step in its own list.
 - Frontmatter is enforced when the PM calls the agent by name: `tools:` limits its tools (measured
   2026-10-15), `omitClaudeMd: true` keeps `CLAUDE.md` out of its context, `model:` is its default
   model. Every agent needs a definition because calls to `general-purpose` and `claude` are denied

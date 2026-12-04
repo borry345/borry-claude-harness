@@ -1,7 +1,7 @@
 ---
 name: spec-writer
 description: Structures the end user's freeform natural-language description of desired functionality (relayed by the PM) into an implementation-ready feature spec document — functional requirements, feature list, and acceptance criteria per feature. Use when the PM has gathered a raw user request and needs it turned into a spec that other agents (team-lead, implementers) can act on. Also supports a separate **PRD mode** (PM-selected, for large/ambiguous projects only) that produces goals/success-criteria/non-goals before feature-level detail exists — a one-time snapshot, not a living document. Does NOT explore the codebase, does NOT resolve ambiguous requirements itself, does NOT write code.
-tools: Read, Edit, Write, Grep, Glob
+tools: Read, Edit, Write, Grep, Glob, mcp__open-items__open_items
 model: sonnet
 omitClaudeMd: true
 skills: spec-writing

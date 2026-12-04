@@ -640,61 +640,20 @@ export function reminder(doc: Doc): string | null {
 
 const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
 
-// ------------------------------------------------- mirror of the built-in task list
-
-// First node with this text, depth first.
-function findByText(plan: Node[], text: string): { list: Node[]; index: number } | undefined {
-  for (let i = 0; i < plan.length; i++) {
-    const n = plan[i] as Node
-    if (n.text === text) return { list: plan, index: i }
-    const hit = findByText(n.children, text)
-    if (hit) return hit
-  }
-  return undefined
-}
-
-// A task appears as a top-level step unless a step with that text exists (then it is not ours).
-export function mirrorAdd(doc: Doc, subject: string): { doc: Doc; isOwn: boolean } {
-  const text = oneLine(subject)
-  if (text === '' || findByText(doc.plan, text)) return { doc, isOwn: false }
-  return { doc: { ...doc, plan: norm([...cloneTree(doc.plan), { text, isDone: false, children: [] }]) }, isOwn: true }
-}
-
-// A completed task marks the matching step (and its substeps) done.
-export function mirrorDone(doc: Doc, text: string): Doc {
-  const plan = cloneTree(doc.plan)
-  const at = findByText(plan, text)
-  if (!at) return doc
-  at.list[at.index] = setAllTo(at.list[at.index] as Node, true)
-  return { ...doc, plan: norm(plan) }
-}
-
-// A deleted task removes only a step this mirror created and nobody added substeps to.
-export function mirrorRemove(doc: Doc, text: string): Doc {
-  const plan = cloneTree(doc.plan)
-  const at = findByText(plan, text)
-  if (!at || (at.list[at.index] as Node).children.length > 0) return doc
-  at.list.splice(at.index, 1)
-  return { ...doc, plan: norm(plan) }
-}
-
-// TodoWrite: each item is added if missing and marked done if completed; never a replace.
-export function mirrorTodos(doc: Doc, todos: readonly { content: string; status: string }[]): Doc {
-  let d = doc
-  for (const t of todos) {
-    d = mirrorAdd(d, t.content).doc
-    if (t.status === 'completed') d = mirrorDone(d, oneLine(t.content))
-  }
-  return d
-}
-
 // ------------------------------------------------------------- plan gate
 
 // Whether the plan still has an unfinished step (an empty plan or all leaves done: no).
 export const hasOpenStep = (d: Doc): boolean => current(d) !== undefined
 
-// What the model reads when an edit or an agent call is refused.
+// What the model reads when an edit or an agent call is refused (main thread: its own plan).
 export const GATE_DENY = '계획에 열린 단계가 없습니다. 먼저 open_items의 plan(또는 add)으로 지금 할 일을 올린 뒤 다시 시도하세요.'
+
+// The same for a subagent's write call: its own list has no open step.
+export const GATE_DENY_AGENT =
+  '이 에이전트의 계획에 열린 단계가 없으면 Edit·Write·NotebookEdit는 거부됩니다. open_items의 plan(또는 add)으로 할 일을 올리면 열립니다. open_items 도구가 없으면 쓸 수 없다고 호출자에게 보고합니다.'
+
+// What TaskCreate, TaskUpdate and TodoWrite get, from the main thread and from subagents.
+export const TASK_DENY = 'TaskCreate·TaskUpdate·TodoWrite는 이 환경에서 거부됩니다. 할 일은 open_items의 plan·add·done으로 적습니다.'
 
 // Slash-separated, `.` and `..` resolved, no trailing slash; case folded when the path
 // carries a drive letter (Windows paths compare without case).

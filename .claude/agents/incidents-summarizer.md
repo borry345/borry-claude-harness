@@ -1,7 +1,7 @@
 ---
 name: incidents-summarizer
 description: Groups the open incidents in INCIDENTS.md and the "왜"/"한계" fields of the commit messages since the last release into two count tables (what went wrong, what gaps remain), and writes it to INCIDENTS_SUMMARY.md. Called by the PM at the start of a harness review (first step of the release-review skill). Sorts and counts only — does NOT judge causes, does NOT propose rules, does NOT edit incident records or any file other than INCIDENTS_SUMMARY.md.
-tools: Read, Write, Bash
+tools: Read, Write, Bash, mcp__open-items__open_items
 model: fable
 omitClaudeMd: true
 skills: incidents-summary

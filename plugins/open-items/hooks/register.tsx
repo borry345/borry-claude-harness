@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { OpenItemsAgents, OpenItemsChange, OpenItemsCheck, OpenItemsMirror, OpenItemsPane, OpenItemsTree, OpenItemsView } from '../types/index'
+import type { OpenItemsAgents, OpenItemsChange, OpenItemsCheck, OpenItemsPane, OpenItemsTree, OpenItemsView } from '../types/index'
 import {
   addDecision,
   agentFileName,
@@ -23,6 +23,7 @@ import {
   FOLD_KEY,
   formatList,
   GATE_DENY,
+  GATE_DENY_AGENT,
   hasOpenStep,
   hintLine,
   historyLine,
@@ -47,10 +48,6 @@ import {
   isEmpty,
   isWrite,
   mergeHistoryFile,
-  mirrorAdd,
-  mirrorDone,
-  mirrorRemove,
-  mirrorTodos,
   LEGACY_STEM,
   oneLine,
   paneLines,
@@ -73,6 +70,7 @@ import {
   stampOf,
   stemOf,
   summary,
+  TASK_DENY,
 } from './store'
 import type { Change, Doc, Eol, HistoryEntry, Input, OtherList } from './store'
 
@@ -96,13 +94,14 @@ const tree = atom({ plugin: 'open-items', key: 'tree' } as const, { open: {} } a
 // What the person changed by hand since the last prompt; the next reminder names it, then it clears.
 const changes = atom({ plugin: 'open-items', key: 'changes' } as const, [] as OpenItemsChange[])
 
-// Why a call is refused, or null to let it run. Only the main thread is gated; any read
-// error lets the call through, so a broken list file can never lock the session.
+// Why a call is refused, or null to let it run. The main thread is gated by the plan, a subagent's
+// write call by that agent's own list (read only: a missing file is an empty list and is not created).
+// Any read error lets the call through, so a broken list file can never lock the session.
 async function gateDeny($: Ctx, agentId: string | undefined, path: string | undefined): Promise<string | null> {
-  if (agentId !== undefined) return null
   try {
-    const cur = await load($)
-    return isGated(path, cur.root) && !hasOpenStep(cur.doc) ? GATE_DENY : null
+    const cur = await load($, agentId)
+    if (!isGated(path, cur.root) || hasOpenStep(cur.doc)) return null
+    return agentId === undefined ? GATE_DENY : GATE_DENY_AGENT
   } catch (err) {
     $.ui.log(`open-items: gate skipped: ${String(err)}`, { to: 'debug' })
     return null
@@ -118,12 +117,9 @@ const clearReports = ($: Ctx): Promise<unknown> => update($, check, c => (report
 // Subagents of this session: label (from agent.spawn) and the list they keep, for the pane.
 const agents = atom({ plugin: 'open-items', key: 'agents' } as const, {} as OpenItemsAgents)
 
-// Built-in task id -> the plan step mirrored from it.
-const mirror = atom({ plugin: 'open-items', key: 'mirror' } as const, { tasks: {} } as OpenItemsMirror)
-
 const DESCRIPTION = [
   '필드 여러 개를 한 호출에. adopt=이전 목록 id. plan=2칸 들여쓴 개요(글머리표 없이: 앞의 -·+·*는 글자), add="1: 항목"(1번 아래). 번호(공백 구분): done=끝낸 단계, remove=계획에서 뺄 단계, answered=답 받은 결정("1: 답"), undefer=미룬 일에서 뺄 것. defer=미룬 일 추가, show=전체.',
-  '열린 단계가 없으면 Edit·Write·NotebookEdit·Agent는 거부됨. 여러 단계 일은 plan, 끝날 때마다 같은 턴에 done. 글로 사용자에게 물으면 ask, 답 받으면 answered(무응답≠동의). 딴 이야기 전 focus에 하던 일 기록, 끝나면 복귀.',
+  '열린 단계가 없으면 Edit·Write·NotebookEdit·Agent는 거부됨. TaskCreate·TaskUpdate·TodoWrite도 거부됨. 여러 단계 일은 plan, 끝날 때마다 같은 턴에 done. 글로 사용자에게 물으면 ask, 답 받으면 answered(무응답≠동의). 딴 이야기 전 focus에 하던 일 기록, 끝나면 복귀.',
 ].join('\n')
 
 const SCHEMA = {
@@ -579,7 +575,8 @@ ${await openPane($)}` }
     return next(notes.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...notes] })
   })
 
-  // Plan gate: no edit or agent call while the plan has no open step.
+  // Plan gate: no edit while the plan has no open step (a subagent: its own list); no agent call
+  // from the main thread while its plan has none.
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
     const deny = await gateDeny($, e.agentId, e.file_path)
     return deny === null ? next(e) : { deny }
@@ -593,59 +590,16 @@ ${await openPane($)}` }
     return deny === null ? next(e) : { deny }
   })
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
-    const deny = await gateDeny($, e.agentId, undefined)
+    if (e.agentId !== undefined) return next(e)
+    const deny = await gateDeny($, undefined, undefined)
     return deny === null ? next(e) : { deny }
   })
 
-  // Mirror of the built-in task list into the plan: add, mark done, remove only what we added.
-  // Main thread only, after the call succeeded; the model's own steps are never touched.
-  on('tool.call', { tool: 'TaskCreate' }, async ($, e, next) => {
-    const ran = await next(e)
-    if (e.agentId !== undefined || ran.deny !== undefined || ran.isError === true) return ran
-    try {
-      const id = (ran.result as { task?: { id?: string } } | undefined)?.task?.id
-      const r = await mutate($, d => {
-        const a = mirrorAdd(d, e.subject)
-        return { doc: a.doc, out: a.isOwn }
-      })
-      if (id !== undefined) await update($, mirror, m => ({ tasks: { ...m.tasks, [id]: { text: oneLine(e.subject), isOwn: r } } }))
-    } catch (err) {
-      $.ui.log(`open-items: task mirror failed: ${String(err)}`, { to: 'debug' })
-    }
-    return ran
-  })
-
-  on('tool.call', { tool: 'TaskUpdate' }, async ($, e, next) => {
-    const ran = await next(e)
-    if (e.agentId !== undefined || ran.deny !== undefined || ran.isError === true) return ran
-    if ((ran.result as { success?: boolean } | undefined)?.success !== true) return ran
-    try {
-      const task = (await read($, mirror)).tasks[e.taskId]
-      if (task === undefined) return ran
-      if (e.status === 'completed') await mutate($, d => ({ doc: mirrorDone(d, task.text), out: null }))
-      if (e.status === 'deleted') {
-        if (task.isOwn) await mutate($, d => ({ doc: mirrorRemove(d, task.text), out: null }))
-        await update($, mirror, m => {
-          const { [e.taskId]: _gone, ...rest } = m.tasks
-          return { tasks: rest }
-        })
-      }
-    } catch (err) {
-      $.ui.log(`open-items: task mirror failed: ${String(err)}`, { to: 'debug' })
-    }
-    return ran
-  })
-
-  on('tool.call', { tool: 'TodoWrite' }, async ($, e, next) => {
-    const ran = await next(e)
-    if (e.agentId !== undefined || ran.deny !== undefined || ran.isError === true) return ran
-    try {
-      await mutate($, d => ({ doc: mirrorTodos(d, e.todos), out: null }))
-    } catch (err) {
-      $.ui.log(`open-items: todo mirror failed: ${String(err)}`, { to: 'debug' })
-    }
-    return ran
-  })
+  // The built-in task tools are refused everywhere (main thread and subagents); the list is open_items.
+  // No next(): the tool does not run.
+  on('tool.call', { tool: 'TaskCreate' }, async () => ({ deny: TASK_DENY }))
+  on('tool.call', { tool: 'TaskUpdate' }, async () => ({ deny: TASK_DENY }))
+  on('tool.call', { tool: 'TodoWrite' }, async () => ({ deny: TASK_DENY }))
 
   // A subagent's label for the pane: its description (else its type), known once it started.
   on('agent.spawn', async ($, e, next) => {
