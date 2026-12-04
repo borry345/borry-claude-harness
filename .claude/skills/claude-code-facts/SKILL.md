@@ -61,6 +61,7 @@ description: Claude Code 동작에 대한 실측·공식 문서 확인 기록. �
 - **`deny`의 `Read`/`Edit` 규칙은 Bash 파일 명령에도 적용된다**(공식 permissions, 2026-10-16). 빌트인 파일 도구뿐 아니라 Claude Code가 인식하는 명령(`cat`, `head`, `tail`, `sed`, `tee`)과 리다이렉션 대상(`> file`, `< file`)을 덮는다. 빈틈은 둘이다: 파일명을 적지 않는 명령(`grep -r pattern .`), 파일을 직접 여는 하위 프로세스(Python·Node 스크립트). `scripts/incidents.py`가 뒤의 것에 해당한다. 모든 프로세스를 막는 수단은 공식 sandbox다("For OS-level enforcement that blocks all processes from accessing a path, enable the sandbox"). 훅은 Claude의 도구 경로만 막는다.
 - **경로 패턴은 베어 파일명으로 쓴다**(2026-10-16). `Read(./.env)`는 그 위치 하나만 막는다. "`Read(.env)` and `Read(**/.env)` are equivalent"(깊이 무관)이므로 시크릿 차단은 `Read(**/.env)` 형태로 쓴다.
 - **`Write(경로)` 규칙은 조회되지 않는다**(2026-10-16). 파일 권한 검사는 `Edit(경로)`와 `Read(경로)`만 본다. `Write(...)`·`NotebookEdit(...)`·`Glob(...)` 경로 규칙은 "accepts the rule but never consults it, and warns at startup"이다. 쓰기를 막으려면 `Edit(경로)`로 쓴다(그 규칙이 `Write` 도구까지 덮는다). `NotebookEdit`은 `Read` deny로 덮이지 않으므로 `.ipynb`에는 별도 `Edit` 규칙이 필요하다.
+- **승인 규칙(`permissions.ask`)에 걸린 편집은 호출마다 승인 창이 뜨고, 승인한 것만 반영된다**(사용자 화면 확인 2026-11-27, 대화형). 그 창에는 "이 세션 동안 허용" 선택지가 없다.
 
 ## 환경
 
