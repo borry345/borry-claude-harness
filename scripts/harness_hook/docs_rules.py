@@ -15,14 +15,6 @@ PROTECTED_PATTERNS = (
 )
 
 
-# An interpreter running inline code (-c/-e/-Command) or a heredoc, or a shell with -c.
-INTERPRETER_PATTERNS = (
-    r"(?<![\w.-])(?:python3?|py|node|perl|ruby|powershell|pwsh)(?:\.exe)?\s+(?:[^\n;&|]*?\s)?-(?:c|e|command|encodedcommand)\b",
-    r"(?<![\w.-])(?:python3?|py|node|perl|ruby|powershell|pwsh)(?:\.exe)?\b[^\n;&|]*<<",
-    r"(?<![\w.-])(?:sh|bash)(?:\.exe)?\s+(?:-\w+\s+)*-c\b",
-)
-
-
 # Documents a subagent may not read (lowercase name -> rule id in logs/guard-blocks.tsv, which is also the message name); the PM may.
 # The old log is listed too (a subagent is blocked by the broad name match); the PM is blocked from it by reads_old_log below.
 HANDOFF_DOC = "handoff.md"

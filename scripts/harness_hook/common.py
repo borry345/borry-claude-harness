@@ -93,7 +93,6 @@ def clean(value, limit=200):
 
 
 def now():
-    import time
     return time.strftime("%Y-%m-%dT%H:%M:%S")
 
 
