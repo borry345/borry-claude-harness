@@ -15,6 +15,7 @@ The file-placement rules and the stale-reference checks (paths, skill and agent 
 copy list, names that moved to another file) apply only to the harness repository itself;
 in a project where the harness is installed they are skipped.
 """
+import ast
 import builtins
 import fnmatch
 import glob
@@ -458,6 +459,24 @@ def check_placement(skills):
 AGENT_DENY_RULES = ("Agent(general-purpose)", "Agent(claude)")
 
 
+HOOKS_FILE = "scripts/harness_hook/modes.py"
+
+
+def read_hook_modes():
+    """The mode names of HOOKS in scripts/harness_hook/modes.py, read as a literal (the hook code is parsed, never run); None when unreadable."""
+    try:
+        tree = ast.parse(read(HOOKS_FILE)[1])
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "HOOKS" for t in node.targets):
+                value = ast.literal_eval(node.value)
+                if isinstance(value, (tuple, list)) and value and all(isinstance(e, (tuple, list)) and len(e) == 2 and all(isinstance(x, str) and x for x in e) for e in value):
+                    return [e[1] for e in value]
+                return None
+    except (OSError, SyntaxError, ValueError):
+        pass
+    return None
+
+
 def check_hooks():
     """Every script a settings.json hook calls must exist, and the harness hooks must be wired up."""
     try:
@@ -483,9 +502,20 @@ def check_hooks():
             compile(read(part)[1], part, "exec")
         except SyntaxError as error:
             errors.append("%s:%s: 훅 부품 문법 오류 — %s" % (part, error.lineno, error.msg))
-    for mode in ("selfcheck", "md-guard", "secret-guard", "dispatch-check", "guard", "tool-failure"):
-        if not any("harness-hook.py" in c and (" " + mode) in c for c in commands):
-            errors.append(".claude/settings.json: `harness-hook.py %s` 훅이 연결돼 있지 않다" % mode)
+    hook_modes = read_hook_modes()
+    if hook_modes is None:
+        errors.append("%s: 훅 목록 HOOKS를 읽을 수 없다" % HOOKS_FILE)
+    else:
+        entry = read(HOOK_FILE)[1] if os.path.isfile(HOOK_FILE) else ""
+        readme = read("README.md")[1] if os.path.isfile("README.md") else ""
+        table_lines = [l for l in readme.splitlines() if l.lstrip().startswith("|")]
+        for mode in hook_modes:
+            if not any("harness-hook.py" in c and (" " + mode) in c for c in commands):
+                errors.append(".claude/settings.json: `harness-hook.py %s` 훅이 연결돼 있지 않다" % mode)
+            if not re.search(r"\bmode\s*==\s*[\"']%s[\"']" % re.escape(mode), entry):
+                errors.append("%s: 훅 목록의 `%s`를 고르는 분기가 없다" % (HOOK_FILE, mode))
+            if not any(c.strip() == "`%s`" % mode for l in table_lines for c in l.split("|")):  # a cell that is exactly the backticked mode
+                errors.append("README.md: 훅 표에 `%s` 행이 없다" % mode)
     permissions = settings.get("permissions")
     deny = permissions.get("deny") if isinstance(permissions, dict) else None
     for rule in AGENT_DENY_RULES:

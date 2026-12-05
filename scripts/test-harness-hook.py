@@ -413,6 +413,144 @@ def stale_ref_tests(repo):
     check("stale: where the harness is installed (no installer script) the new checks do not run", mine == [], str(mine))
 
 
+def hooks_list_tests(repo):
+    """The hook list HOOKS in scripts/harness_hook/modes.py is the one owner: the lint reads it (without running it) and checks the
+    settings.json wiring, the entrance file's branch and the README table row for every mode; selfcheck warns from the same list."""
+    ignore = shutil.ignore_patterns(".git", "__pycache__", "logs", ".scratch", "node_modules", "OPEN_ITEMS")
+    entry_rel, modes_rel = "scripts/harness-hook.py", "scripts/harness_hook/modes.py"
+    no_branch, no_row, no_list = "훅 목록의 `%s`를 고르는 분기가 없다", "훅 표에 `%s` 행이 없다", "scripts/harness_hook/modes.py: 훅 목록 HOOKS를 읽을 수 없다"
+
+    def lint(copy):
+        p = subprocess.run([sys.executable, os.path.join(copy, "scripts", "lint-harness.py"), copy], capture_output=True, cwd=copy)
+        out = p.stdout.decode("utf-8")
+        return [l.strip() for l in out.split("[BUDGET]")[0].splitlines()[1:] if l.strip()], p.stderr.decode("utf-8"), ("결과:" in out)
+
+    def edit(copy, rel, fn):
+        path = os.path.join(copy, rel)
+        with open(path, "rb") as f:
+            raw = f.read()
+        with open(path, "wb") as f:
+            f.write(fn(raw))
+
+    base = tempfile.mkdtemp(prefix="hookslist-")
+    try:
+        copy = os.path.join(base, "repo")
+
+        def fresh():
+            shutil.rmtree(copy, ignore_errors=True)
+            shutil.copytree(repo, copy, ignore=ignore)
+
+        fresh()
+        errs, err, done = lint(copy)
+        mine = [l for l in errs if "분기가 없다" in l or "훅 표에" in l or "HOOKS" in l or "훅이 연결돼 있지 않다" in l]
+        check("hooks list: the untouched harness has no hook-list error", mine == [] and done and err == "", str(mine) + err)
+
+        # the entrance file lost the branch of one mode
+        fresh()
+        edit(copy, entry_rel, lambda raw: raw.replace(b'mode == "tool-failure"', b'mode == "tool-fail"'))
+        errs, err, done = lint(copy)
+        check("hooks list: a mode without a branch in the entrance file is an error (exact message)",
+              "%s: %s" % (entry_rel, no_branch % "tool-failure") in errs, str(errs))
+        check("hooks list: the branch error names only the missing mode", sum("분기가 없다" in l for l in errs) == 1, str(errs))
+        # a mode name that only contains the missing one does not count as its branch
+        fresh()
+        edit(copy, entry_rel, lambda raw: raw.replace(b'mode == "guard"', b'mode == "guard-x"'))
+        errs, err, done = lint(copy)
+        check("hooks list: md-guard's branch does not stand in for guard's", "%s: %s" % (entry_rel, no_branch % "guard") in errs, str(errs))
+
+        # the README lost the table row(s) of one mode (line endings kept)
+        fresh()
+        edit(copy, "README.md", lambda raw: b"".join(l for l in raw.splitlines(keepends=True) if not (l.startswith(b"|") and b"`tool-failure`" in l)))
+        errs, err, done = lint(copy)
+        check("hooks list: a mode without a README table row is an error (exact message)", "README.md: %s" % (no_row % "tool-failure") in errs, str(errs))
+        check("hooks list: the row error names only the missing mode", sum("훅 표에" in l for l in errs) == 1, str(errs))
+        # the mode only in running text, not in a table row, is no row
+        fresh()
+        edit(copy, "README.md", lambda raw: b"".join(l.replace(b"`tool-failure`", b"tool-failure") if l.startswith(b"|") else l for l in raw.splitlines(keepends=True)) + b"\n`tool-failure` in a sentence.\n")
+        errs, err, done = lint(copy)
+        check("hooks list: a backticked mode outside a table line is not a row", "README.md: %s" % (no_row % "tool-failure") in errs, str(errs))
+
+        # only the real hook-table row of guard goes: other table rows still name `guard` inside a longer cell, which is no row
+        fresh()
+        edit(copy, "README.md", lambda raw: b"".join(l for l in raw.splitlines(keepends=True) if not (l.startswith(b"|") and any(c.strip() == b"`guard`" for c in l.split(b"|")))))
+        errs, err, done = lint(copy)
+        check("hooks list: removing only guard's real table row is an error although other rows mention `guard` in a longer cell",
+              "README.md: %s" % (no_row % "guard") in errs, str(errs))
+        # a table row naming the mode inside a longer cell is not its row
+        fresh()
+        edit(copy, "README.md", lambda raw: b"".join(l for l in raw.splitlines(keepends=True) if not (l.startswith(b"|") and b"`tool-failure`" in l)) + b"\n| other | uses `tool-failure` in a longer cell |\n")
+        errs, err, done = lint(copy)
+        check("hooks list: a mode in backticks inside a longer table cell is not its row", "README.md: %s" % (no_row % "tool-failure") in errs, str(errs))
+        # the exact cell may sit in any column and have spaces around it
+        fresh()
+        edit(copy, "README.md", lambda raw: b"".join(l for l in raw.splitlines(keepends=True) if not (l.startswith(b"|") and b"`tool-failure`" in l)) + b"\n|x|  `tool-failure`  |y|\n")
+        errs, err, done = lint(copy)
+        check("hooks list: an exact backticked cell with spaces around it is a row", not any("훅 표에" in l for l in errs), str(errs))
+
+        # an installed project (no installer script) has its own README: no hook-list check at all
+        fresh()
+        os.remove(os.path.join(copy, "scripts", "install-into-project.sh"))
+        edit(copy, "README.md", lambda raw: b"".join(l for l in raw.splitlines(keepends=True) if not (l.startswith(b"|") and b"`tool-failure`" in l)))
+        edit(copy, entry_rel, lambda raw: raw.replace(b'mode == "tool-failure"', b'mode == "tool-fail"'))
+        errs, err, done = lint(copy)
+        check("hooks list: an installed-project-shaped copy gets no row or branch error", not any("훅 표에" in l or "분기가 없다" in l for l in errs) and done and err == "", str(errs) + err)
+
+        # a new entry in HOOKS: the lint must report all three gaps (it reads HOOKS, not a list of its own)
+        fresh()
+        edit(copy, modes_rel, lambda raw: raw.replace(b"HOOKS = (", b'HOOKS = (("PreToolUse", "new-mode"), ', 1))
+        errs, err, done = lint(copy)
+        check("hooks list: a mode added to HOOKS is reported as not wired in settings.json", ".claude/settings.json: `harness-hook.py new-mode` 훅이 연결돼 있지 않다" in errs, str(errs))
+        check("hooks list: a mode added to HOOKS is reported as having no entrance branch", "%s: %s" % (entry_rel, no_branch % "new-mode") in errs, str(errs))
+        check("hooks list: a mode added to HOOKS is reported as having no README row", "README.md: %s" % (no_row % "new-mode") in errs, str(errs))
+
+        # HOOKS unreadable: one error, no crash, the three checks skipped
+        for label, fn in (("renamed", lambda raw: raw.replace(b"HOOKS = (", b"HOOKS_OLD = (", 1)),
+                          ("not a literal", lambda raw: raw.replace(b"HOOKS = (", b"HOOKS = (os.sep, ", 1)),
+                          ("not a tuple of pairs", lambda raw: raw.replace(b"HOOKS = (", b'HOOKS = ("lonely", ', 1)),
+                          ("module does not parse", lambda raw: raw + b"\ndef broken(:\n")):
+            fresh()
+            edit(copy, modes_rel, fn)
+            errs, err, done = lint(copy)
+            found = [l for l in errs if "HOOKS" in l and "읽을 수 없다" in l]
+            others = [l for l in errs if "훅이 연결돼 있지 않다" in l or "분기가 없다" in l or "훅 표에" in l]
+            check("hooks list: HOOKS %s gives the one error" % label, found == [no_list] and others == [], str(errs))
+            check("hooks list: HOOKS %s does not crash the lint" % label, done and "Traceback" not in err, err)
+        fresh()
+        os.remove(os.path.join(copy, "scripts", "harness_hook", "modes.py"))
+        errs, err, done = lint(copy)
+        check("hooks list: a missing modes.py gives the one error without a crash", [l for l in errs if "읽을 수 없다" in l and "HOOKS" in l] == [no_list] and done and "Traceback" not in err, str(errs) + err)
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+    # selfcheck warns from the same list: a mode added to HOOKS in a copy of the hook is missing from settings.json
+    sproj = tempfile.mkdtemp(prefix="hookslistproj-")
+    sconfig = tempfile.mkdtemp(prefix="hookslistconf-")
+    try:
+        os.makedirs(os.path.join(sproj, ".claude"))
+        os.makedirs(os.path.join(sproj, "scripts"))
+        shutil.copyfile(os.path.join(repo, ".claude", "settings.json"), os.path.join(sproj, ".claude", "settings.json"))
+        entry = os.path.join(sproj, "scripts", "harness-hook.py")
+        copy_hook(entry)
+        put_messages(sproj)
+
+        def selfcheck_lines():
+            env = dict(os.environ, CLAUDE_PROJECT_DIR=sproj, CLAUDE_CONFIG_DIR=sconfig)
+            p = subprocess.run([sys.executable, entry, "selfcheck"], input=b"{}", capture_output=True, env=env, cwd=sproj)
+            return p.returncode, [l for l in p.stdout.decode("utf-8").splitlines() if "훅 경고" in l], p.stderr.decode("utf-8")
+        code, lines, err = selfcheck_lines()
+        check("hooks list: selfcheck with the real list finds every hook wired", code == 0 and lines == [] and err == "", str(lines) + err)
+        edit_path = os.path.join(sproj, "scripts", "harness_hook", "modes.py")
+        with open(edit_path, "rb") as f:
+            raw = f.read()
+        with open(edit_path, "wb") as f:
+            f.write(raw.replace(b"HOOKS = (", b'HOOKS = (("PreToolUse", "new-mode"), ', 1))
+        code, lines, err = selfcheck_lines()
+        check("hooks list: selfcheck warns about a mode that only HOOKS knows", code == 0 and len(lines) == 1 and "new-mode" in lines[0] and "PreToolUse" in lines[0], str(lines) + err)
+    finally:
+        shutil.rmtree(sproj, ignore_errors=True)
+        shutil.rmtree(sconfig, ignore_errors=True)
+
+
 def main():
     sys.stdout.reconfigure(errors="replace")  # a failure line with Korean text must not crash a cp949 console
     project = tempfile.mkdtemp(prefix="hooktest-")
@@ -1747,6 +1885,7 @@ def main():
 
             # (아) lint's stale-reference checks (paths, skill and agent names, permission rules, installer list, moved names)
             stale_ref_tests(repo)
+            hooks_list_tests(repo)
         finally:
             shutil.rmtree(mproj, ignore_errors=True)
             shutil.rmtree(mconfig, ignore_errors=True)

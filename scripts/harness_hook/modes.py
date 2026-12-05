@@ -479,6 +479,30 @@ def handoff_notices(root, start_event):
 
 AGENT_DENY_RULES = ("Agent(general-purpose)", "Agent(claude)")
 
+# The hooks settings.json wires, as (event, mode): the one list. scripts/lint-harness.py reads it with ast.literal_eval (keep it a pure literal)
+# and checks that settings.json, the entrance file's branches and the README table each have every mode.
+HOOKS = (("SessionStart", "selfcheck"),
+         ("PreToolUse", "md-guard"),
+         ("PreToolUse", "secret-guard"),
+         ("PreToolUse", "dispatch-check"),
+         ("PreToolUse", "guard"),
+         ("PostToolUseFailure", "tool-failure"))
+
+
+def hook_label(mode):
+    """The feature that stays off while the hook is missing (the {label} of session-hook-missing); a mode without a text names itself."""
+    if mode == "md-guard":
+        return message("session-label-md-guard", notice=True)
+    if mode == "secret-guard":
+        return message("session-label-secret-guard", notice=True)
+    if mode == "dispatch-check":
+        return message("session-label-dispatch-check", notice=True)
+    if mode == "guard":
+        return message("session-label-guard", notice=True)
+    if mode == "tool-failure":
+        return message("session-label-tool-failure", notice=True)
+    return mode
+
 
 def selfcheck():
     """Print one line per problem; print nothing when the hooks are in place and the plugins are installed."""
@@ -492,14 +516,12 @@ def selfcheck():
     except (OSError, ValueError) as error:
         print(message("session-settings-unreadable", notice=True, error=error))
         hooks = None
-    for event, mode, label in (("PreToolUse", "md-guard", message("session-label-md-guard", notice=True)),
-                               ("PreToolUse", "secret-guard", message("session-label-secret-guard", notice=True)),
-                               ("PreToolUse", "dispatch-check", message("session-label-dispatch-check", notice=True)),
-                               ("PreToolUse", "guard", message("session-label-guard", notice=True)),
-                               ("PostToolUseFailure", "tool-failure", message("session-label-tool-failure", notice=True))) if hooks is not None else ():
+    for event, mode in HOOKS if hooks is not None else ():
+        if mode == "selfcheck":  # the session-start hook cannot warn about itself missing: it would not have run
+            continue
         commands = [h.get("command", "") for group in hooks.get(event, []) for h in group.get("hooks", [])]
         if not any("harness-hook.py" in c and c.split()[-1:] == [mode] for c in commands):
-            print(message("session-hook-missing", notice=True, event=event, mode=mode, label=label))
+            print(message("session-hook-missing", notice=True, event=event, mode=mode, label=hook_label(mode)))
     if hooks is not None:
         permissions = settings.get("permissions")
         deny = permissions.get("deny") if isinstance(permissions, dict) else None
