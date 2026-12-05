@@ -10,7 +10,7 @@
 #
 # - 이미 있는 파일은 덮어쓰지 않고 건너뛴다(--force를 주면 덮어씀).
 # - HANDOFF.md(인수인계 쪽지)는 --force를 줘도 이미 있으면 덮어쓰지 않는다. 프로젝트의 상태이기 때문이다.
-# - 프로젝트 전용 파일(INCIDENTS.md, SPEC.md 등)과 하네스 자체 이력(INCIDENTS.md, INCIDENTS_SUMMARY.md, RUN_LOG.md, .git)은 복사하지 않는다.
+# - 프로젝트 전용 파일(INCIDENTS.md, SPEC.md 등)과 하네스 자체 문서·이력(DESIGN_NOTES.md, INCIDENTS.md, INCIDENTS_SUMMARY.md, RUN_LOG.md, .git)은 복사하지 않는다.
 # - .claude/settings.json은 사용자가 이미 자기 설정을 갖고 있을 수 있으므로 --force 없이는 절대 덮어쓰지 않는다.
 # - plugins/(open-items)는 복사하지 않는다. open-items는 끝에서 `claude plugin install ... --scope local`로
 #   이 프로젝트에만 켠다(대상의 .claude/settings.local.json에 기록 — 커밋되지 않고 settings.json은 건드리지 않는다).
@@ -82,9 +82,7 @@ echo "대상  : $TARGET"
 echo
 
 # 루트 문서 (CLAUDE.md는 반드시 프로젝트 최상위 루트여야 자동 로드된다)
-for f in CLAUDE.md DESIGN_NOTES.md; do
-  copy_one "$f"
-done
+copy_one "CLAUDE.md"
 # PM의 규칙은 CLAUDE.md로 옮겼다. 이미 설치된 프로젝트에 옛 ORCHESTRATION.md가 남아 있으면 알린다.
 if [ -e "$TARGET/ORCHESTRATION.md" ]; then
   echo "  안내: 옛 ORCHESTRATION.md가 남아 있습니다 — PM의 규칙은 이제 CLAUDE.md에 있으니 직접 지우세요"

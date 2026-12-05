@@ -38,7 +38,6 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 |---|---|
 | `CLAUDE.md` | PM(주 세션)의 규칙 — Claude Code가 자동 로드한다. 반드시 프로젝트 **최상위** 루트에 있어야 한다 |
 | `HANDOFF.md` | 빈 인수인계 쪽지. 사용자가 인수인계를 요청할 때 PM이 채운다. 이미 있으면 `--force`로도 덮어쓰지 않는다 |
-| `DESIGN_NOTES.md` | 하네스 다음 버전 후보(확정 아님) |
 | `.claude/agents/*.md` | 전문 에이전트 9종 정의 (spec-writer, tech-spec-writer, implementer, team-lead, tester, doc-writer, agent-builder, plan-reviewer, incidents-summarizer) |
 | `.claude/skills/*/SKILL.md` | 반복 절차·참조 스킬 (필요할 때만 로드) |
 | `.claude/settings.json` | 권한 설정 — `git commit/tag/push/reset`, `npm install` 등 **승인 게이트**, `.env` 읽기·강제 푸시 **차단** — 과 훅 여섯 개의 연결 |
@@ -52,7 +51,7 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 | `scripts/incidents.py` | 장치로 옮기지 못한 실수의 대기열을 다루는 도구. list, add, again, close |
 | `scripts/split-doc.py` | 큰 기획 문서를 제목 단위로 폴더에 나누는 도구. 기본 실행은 자를 곳만 보여 주고 쓰지 않는다. 쓴 뒤 다시 이어 붙여 원본과 바이트 단위로 같은지 확인한다. `python scripts/split-doc.py SPEC.md --out spec` |
 
-복사되지 **않는** 것: 하네스 자체의 이력(`INCIDENTS.md`, `INCIDENTS_SUMMARY.md`, `RUN_LOG.md`, `reviews/`, `.git`)과
+복사되지 **않는** 것: 하네스 자체의 이력과 메모(`DESIGN_NOTES.md`, `INCIDENTS.md`, `INCIDENTS_SUMMARY.md`, `RUN_LOG.md`, `reviews/`, `.git`)와
 플러그인(`plugins/` — 프로젝트 파일이 아니라 claude 설정에 따로 설치한다, 1-4).
 `.claude/settings.json`은 기존 파일이 있으면 `--force`로도 덮어쓰기 전에 직접 병합 여부를 판단한다
 (스크립트가 차이를 경고한다).
@@ -70,7 +69,7 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 ```text
 <프로젝트 루트>/
 ├── CLAUDE.md
-├── HANDOFF.md  DESIGN_NOTES.md
+├── HANDOFF.md
 ├── .claude/
 │   ├── agents/      (9개 .md)
 │   ├── skills/      (스킬마다 폴더 1개)

@@ -1710,6 +1710,24 @@ def main():
                 check(".rgignore: an existing file keeps its lines and gets HANDOFF.md appended on its own line", lines_add == ["node_modules/", "HANDOFF.md"] and b"\r" not in raw_add, str(lines_add))
                 lines_has, raw_has = install("has", b"/HANDOFF.md\r\nbuild/\r\n")
                 check(".rgignore: an existing file that already lists HANDOFF.md is left byte for byte", raw_has == b"/HANDOFF.md\r\nbuild/\r\n", repr(raw_has))
+                # --- DESIGN_NOTES.md is the harness's own note: the installer must not copy it, nor overwrite a project's own file of that name ---
+                dn_new = os.path.join(irun, "dn-new")
+                os.makedirs(dn_new)
+                subprocess.run([sh, installer, dn_new, "--no-plugins", "--force"], capture_output=True, timeout=120)
+                check("installer: a new project gets CLAUDE.md", os.path.isfile(os.path.join(dn_new, "CLAUDE.md")))
+                check("installer: a new project does not get DESIGN_NOTES.md", not os.path.exists(os.path.join(dn_new, "DESIGN_NOTES.md")))
+                dn_own = os.path.join(irun, "dn-own")
+                os.makedirs(dn_own)
+                dn_bytes = "# 내 프로젝트의 설계 메모\r\n직접 쓴 내용\r\n".encode("utf-8")
+                with open(os.path.join(dn_own, "DESIGN_NOTES.md"), "wb") as f:
+                    f.write(dn_bytes)
+                subprocess.run([sh, installer, dn_own, "--no-plugins", "--force"], capture_output=True, timeout=120)
+                with open(os.path.join(dn_own, "DESIGN_NOTES.md"), "rb") as f:
+                    dn_after = f.read()
+                check("installer: --force leaves a project's own DESIGN_NOTES.md byte for byte", dn_after == dn_bytes, repr(dn_after[:80]))
+                lint_run = subprocess.run([sys.executable, "-I", os.path.join(dn_new, "scripts", "lint-harness.py")], cwd=dn_new, capture_output=True, timeout=120, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+                lint_out = lint_run.stdout.decode("utf-8", "replace")
+                check("installer: lint passes in an installed project without DESIGN_NOTES.md", "결과: 통과" in lint_out and "[ERROR] 0건" in lint_out, lint_out[-300:])
             finally:
                 shutil.rmtree(irun, ignore_errors=True)
 
