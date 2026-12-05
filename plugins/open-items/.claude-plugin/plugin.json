@@ -1,7 +1,7 @@
 {
   "name": "open-items",
   "version": "0.1.0",
-  "description": "Keeps a small list of unanswered user decisions and deferred work in OPEN_ITEMS.md, shows it above the prompt and reminds the model.",
+  "description": "Keeps a small list of unanswered user decisions and deferred work in a per-session file under OPEN_ITEMS/, shows it above the prompt and reminds the model.",
   "author": { "name": "borry345" },
   "types": "./types/index.d.ts"
 }

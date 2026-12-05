@@ -70,6 +70,8 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
 <프로젝트 루트>/
 ├── CLAUDE.md
 ├── HANDOFF.md
+├── .gitattributes
+├── .rgignore
 ├── .claude/
 │   ├── agents/      (9개 .md)
 │   ├── skills/      (스킬마다 폴더 1개)
@@ -79,6 +81,7 @@ sh <하네스 폴더>/scripts/install-into-project.sh <프로젝트 루트>
     ├── checkpoint-commit.sh
     ├── harness-hook.py
     ├── harness_hook/        (훅의 부품 .py 파일들)
+    ├── handoff.py
     ├── lint-harness.py
     ├── incidents.py
     └── split-doc.py
@@ -109,7 +112,7 @@ claude plugin install open-items@borry-claude-harness --scope local
 - 하네스를 설치하지 않은 프로젝트에서 `open-items`를 쓰려면: 한 세션만이면 `claude --plugin-dir <하네스 폴더>\plugins\open-items`로 연다. 그 프로젝트에서 계속 쓰려면 위 `install` 명령을 그 프로젝트 루트에서 실행한다.
 - `--scope user`로는 일부러 설치하지 않는다. 그러면 하네스와 무관한 모든 세션에도 `open-items`의 계획 관문(열린 단계가 없으면 `Edit`·`Write` 거부)이 걸린다.
 - 자세한 동작은 `plugins/open-items/README.md`에 있다.
-- 이미 설치한 프로젝트는 `.claude/settings.json`과 `scripts/harness-hook.py`, `scripts/harness_hook/`이 갱신되지 않는다(`--force` 없이는 건너뛴다). 셋을 함께 하네스 것으로 맞춘다: `permissions.deny`에 남은 `Edit(CLAUDE.md)` 등 여덟 줄은 지우고 `permissions.ask`에 넣는다(deny가 남으면 편집 도구로도 고칠 수 없다). 훅이 옛 것이면 승인 규칙을 셸 명령(`echo >> CLAUDE.md`)이 지나간다. `permissions.deny`에는 `Agent(general-purpose)`·`Agent(claude)`도 더한다 — 빠지면 정의가 없는 범용 에이전트가 `CLAUDE.md`를 받고 일할 수 있고, 세션 시작 때 `selfcheck`가 한 줄로 알린다.
+- 이미 설치한 프로젝트는 `.claude/settings.json`과 `scripts/harness-hook.py`, `scripts/harness_hook/`이 갱신되지 않는다(`--force` 없이는 건너뛴다). 셋을 함께 하네스 것으로 맞춘다: `permissions.deny`에 남은 `Edit(CLAUDE.md)` 등 지시 문서 승인 규칙은 지우고 `permissions.ask`에 넣는다(deny가 남으면 편집 도구로도 고칠 수 없다). 훅이 옛 것이면 승인 규칙을 셸 명령(`echo >> CLAUDE.md`)이 지나간다. `permissions.deny`에는 `Agent(general-purpose)`·`Agent(claude)`도 더한다 — 빠지면 정의가 없는 범용 에이전트가 `CLAUDE.md`를 받고 일할 수 있고, 세션 시작 때 `selfcheck`가 한 줄로 알린다.
 - 이미 설치한 프로젝트의 옛 `CLAUDE.md`는 `--force` 없이는 갱신되지 않는다. 옛 `ORCHESTRATION.md`는 설치 때 지워지지 않으니(설치 스크립트가 안내를 출력한다) 새 `CLAUDE.md`로 바꾼 뒤 직접 지운다. 옛 `CODING_GUIDE.md`도 같다 — 코드 규칙은 `coding-guide` 스킬로 옮겼으니, 옛 `CLAUDE.md`의 `@CODING_GUIDE.md` 줄과 함께 직접 지운다.
 - 이미 설치한 프로젝트를 갱신할 때는 `scripts/harness-hook.py`, `scripts/harness_hook/` 폴더, `scripts/handoff.py`, `.claude/hook-messages.md`, `.claude/settings.json`을 한 묶음으로 바꾼다. 섞이면 인수인계 쪽지 알림이 기본 문구로 나오거나 조용히 사라진다.
 - `doc-gate`를 켜 둔 프로젝트는 그 프로젝트 루트에서 `claude plugin uninstall doc-gate@borry-claude-harness --scope local`로 끈다.

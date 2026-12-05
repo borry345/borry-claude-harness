@@ -10,7 +10,7 @@
     {
       "name": "open-items",
       "source": "./plugins/open-items",
-      "description": "Plan progress, unanswered user decisions and deferred work, kept in OPEN_ITEMS.md and shown in a panel beside the chat."
+      "description": "Plan progress, unanswered user decisions and deferred work, kept in a per-session file under OPEN_ITEMS/ and shown in a panel beside the chat."
     }
   ]
 }

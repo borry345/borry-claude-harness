@@ -1,4 +1,4 @@
-// Pure helpers for OPEN_ITEMS.md: parse, serialise, plan tree, combined-call
+// Pure helpers for the OPEN_ITEMS list files: parse, serialise, plan tree, combined-call
 // application, formatting. No `$` access here, so everything is testable alone.
 
 export type Node = { text: string; isDone: boolean; children: Node[] }
