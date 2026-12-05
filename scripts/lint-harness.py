@@ -58,7 +58,7 @@ SKIP_DIRS = {".git", "node_modules", ".scratch"}
 
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 SKILL_REF = re.compile(r"`([a-z][a-z0-9-]+)` 스킬")
-SKILL_REF_EN = re.compile(r"`([a-z][a-z0-9-]+)` skill")
+SKILL_REF_EN = re.compile(r"`([a-z][a-z0-9-]+)` skill\b")
 # `x` 스킬 "절 이름" (also: 스킬의 "절 이름", several titles joined by "," or "·")
 SKILL_SECTION_REF = re.compile(r"`([a-z][a-z0-9-]+)` 스킬(?:의)?\s*((?:\"[^\"]+\"(?:\s*[,·]\s*)?)+)")
 PATH_REF = re.compile(r"`((?:\.claude|scripts|reviews)/[^`\s]+)`")

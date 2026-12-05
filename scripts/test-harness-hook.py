@@ -244,6 +244,27 @@ def stale_ref_tests(repo):
     check("callers: a skill whose name is the prefix of a called skill is not counted as called", len(fs) == 1 and "부르는 곳 0곳" in fs[0], str(fs))
     found, _ = delta(seq(new_skill("zq-probe"), agent_skills("tester", "zq-probe"), add(".claude/skills/pm-session/SKILL.md", "`zq-probe` 스킬을 쓴다.")))
     check("callers: a skill listed in a multi-line skills field is counted", small(found, "zq-probe") == [], str(small(found, "zq-probe")))
+    # --- the English form of a skill reference (word boundary after the word skill)
+    def add_crlf(rel, text):  # agent definitions are CRLF in the working tree; a bare LF would only add a mixed-EOL error
+        return lambda copy: put(copy, rel, "\r\n" + text + "\r\n")
+
+    found, _ = delta(add_crlf(".claude/agents/doc-writer.md", "Use the `zq-no-such-skill` skill for this."))
+    errs = [l for s, l in found if s == "ERROR"]
+    check("english: a missing skill named in the English form in an agent definition is caught, naming the file",
+          hit(found, "ERROR", ".claude/agents/doc-writer.md", "없는 스킬 `zq-no-such-skill`"), str(errs))
+    found, _ = delta(seq(new_skill("zq-probe"), add_crlf(".claude/agents/doc-writer.md", "Use the `zq-probe` skill for this."),
+                         add_crlf(".claude/agents/tester.md", "Use the `zq-probe` skill for this.")))
+    check("english: a short skill named in the English form by two agent bodies counts 2 callers (not reported)",
+          small(found, "zq-probe") == [], str(small(found, "zq-probe")))
+    found, _ = delta(seq(add_crlf(".claude/agents/doc-writer.md", "The `zq-no-such-skill` skills are many."),
+                         add_crlf(".claude/agents/tester.md", "A `zq-no-such-skill` skillful person.")))
+    errs = [l for s, l in found if s == "ERROR"]
+    check("english: a word continuing after skill (skills, skillful) is not a reference (no missing-skill error)",
+          not any("zq-no-such-skill" in l for l in errs), str(errs))
+    found, _ = delta(add_crlf(".claude/agents/doc-writer.md", "Use the `zq-no-such-skill` skill."))
+    errs = [l for s, l in found if s == "ERROR"]
+    check("english: a missing skill followed by a full stop is caught",
+          hit(found, "ERROR", ".claude/agents/doc-writer.md", "없는 스킬 `zq-no-such-skill`"), str(errs))
     found, _ = delta(seq(add("README.md", "`scripts/ghost-file.py`를 돌린다. scripts/ghost-bare.py를 돌린다."), add(".claude/hook-messages.md", "scripts/ghost-doc.py"),
                          add("plugins/open-items/README.md", "`scripts/ghost-plugin.py`")))
     errs = [l for s, l in found if s == "ERROR"]
