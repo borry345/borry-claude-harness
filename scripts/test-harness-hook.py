@@ -741,10 +741,10 @@ def group_guard_core():
         check("old RUN_LOG keeps its own message", code == 2 and MSG_OLDLOG in err.replace("\r\n", "\n") and MSG_PMDOC not in err and MSG_RUNLOG not in err, err)
 
         # --- F3b interpreter vs instruction document ---
-        bad = ["python -c \"open('CODING_GUIDE.md','w').write('x')\"", "python3 - <<'EOF'\nopen('CLAUDE.md','a')\nEOF",
+        bad = ["python -c \"open('CLAUDE.md','w').write('x')\"", "python3 - <<'EOF'\nopen('CLAUDE.md','a')\nEOF",
                "node -e \"fs.writeFileSync('.claude\\\\agents\\\\x.md','')\"", "perl -pi -e 's/a/b/' HANDOFF.md",
                "bash -c 'echo hi > .claude/settings.json'", "powershell -Command \"Set-Content .claude/skills/a/SKILL.md x\"",
-               "py -3 -c \"open('coding_guide.md','w')\""]
+               "py -3 -c \"open('.claude/md-allowlist.txt','w')\""]
         for c in bad:
             code, _, err = run("guard", ev("Bash", {"command": c}), project)
             check("blocks: %s" % c[:40], code == 2 and MSG_PROTECTED in err, err)
@@ -870,25 +870,53 @@ def group_guard_core():
                   "python -c \"open('C:/Users/u/AppData/Local/Temp/f/CODING_GUIDE.md','w')\"", "python -c \"open('.scratch/f/HANDOFF.md','w')\"",
                   "D=/c/Users/u/AppData/Local/Temp/z; python -c \"open('$D/.claude/settings.json','w')\""]:
             allowed("protected-write pass: " + c[:50].replace("\n", " "), c)
-        for c in ["python -c \"open('CODING_GUIDE.md','w')\"", "python - <<'EOF'\nopen('CLAUDE.md','a')\nEOF", "git add x && python -c \"open('HANDOFF.md','w')\"",
+        for c in ["python -c \"open('.claude/md-allowlist.txt','w')\"", "python - <<'EOF'\nopen('CLAUDE.md','a')\nEOF", "git add x && python -c \"open('HANDOFF.md','w')\"",
                   "python -c \"open('/tmp/x','w')\"; python -c \"open('/home/u/proj/CLAUDE.md','w')\"", "T=/tmp/x; python -c \"open('$HOME/CLAUDE.md','w')\"",
                   "cd /tmp/x && cd /proj && python -c \"open('CLAUDE.md','w')\"", "sed -i 's/a/b/' HANDOFF.md && python -c \"print(1)\"",
                   "python -c \"print(1)\" > CLAUDE.md", "bash -c 'echo hi > ./docs/x/.claude/settings.json'"]:
             blocked("protected-write still blocks: " + c[:50].replace("\n", " "), c)
         # shell writes: the document must be the destination of the write (no inline interpreter needed)
-        for c in ["echo x >> CODING_GUIDE.md", "echo x > CLAUDE.md", "cat > CODING_GUIDE.md <<'EOF'\nnew\nEOF", "printf 'x' 1> HANDOFF.md",
-                  "echo x 2> .claude/settings.json", "echo x &> CLAUDE.md", "echo x | tee -a CLAUDE.md", "sed -i 's/a/b/' CODING_GUIDE.md",
+        for c in ["echo x >> .claude/md-allowlist.txt", "echo x > CLAUDE.md", "cat > CLAUDE.md <<'EOF'\nnew\nEOF", "printf 'x' 1> HANDOFF.md",
+                  "echo x 2> .claude/settings.json", "echo x &> CLAUDE.md", "echo x | tee -a CLAUDE.md", "sed -i 's/a/b/' .claude/md-allowlist.txt",
                   "sed -i.bak -e 's/a/b/' .claude/skills/x/SKILL.md", "perl -pi.bak fix.pl HANDOFF.md", "cp .scratch/new.md CLAUDE.md",
                   "mv .scratch/new.md .claude/agents/tester.md", "install -m 644 .scratch/s.md .claude/skills/x/SKILL.md",
-                  "cp -t .claude/skills/x/ .scratch/SKILL.md", "truncate -s 0 CODING_GUIDE.md", "dd if=.scratch/a of=CLAUDE.md",
+                  "cp -t .claude/skills/x/ .scratch/SKILL.md", "truncate -s 0 HANDOFF.md", "dd if=.scratch/a of=CLAUDE.md",
                   "ln -sf .scratch/x CLAUDE.md", "F=CLAUDE.md; echo x > $F", "cd docs && echo x >> CLAUDE.md", "echo x > .scratch/../CLAUDE.md",
-                  "git checkout -- CLAUDE.md", "git restore --source=HEAD~1 CODING_GUIDE.md", "mv CLAUDE.md .scratch/old.md"]:
+                  "git checkout -- CLAUDE.md", "git restore --source=HEAD~1 CLAUDE.md", "mv CLAUDE.md .scratch/old.md"]:
             for who in ("main", "sub"):
                 code, err = verdict(c, who)
                 # a subagent may not even name HANDOFF.md (PM-only): that message is a block too
                 pm_only = who == "sub" and re.search(r"handoff", c.lower())
                 check("shell write blocks (%s): %s" % (who, c[:45].replace("\n", " ")),
                       code == 2 and (MSG_PROTECTED in err or (pm_only and MSG_PMDOC in err.replace("\r\n", "\n"))), err)
+        # md-allowlist.txt (registers new document kinds; Edit on it needs approval) is protected like CLAUDE.md: any depth, either slash, any case
+        for c in ["echo 'x.md # role' >> .claude/md-allowlist.txt", "echo x > .claude/md-allowlist.txt", "printf x >| .claude/md-allowlist.txt",
+                  "echo x | tee .claude/md-allowlist.txt", "echo x | tee -a .claude/md-allowlist.txt", "sed -i 's/a/b/' .claude/md-allowlist.txt",
+                  "sed -i.bak -e 's/a/b/' .claude/md-allowlist.txt", "perl -pi.bak fix.pl .claude/md-allowlist.txt",
+                  "cp .scratch/a.txt .claude/md-allowlist.txt", "mv .scratch/a.txt .claude/md-allowlist.txt",
+                  "install -m 644 .scratch/a.txt .claude/md-allowlist.txt", "truncate -s 0 .claude/md-allowlist.txt", "dd if=.scratch/a of=.claude/md-allowlist.txt",
+                  "ln -sf .scratch/x .claude/md-allowlist.txt", "F=.claude/md-allowlist.txt; echo x > $F", "cd .claude && echo x >> md-allowlist.txt",
+                  "echo x >> docs/proj/.claude/md-allowlist.txt", "echo x >> .claude\md-allowlist.txt", "echo x >> .claude//MD-Allowlist.TXT",
+                  "echo x >> md-allowlist.txt", "git restore --source=HEAD~1 .claude/md-allowlist.txt", "git checkout -- .claude/md-allowlist.txt",
+                  "powershell -Command \"Add-Content .claude/md-allowlist.txt 'x.md # role'\"", "powershell -Command \"Set-Content .claude/md-allowlist.txt x\"",
+                  "python -c \"open('.claude/md-allowlist.txt','a').write('x')\"", "python - <<'EOF'\nopen('.claude/md-allowlist.txt','a')\nEOF",
+                  "node -e \"fs.appendFileSync('.claude/md-allowlist.txt','x')\"", "bash -c 'echo x >> .claude/md-allowlist.txt'"]:
+            for who in ("main", "sub"):
+                code, err = verdict(c, who)
+                check("allowlist write blocks (%s): %s" % (who, c[:45].replace("\n", " ")), code == 2 and MSG_PROTECTED in err, err)
+        for c in ["cat .claude/md-allowlist.txt", "grep -n x .claude/md-allowlist.txt", "wc -l .claude/md-allowlist.txt", "git diff .claude/md-allowlist.txt",
+                  "git add .claude/md-allowlist.txt", "git commit -m \"edit .claude/md-allowlist.txt\"", "cp .claude/md-allowlist.txt .scratch/a.txt",
+                  "cp .claude/md-allowlist.txt .claude/md-allowlist.txt.bak", "echo x >> my-md-allowlist.txt.bak", "echo x >> .claude/md-allowlist.txt.bak",
+                  "echo x >> .claude/md-allowlist.txt.sample", "echo x >> xmd-allowlist.txt", "echo x >> .claude/md-allowlist.md", "echo x >> allowlist.txt",
+                  "printf x > /tmp/probe/.claude/md-allowlist.txt", "echo x >> C:/Users/u/AppData/Local/Temp/f/.claude/md-allowlist.txt",
+                  "P=$(mktemp -d); cd \"$P\" && echo x >> md-allowlist.txt", "echo \"md-allowlist.txt를 고쳤다\"",
+                  "python -c \"open('C:/Users/u/AppData/Local/Temp/f/md-allowlist.txt','w')\"",
+                  # CODING_GUIDE.md is no longer an instruction document (it became the coding-guide skill)
+                  "echo x >> CODING_GUIDE.md", "echo x > coding_guide.md", "sed -i 's/a/b/' CODING_GUIDE.md", "cp .scratch/a CODING_GUIDE.md",
+                  "python -c \"open('CODING_GUIDE.md','w').write('x')\"", "truncate -s 0 CODING_GUIDE.md", "cat > CODING_GUIDE.md <<'EOF'\nnew\nEOF"]:
+            for who in ("main", "sub"):
+                code, err = verdict(c, who)
+                check("allowlist/coding_guide passes (%s): %s" % (who, c[:45].replace("\n", " ")), code == 0, err)
         for c in ["cat CLAUDE.md", "head -20 HANDOFF.md", "grep -n x HANDOFF.md > .scratch/hits.txt", "wc -l CODING_GUIDE.md",
                   "diff CLAUDE.md .scratch/CLAUDE.md", "git diff .claude/settings.json", "git log --oneline -- CLAUDE.md",
                   "cp CLAUDE.md .scratch/CLAUDE.md.bak", "cp CLAUDE.md CLAUDE.md.bak", "echo \"CLAUDE.md를 고쳤다\"", "git commit -m \"fix CLAUDE.md\"",

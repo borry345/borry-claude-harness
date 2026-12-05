@@ -6,12 +6,24 @@ from .common import SHELL_TOOLS
 from .shell import CONTENT_READERS, INLINE_FLAGS, PASS_CMDS, SHELLS, assignments, bash_reveals, cmd_name, expanded, harness_tool, inline_interpreter, is_interpreter, lead, parse_bash, shell_write_targets
 
 
-# Instruction documents no script or shell command may write (matched case-insensitively, either slash, in a Bash command).
+# The instruction documents no script or shell command may write: the one place the set is written (lowercase; matched
+# case-insensitively, either slash). It mirrors the Edit(...) rules in .claude/settings.json permissions.ask. Both matchers below derive from it.
+PROTECTED_DOCS = {
+    "named": ("claude.md", "handoff.md", "md-allowlist.txt"),  # by file name, wherever they sit (md-allowlist.txt registers new document kinds)
+    "claude_files": ("settings.json", "hook-messages.md"),  # files directly in a .claude/ folder
+    "claude_dirs": ("agents", "skills"),  # everything under .claude/<dir>/
+}
+
+
+def protected_alt(key):
+    return "|".join(re.escape(n) for n in PROTECTED_DOCS[key])
+
+
+# For a name inside a command text (an inline interpreter script, a message...).
 PROTECTED_PATTERNS = (
-    r"(?<![\w.-])(?:claude|handoff|coding_guide)\.md\b",
-    r"\.claude/(?:agents|skills)/",
-    r"\.claude/settings\.json\b",
-    r"\.claude/hook-messages\.md\b",
+    r"(?<![\w.-])(?:%s)\b" % protected_alt("named"),
+    r"\.claude/(?:%s)/" % protected_alt("claude_dirs"),
+    r"\.claude/(?:%s)\b" % protected_alt("claude_files"),
 )
 
 
@@ -117,10 +129,10 @@ def names_protected(text, tvars, cwd_temp):
     return False
 
 
-PROTECTED_TARGET = (r"(?:^|/)(?:claude|handoff|coding_guide)\.md$",
-                    r"(?:^|/)\.claude/settings\.json$",
-                    r"(?:^|/)\.claude/hook-messages\.md$",
-                    r"(?:^|/)\.claude/(?:agents|skills)(?:/|$)")
+# For a word that is written to: exactly the document (CLAUDE.md.bak is not), or a path under a protected .claude/ folder.
+PROTECTED_TARGET = (r"(?:^|/)(?:%s)$" % protected_alt("named"),
+                    r"(?:^|/)\.claude/(?:%s)$" % protected_alt("claude_files"),
+                    r"(?:^|/)\.claude/(?:%s)(?:/|$)" % protected_alt("claude_dirs"))
 
 
 def protected_target(text, tvars, cwd_temp):
