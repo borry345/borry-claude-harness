@@ -6,7 +6,7 @@ Usage: python scripts/lint-harness.py [--strict] [root]
 
 ERROR  : something is broken (dangling reference, bad frontmatter, mixed line endings,
          a markdown file outside the allowed places, an unlisted skill).
-BUDGET : something is growing or drifting (always-read size, history markers, small skills (by characters),
+BUDGET : something is growing or drifting (always-read size, history markers, small skills with at most one caller,
          total skill descriptions, sentences or cited figures duplicated across files,
          two languages mixed in one file, a name that moved to another file).
 Exit code is 1 on any ERROR. With --strict, BUDGET findings also fail.
@@ -43,8 +43,9 @@ HARNESS_ONLY_PATHS = {"scripts/install-into-project.sh"}
 # The only markdown files the harness root may hold.
 ROOT_DOCS = set(MUST_READ) | {NOTE_DOC, "DESIGN_NOTES.md", "README.md", "INCIDENTS.md", "INCIDENTS_SUMMARY.md", "RUN_LOG.md"}
 REVIEW_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-[\w.]+-r\d+-[\w-]+\.md$")
-# A skill whose body (frontmatter excluded) is shorter than this many characters is asked to justify
-# being a separate file. Lines are no measure: a skill of 26 long lines can weigh 7 KB.
+# A skill whose body (frontmatter excluded) is shorter than this many characters AND that has at most one caller is asked
+# whether it could live in that caller. A skill is a module: a short one that several places call is rightly separate.
+# Lines are no measure: a skill of 26 long lines can weigh 7 KB.
 SMALL_SKILL_CHARS = 1500
 # Skill descriptions are loaded into every session, so their total is budgeted (characters).
 DESCRIPTION_BUDGET = 2500
@@ -125,6 +126,31 @@ def check_budget():
         budget.append("필수 읽기 합계 %d줄 > 상한 %d줄" % (total, LINE_BUDGET))
 
 
+def skill_callers(agents, skills):
+    """skill name -> files that call it: agent definitions (body or the `skills:` field), other skills' SKILL.md and CLAUDE.md.
+    A call is the same pattern the dangling-reference check uses (SKILL_REF / SKILL_REF_EN: a backticked name followed by the word skill). README.md is a catalogue and does not count."""
+    callers = {}
+    for path in agents + skills + (["CLAUDE.md"] if os.path.isfile("CLAUDE.md") else []):
+        text = read(path)[1]
+        names = set(SKILL_REF.findall(text) + SKILL_REF_EN.findall(text))
+        if path in agents:
+            in_field = False
+            for line in text.splitlines()[1:]:
+                if line.strip() == "---":
+                    break
+                if line.startswith("skills:"):
+                    in_field = True
+                    names.update(n for n in re.split(r"[\s,\[\]]+", line.split(":", 1)[1]) if n)
+                elif in_field and re.match(r"\s+-\s*\S", line):
+                    names.add(line.strip()[1:].strip())
+                else:
+                    in_field = False
+        for name in names:
+            if posix(path) != ".claude/skills/%s/SKILL.md" % name:
+                callers.setdefault(name, set()).add(posix(path))
+    return callers
+
+
 def check_frontmatter(agents, skills):
     for path in agents:
         fields, _ = split_frontmatter(read(path)[1])
@@ -142,6 +168,7 @@ def check_frontmatter(agents, skills):
         if fields.get("omitClaudeMd") != "true":
             errors.append("%s: 머리말에 `omitClaudeMd: true`가 없다 — 이 필드가 에이전트에게 CLAUDE.md가 실리는 것을 막는 유일한 장치다" % posix(path))
     description_total = 0
+    callers = skill_callers(agents, skills)
     for path in skills:
         fields, body = split_frontmatter(read(path)[1])
         stem = os.path.basename(os.path.dirname(path))
@@ -156,8 +183,9 @@ def check_frontmatter(agents, skills):
             errors.append("%s: 머리말에 description이 없다" % posix(path))
         description_total += len(fields.get("description", ""))
         body_chars = len("\n".join(body).strip())
-        if body_chars < SMALL_SKILL_CHARS:
-            budget.append("%s: 본문 %d자 < %d자 — 별도 파일일 필요가 있는가" % (posix(path), body_chars, SMALL_SKILL_CHARS))
+        called_by = callers.get(stem, set())
+        if body_chars < SMALL_SKILL_CHARS and len(called_by) <= 1:
+            budget.append("%s: 본문 %d자 < %d자, 부르는 곳 %d곳 — 부르는 곳에 합칠 수 있는가" % (posix(path), body_chars, SMALL_SKILL_CHARS, len(called_by)))
     notes.append("스킬 %d개, description 합계 %d자" % (len(skills), description_total))
     if description_total > DESCRIPTION_BUDGET:
         budget.append("스킬 description 합계 %d자 > 상한 %d자 (매 세션 읽힌다)" % (description_total, DESCRIPTION_BUDGET))
@@ -222,6 +250,10 @@ def check_references(scanned, skills, is_harness_repo):
         notes.append("하네스 저장소가 아니라서 설치본에 복사되지 않는 하네스 전용 경로의 존재 검사를 건너뛰었다: %s" % ", ".join(sorted(skipped_harness_only)))
     for key, places in seen.items():
         files = sorted({p.rsplit(":", 1)[0] for p in places})
+        # Each agent definition is a standalone system prompt: it does not receive CLAUDE.md (omitClaudeMd: true) and cannot
+        # point at another definition, so a rule shared by several agents has to be repeated in each. Only agent-only repeats are skipped.
+        if all(f.startswith(".claude/agents/") for f in files):
+            continue
         if len(files) > 1:
             first = [next(p for p in places if p.startswith(f + ":")) for f in files]
             budget.append("같은 문장이 %d개 파일에 있다: %s — \"%s…\"" % (len(files), ", ".join(first), key[:40]))

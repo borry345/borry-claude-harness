@@ -192,6 +192,58 @@ def stale_ref_tests(repo):
     errs = [l for s, l in found if s == "ERROR"]
     check("stale: a skill that does not exist is caught in README.md and DESIGN_NOTES.md",
           hit(found, "ERROR", "README.md", "`ghost-skill`") and hit(found, "ERROR", "DESIGN_NOTES.md", "`ghost-skill`"), str(errs))
+    dup = "Zq9 duplicate-sentence probe line that is long enough to pass the sixty character minimum."
+    found, _ = delta(seq(add(".claude/agents/doc-writer.md", dup), add(".claude/agents/tester.md", dup)))
+    budg = [l for s, l in found if s == "BUDGET" and "같은 문장" in l]
+    check("stale: a sentence repeated only among agent definitions is not reported", not any("Zq9" in l for l in budg), str(budg))
+    found, _ = delta(seq(add(".claude/agents/doc-writer.md", dup), add(".claude/skills/pm-session/SKILL.md", dup)))
+    budg = [l for s, l in found if s == "BUDGET" and "같은 문장" in l and "Zq9" in l]
+    check("stale: a sentence in an agent definition and a skill is reported with both files",
+          len(budg) == 1 and ".claude/agents/doc-writer.md:" in budg[0] and ".claude/skills/pm-session/SKILL.md:" in budg[0], str(budg))
+    found, _ = delta(seq(add(".claude/skills/pm-session/SKILL.md", dup), add(".claude/skills/tester-round/SKILL.md", dup)))
+    budg = [l for s, l in found if s == "BUDGET" and "같은 문장" in l and "Zq9" in l]
+    check("stale: a sentence in two skills is reported", len(budg) == 1 and "2개 파일" in budg[0], str(budg))
+    # --- a short skill is asked about only when it has at most one caller (agent definitions, other skills, CLAUDE.md; not README.md)
+    def new_skill(name):
+        def go(copy):
+            os.makedirs(os.path.join(copy, ".claude", "skills", name))
+            put(copy, ".claude/skills/%s/SKILL.md" % name, "---\nname: %s\ndescription: probe skill for the caller count\n---\n\n# Probe\n\nA short body.\n" % name, "wb")
+        return go
+
+    def agent_skills(agent, name):
+        def go(copy):
+            path = os.path.join(copy, ".claude", "agents", agent + ".md")
+            with open(path, "rb") as f:
+                raw = f.read().decode("utf-8")
+            raw = re.sub(r"omitClaudeMd: true(\r?\n)", lambda m: "omitClaudeMd: true" + m.group(1) + "skills:" + m.group(1) + "  - " + name + m.group(1), raw, count=1)
+            with open(path, "wb") as f:
+                f.write(raw.encode("utf-8"))
+        return go
+
+    def small(found, name):
+        return [l for s, l in found if s == "BUDGET" and "SKILL.md: 본문" in l and "/%s/" % name in l]
+
+    found, _ = delta(new_skill("zq-probe"))
+    fs = small(found, "zq-probe")
+    check("callers: a short skill nothing refers to is reported with 0 callers", len(fs) == 1 and "부르는 곳 0곳" in fs[0] and "합칠 수 있는가" in fs[0], str(fs))
+    found, _ = delta(seq(new_skill("zq-probe"), add(".claude/skills/pm-session/SKILL.md", "`zq-probe` 스킬을 쓴다.")))
+    fs = small(found, "zq-probe")
+    check("callers: a short skill with one calling skill is reported with 1 caller", len(fs) == 1 and "부르는 곳 1곳" in fs[0], str(fs))
+    found, _ = delta(seq(new_skill("zq-probe"), add(".claude/skills/pm-session/SKILL.md", "`zq-probe` 스킬을 쓴다."), agent_skills("doc-writer", "zq-probe")))
+    fs = small(found, "zq-probe")
+    check("callers: a short skill called by a skill and an agent's skills field is not reported", fs == [], str(fs))
+    found, _ = delta(seq(new_skill("zq-probe"), add(".claude/skills/pm-session/SKILL.md", "`zq-probe` 스킬을 쓴다."), add(".claude/skills/tester-round/SKILL.md", "`zq-probe` 스킬을 쓴다.")))
+    fs = small(found, "zq-probe")
+    check("callers: a short skill called by two skills is not reported", fs == [], str(fs))
+    found, _ = delta(seq(new_skill("zq-probe"), add("README.md", "`zq-probe` 스킬 — 목록에 있다.")))
+    fs = small(found, "zq-probe")
+    check("callers: a mention in README.md does not count as a caller", len(fs) == 1 and "부르는 곳 0곳" in fs[0], str(fs))
+    found, _ = delta(seq(new_skill("zq-probe"), new_skill("zq-probe-extra"), add(".claude/skills/pm-session/SKILL.md", "`zq-probe-extra` 스킬을 쓴다."),
+                         add(".claude/skills/tester-round/SKILL.md", "`zq-probe-extra` 스킬을 쓴다.")))
+    fs = small(found, "zq-probe")
+    check("callers: a skill whose name is the prefix of a called skill is not counted as called", len(fs) == 1 and "부르는 곳 0곳" in fs[0], str(fs))
+    found, _ = delta(seq(new_skill("zq-probe"), agent_skills("tester", "zq-probe"), add(".claude/skills/pm-session/SKILL.md", "`zq-probe` 스킬을 쓴다.")))
+    check("callers: a skill listed in a multi-line skills field is counted", small(found, "zq-probe") == [], str(small(found, "zq-probe")))
     found, _ = delta(seq(add("README.md", "`scripts/ghost-file.py`를 돌린다. scripts/ghost-bare.py를 돌린다."), add(".claude/hook-messages.md", "scripts/ghost-doc.py"),
                          add("plugins/open-items/README.md", "`scripts/ghost-plugin.py`")))
     errs = [l for s, l in found if s == "ERROR"]
