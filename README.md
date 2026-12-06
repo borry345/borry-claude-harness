@@ -112,7 +112,7 @@ claude plugin install open-items@borry-claude-harness --scope local
 - 하네스를 설치하지 않은 프로젝트에서 `open-items`를 쓰려면: 한 세션만이면 `claude --plugin-dir <하네스 폴더>\plugins\open-items`로 연다. 그 프로젝트에서 계속 쓰려면 위 `install` 명령을 그 프로젝트 루트에서 실행한다.
 - `--scope user`로는 일부러 설치하지 않는다. 그러면 하네스와 무관한 모든 세션에도 `open-items`의 계획 관문(열린 단계가 없으면 `Edit`·`Write` 거부)이 걸린다.
 - 자세한 동작은 `plugins/open-items/README.md`에 있다.
-- 이미 설치한 프로젝트는 `.claude/settings.json`과 `scripts/harness-hook.py`, `scripts/harness_hook/`이 갱신되지 않는다(`--force` 없이는 건너뛴다). 셋을 함께 하네스 것으로 맞춘다: `permissions.deny`에 남은 `Edit(CLAUDE.md)` 등 지시 문서 승인 규칙은 지우고 `permissions.ask`에 넣는다(deny가 남으면 편집 도구로도 고칠 수 없다). 훅이 옛 것이면 승인 규칙을 셸 명령(`echo >> CLAUDE.md`)이 지나간다. `permissions.deny`에는 `Agent(general-purpose)`·`Agent(claude)`도 더한다 — 빠지면 정의가 없는 범용 에이전트가 `CLAUDE.md`를 받고 일할 수 있고, 세션 시작 때 `selfcheck`가 한 줄로 알린다.
+- 이미 설치한 프로젝트는 `.claude/settings.json`과 `scripts/harness-hook.py`, `scripts/harness_hook/`이 갱신되지 않는다(`--force` 없이는 건너뛴다). 셋을 함께 하네스 것으로 맞춘다: `permissions.deny`에 남은 `Edit(CLAUDE.md)` 등 지시 문서 승인 규칙은 지우고 `permissions.ask`에 넣는다(deny가 남으면 편집 도구로도 고칠 수 없다). 훅 코드 승인 규칙(`Edit(scripts/harness-hook.py)`·`Edit(scripts/harness_hook/**)`)도 `permissions.ask`에 넣는다. 훅이 옛 것이면 승인 규칙을 셸 명령(`echo >> CLAUDE.md`)이 지나간다. `permissions.deny`에는 `Agent(general-purpose)`·`Agent(claude)`도 더한다 — 빠지면 정의가 없는 범용 에이전트가 `CLAUDE.md`를 받고 일할 수 있고, 세션 시작 때 `selfcheck`가 한 줄로 알린다.
 - 이미 설치한 프로젝트의 옛 `CLAUDE.md`는 `--force` 없이는 갱신되지 않는다. 옛 `ORCHESTRATION.md`는 설치 때 지워지지 않으니(설치 스크립트가 안내를 출력한다) 새 `CLAUDE.md`로 바꾼 뒤 직접 지운다. 옛 `CODING_GUIDE.md`도 같다 — 코드 규칙은 `coding-guide` 스킬로 옮겼으니, 옛 `CLAUDE.md`의 `@CODING_GUIDE.md` 줄과 함께 직접 지운다.
 - 이미 설치한 프로젝트를 갱신할 때는 `scripts/harness-hook.py`, `scripts/harness_hook/` 폴더, `scripts/handoff.py`, `.claude/hook-messages.md`, `.claude/settings.json`을 한 묶음으로 바꾼다. 섞이면 인수인계 쪽지 알림이 기본 문구로 나오거나 조용히 사라진다.
 - `doc-gate`를 켜 둔 프로젝트는 그 프로젝트 루트에서 `claude plugin uninstall doc-gate@borry-claude-harness --scope local`로 끈다.
@@ -264,7 +264,7 @@ claude plugin install open-items@borry-claude-harness --scope local
 | `scripts/checkpoint-commit.sh` | `allow` | 승인 없이 실행(trust 수락 후). 통합 직후 롤백 지점 전용 — 의미있는 커밋은 여기 쓰지 않는다 |
 | `.claude/md-allowlist.txt`(`Edit(**/md-allowlist.txt)`) | `ask` | 새 문서 종류의 등록은 사용자가 알도록 승인을 거친다 |
 | `HANDOFF.md` 읽기(`Read(HANDOFF.md)`) | `ask` | 인수인계를 사용자 모르게 읽지 않게 한다. 쪽지가 있다는 알림은 세션 시작 훅이 주고, 읽기는 이 승인 하나로 모은다. 셸·PowerShell 명령으로 내용을 보는 경우와 `scripts/handoff.py clear`(본문을 비움)는 `guard` 훅이 같은 승인으로 넘긴다 |
-| `CLAUDE.md`·`HANDOFF.md`·`.claude/settings.json`·`.claude/hook-messages.md`·`.claude/agents/**`·`.claude/skills/**`의 편집(`Edit(…)`) | `ask` | 편집 도구(`Edit`·`Write`)로 고치면 승인 창이 뜬다. 셸로 쓰는 길은 `guard` 훅이 막는다. 승인 창이 뜨지 않는 실행(`-p`)에서는 거부된다 |
+| `CLAUDE.md`·`HANDOFF.md`·`.claude/settings.json`·`.claude/hook-messages.md`·`.claude/agents/**`·`.claude/skills/**`·`scripts/harness-hook.py`·`scripts/harness_hook/**`의 편집(`Edit(…)`) | `ask` | 편집 도구(`Edit`·`Write`)로 고치면 승인 창이 뜬다. 셸로 쓰는 길은 `guard` 훅이 막는다. 승인 창이 뜨지 않는 실행(`-p`)에서는 거부된다 |
 
 ### 2-6. 훅 — 언제 무엇을 하는가
 
@@ -278,11 +278,12 @@ claude plugin install open-items@borry-claude-harness --scope local
 | 파일 쓰기 전(`Edit`·`Write`) | `md-guard` | 등록되지 않은 위치에 **새** md를 만들려 하면 멈추고 수정·생성·생략 중 고르게 한다. 이미 있는 파일의 수정은 막지 않는다 |
 | 파일 쓰기 전(`Edit`·`Write`) | `secret-guard` | 시크릿 파일 이름(`.env`·`.env.*`(`.example`·`.sample`·`.template` 류 제외), `*.pem`, `*.key`, `id_rsa` 류(`.pub` 제외), `credentials.json`, `*.p12`, `*.pfx`)에 쓰거나, 쓰는 내용에 접두사가 정해진 키 값(AWS·GitHub·Anthropic·OpenAI 류·Slack·Google 키, 개인 키 블록)이 있으면 차단한다. 시크릿 이름(`password`·`token`·`api_key` 류)에 20자 이상 무작위처럼 보이는 값이 붙은 줄은 막지 않고 모델에게 사실 한 줄을 알린다. 예외 목록은 없고, 테스트의 가짜 값은 실행 때 문자열을 이어 붙여 만든다. 차단 기록(`logs/guard-blocks.tsv`)에는 값도 명령도 아닌 경로와 종류만 남는다 |
 | 에이전트 호출 전(`Agent`) | `dispatch-check` | 첫 줄이 `[구현 디스패치]`인 지시서에 `dispatch-implementer` 스킬의 여덟 블록 제목이 빠졌으면 멈춘다 |
-| 읽기·검색·셸 호출 전(`Read`·`Grep`·`Glob`·`Bash`·`PowerShell`) | `guard` | 하위 에이전트의 `INCIDENTS.md` 접근과 `scripts/handoff.py` 실행, 옛 `RUN_LOG.md` 읽기(PM 포함), PM이 `HANDOFF.md`의 내용을 보는 호출과 `handoff.py clear`를 실행하는 호출(차단이 아니라 사용자 승인으로 넘긴다), 지시 문서를 쓰는 셸 명령(`>`·`>>`, `tee`, `sed -i`, `cp`·`mv` 등)과 인라인 스크립트(`python -c`, `cmd /c` 등), 지시 문서를 지우는 명령(`rm`·`git rm`·`Remove-Item` 등. 차단이 아니라 사용자 승인으로 넘긴다), PowerShell 도구에서 지시 문서 이름이 든 명령 가운데 읽기가 아닌 것, 시크릿 파일의 내용을 보거나 넘기거나 쓰는 호출(`Read`·경로를 지정한 `Grep`·셸·PowerShell. PM과 하위 에이전트 모두), 커밋(`git commit`, `git add … && git commit`, `-a`, `scripts/checkpoint-commit.sh`) 때 커밋에 들어갈 내용(최대 2MB)에서 찾은 시크릿 파일 이름과 키 값, 같은 호출이 2회 연속 실패한 뒤의 세 번째 시도를 차단한다 |
+| 읽기·검색·셸 호출 전(`Read`·`Grep`·`Glob`·`Bash`·`PowerShell`) | `guard` | 하위 에이전트의 `INCIDENTS.md` 접근과 `scripts/handoff.py` 실행, 옛 `RUN_LOG.md` 읽기(PM 포함), PM이 `HANDOFF.md`의 내용을 보는 호출과 `handoff.py clear`를 실행하는 호출(차단이 아니라 사용자 승인으로 넘긴다), 지시 문서나 훅 코드를 쓰는 셸 명령(`>`·`>>`, `tee`, `sed -i`, `cp`·`mv` 등)과 인라인 스크립트(`python -c`, `cmd /c` 등), 지시 문서나 훅 코드를 지우는 명령(`rm`·`git rm`·`Remove-Item` 등. 차단이 아니라 사용자 승인으로 넘긴다), PowerShell 도구에서 지시 문서나 훅 코드의 이름이 든 명령 가운데 읽기가 아닌 것, 시크릿 파일의 내용을 보거나 넘기거나 쓰는 호출(`Read`·경로를 지정한 `Grep`·셸·PowerShell. PM과 하위 에이전트 모두), 커밋(`git commit`, `git add … && git commit`, `-a`, `scripts/checkpoint-commit.sh`) 때 커밋에 들어갈 내용(최대 2MB)에서 찾은 시크릿 파일 이름과 키 값, 같은 호출이 2회 연속 실패한 뒤의 세 번째 시도를 차단한다 |
 | 읽기·검색·셸(`Bash`·`PowerShell`) 호출이 실패한 직후 | `tool-failure` | 같은 호출이 2회 연속 실패하면 알리고 `logs/tool-failures.tsv`에 적는다 |
 
 하네스 저장소에서는 `python scripts/test-harness-hook.py`, `python scripts/test-incidents.py`, `python scripts/test-split-doc.py`, `python scripts/test-handoff.py`로 네 스크립트를,
 `python scripts/lint-harness.py`로 지시 문서를 점검한다(테스트 스크립트는 설치본에 복사되지 않는다).
+훅 테스트는 묶음으로 나뉘어 있다. `--list`로 묶음 이름을 보고, 이름이나 `-k 글자`로 골라 돌리고, `-j 4`를 주면 묶음을 나란히 돌린다(일부 묶음만 돌리면 끝줄이 "부분 실행: …"으로 나와 전체 통과와 구분된다).
 
 ### 2-7. 스킬 (필요할 때만 로드)
 

@@ -216,7 +216,7 @@ fi
 if [ -e "$TARGET/.claude/settings.json" ] && [ "$SKIPPED" -gt 0 ]; then
   if ! cmp -s "$HARNESS/.claude/settings.json" "$TARGET/.claude/settings.json"; then
     echo
-    echo "주의: 대상의 .claude/settings.json이 하네스 것과 다릅니다. git commit/tag/push/reset, npm install 등의 승인 게이트(permissions.ask)와 지시 문서 편집 승인(Edit(CLAUDE.md) 등)이 그 파일에 있는지, 옛 permissions.deny에 같은 줄이 남아 있지 않은지 직접 확인하고 필요하면 병합하세요."
+    echo "주의: 대상의 .claude/settings.json이 하네스 것과 다릅니다. git commit/tag/push/reset, npm install 등의 승인 게이트(permissions.ask)와 지시 문서와 훅 코드의 편집 승인(Edit(CLAUDE.md) 등)이 그 파일에 있는지, 옛 permissions.deny에 같은 줄이 남아 있지 않은지 직접 확인하고 필요하면 병합하세요."
   fi
 fi
 echo

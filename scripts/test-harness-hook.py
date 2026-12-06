@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for scripts/harness-hook.py: runs it as a subprocess with crafted events in a temp project.
 
-  python scripts/test-harness-hook.py                 run every group (about 8 minutes)
+  python scripts/test-harness-hook.py                 run every group (measured once on 2026-12-06: 393 s serial, 169 s with -j 4)
   python scripts/test-harness-hook.py --list          print the group names with a short description, run nothing
   python scripts/test-harness-hook.py NAME [NAME...]  run only these groups (always in table order)
   python scripts/test-harness-hook.py -k TEXT         run the groups whose name contains TEXT (may be repeated)
@@ -10,8 +10,8 @@
 
 Parallel mode (-j): each group runs in its own child process (this file, one group name, plus a hidden --child-counts FILE
 option). The child writes its counts to FILE as JSON only when it finishes normally; the parent never reads counts from
-the child's printed output, so a child that prints a fake "N passed, M failed" line cannot fool it. A child that crashes,
-is killed, exits with a code other than 0/1, writes no or a malformed/mismatched counts file counts as one failure and a
+the child's printed output, so a child that prints a fake "N passed, M failed" line cannot fool it. A child that cannot be started
+(Popen raises OSError; the message says "could not start"), crashes, is killed, exits with a code other than 0/1, writes no or a malformed/mismatched counts file counts as one failure and a
 message names the group. Each group's output is printed as one block under a header line, in table order (a block appears
 as soon as it and all earlier groups are done). The final line is the same as a serial run of the same selection. There is
 no per-child timeout (a hung child hangs the run); on Ctrl-C or an exception the parent kills the children still running.
@@ -45,6 +45,21 @@ def put_messages(project):
     if not os.path.exists(path):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         shutil.copyfile(MESSAGES_SRC, path)
+
+
+def remove_git_tree(path):
+    """Remove a folder that holds a git repository: on Windows git writes read-only files under .git/objects, which rmtree(ignore_errors=True)
+    leaves behind without a word. The error handler clears the read-only flag and tries again; a failure there is still ignored."""
+    def writable(func, failed, _exc):  # the same three arguments for onerror (exc_info) and onexc (the exception)
+        try:
+            os.chmod(failed, stat.S_IWRITE)
+            func(failed)
+        except OSError:
+            pass
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=writable)
+    else:
+        shutil.rmtree(path, onerror=writable)
 
 
 def copy_hook(dst):
@@ -107,8 +122,8 @@ MSG_RUNLOG = "INCIDENTS.md는 PM 전용입니다 — 필요한 내용은 PM에�
 MSG_OLDLOG = "RUN_LOG.md는 2026-11-21 이전의 실행 기록이라 읽지 않습니다 — 사고는 INCIDENTS.md, 결정은 기획 문서(하네스 자체는 커밋 메시지)를 보세요\n옛 항목이 꼭 필요하면 사용자에게 그 부분을 요청하세요"
 MSG_INCDIRECT = "INCIDENTS.md는 직접 열지 않습니다 — python scripts/incidents.py list(전문은 list --full)로 보고, add·again·close로 고칩니다"
 MSG_PMDOC = "이 문서는 PM용이라 하위 에이전트는 읽지 않습니다 — 호출한 쪽의 지시와 자기 정의 파일을 따르세요\n꼭 필요한 내용이 있으면 보고에 적어 PM에게 요청하세요"
-MSG_PROTECTED = "지시 문서는 셸이나 스크립트로 고칠 수 없습니다 — Edit·Write 도구로 고치세요(사용자 승인 창이 뜹니다)"
-MSG_PSGUARD = "PowerShell 도구에서는 지시 문서 이름이 든 명령 가운데 읽기 명령만 통과합니다 — 고칠 때는 Edit·Write 도구를 쓰세요(사용자 승인 창이 뜹니다)"
+MSG_PROTECTED = "지시 문서와 훅 코드는 셸이나 스크립트로 고칠 수 없습니다 — Edit·Write 도구로 고치세요(사용자 승인 창이 뜹니다)"
+MSG_PSGUARD = "PowerShell 도구에서는 지시 문서나 훅 코드의 이름이 든 명령 가운데 읽기 명령만 통과합니다 — 고칠 때는 Edit·Write 도구를 쓰세요(사용자 승인 창이 뜹니다)"
 
 FULL_PROMPT = "[구현 디스패치]\n" + "\n".join("## " + h for h in
               ["역할", "파일 소유권", "검증 재현성", "결정성", "기준선", "금지", "보고 형식", "읽기 범위"])
@@ -459,7 +474,8 @@ def stale_ref_tests(repo):
 
     RULE_DOCS = (("Edit(**/md-allowlist.txt)", "md-allowlist.txt"), ("Edit(CLAUDE.md)", "claude.md"), ("Edit(HANDOFF.md)", "handoff.md"),
                  ("Edit(.claude/settings.json)", ".claude/settings.json"), ("Edit(.claude/hook-messages.md)", ".claude/hook-messages.md"),
-                 ("Edit(.claude/agents/**)", ".claude/agents/**"), ("Edit(.claude/skills/**)", ".claude/skills/**"))
+                 ("Edit(.claude/agents/**)", ".claude/agents/**"), ("Edit(.claude/skills/**)", ".claude/skills/**"),
+                 ("Edit(scripts/harness-hook.py)", "scripts/harness-hook.py"), ("Edit(scripts/harness_hook/**)", "scripts/harness_hook/**"))
     for rule, doc in RULE_DOCS:
         found, _ = delta(ask_rules(lambda ask, rule=rule: [r for r in ask if r != rule]))
         check("rules: without %s the protected %s has one gap error, with the exact text" % (rule, doc), gaps(found) == [gap_text(doc)], str(gaps(found)))
@@ -481,6 +497,10 @@ def stale_ref_tests(repo):
     check("rules: a .claude file added to the protected list without a rule is an error", gaps(found) == [gap_text(".claude/zq-file.json")], str(gaps(found)))
     found, _ = delta(edit_docs_rules('"claude_dirs": ("agents",', '"claude_dirs": ("zq-dir", "agents",'))
     check("rules: a .claude folder added to the protected list without a rule is an error", gaps(found) == [gap_text(".claude/zq-dir/**")], str(gaps(found)))
+    found, _ = delta(edit_docs_rules('"hook_code": ("scripts/harness-hook.py",', '"hook_code": ("scripts/zq-hook.py", "scripts/harness-hook.py",'))
+    check("rules: a hook-code file added to the protected list without a rule is an error", gaps(found) == [gap_text("scripts/zq-hook.py")], str(gaps(found)))
+    found, _ = delta(edit_docs_rules('"scripts/harness_hook/"),', '"scripts/harness_hook/", "scripts/zq-dir/"),'))
+    check("rules: a hook-code folder added to the protected list without a rule is an error", gaps(found) == [gap_text("scripts/zq-dir/**")], str(gaps(found)))
     found, _ = delta(edit_docs_rules("PROTECTED_DOCS = {", 'PROTECTED_DOCS = {"zq": os.sep, '))
     errs = [l for s, l in found if s == "ERROR" and "PROTECTED_DOCS" in l]
     check("rules: a protected list that is not a literal is one read error, not a crash", len(errs) == 1 and errs[0].startswith("scripts/harness_hook/docs_rules.py:") and gaps(found) == [], str(found))
@@ -1005,7 +1025,7 @@ def group_guard_core():
                     ".claude/skills/x/SKILL.md", ".claude/agents/tester.md")
 
         def del_reason(path):
-            return "이 호출은 지시 문서(%s)를 지웁니다. 승인 창이 없는 실행(-p)에서는 거부됩니다. 지울지는 사용자가 정합니다." % path
+            return "이 호출은 지시 문서나 훅 코드(%s)를 지웁니다. 승인 창이 없는 실행(-p)에서는 거부됩니다. 지울지는 사용자가 정합니다." % path
 
         def del_asked(cmd, path, who="main", tool="Bash"):
             """(is an ask with exactly the delete message for `path`, the raw output)."""
@@ -1098,6 +1118,33 @@ def group_guard_core():
               and any(r[5] == "protected-delete-ask" and r[2] == "sub" and r[3] == "Explore" and r[6] == "rm -r -f .claude\\skills" and r[4] == "PowerShell" for r in logged)
               and any(r[5] == "protected-delete-ask" and r[4] == "PowerShell" and r[6] == "rm CLAUDE.md" for r in logged), str(logged[-3:]))
         check("a passing delete command logs no row", not any(r[5] == "protected-delete-ask" and r[6] in ("git rm --cached CLAUDE.md", "rm notes.txt") for r in logged))
+
+        # --- the hook code (scripts/harness-hook.py, scripts/harness_hook/) is protected like an instruction document: shell writes block,
+        # deletes ask, reads and the harness's own tools pass; for both roles ---
+        for who in ("main", "sub"):
+            who_ev = sub if who == "sub" else {}
+            for c in ("python scripts/harness-hook.py guard", "python scripts/test-harness-hook.py --list", "python scripts/test-harness-hook.py scripts/harness-hook.py",
+                      "python scripts/lint-harness.py", "cat scripts/harness-hook.py", "cat scripts/harness_hook/modes.py", "grep -n guard scripts/harness-hook.py",
+                      "git diff scripts/harness_hook/modes.py", "git add scripts/harness_hook/modes.py", "git commit -m \"fix scripts/harness_hook/ thing\"",
+                      "cp scripts/harness-hook.py $TMP/x/", "cp -r scripts/harness_hook \"$TMP/x/\"", "sed -i s/a/b/ $TMP/x/scripts/harness-hook.py",
+                      "sed -i s/a/b/ .scratch/scripts/harness_hook/modes.py", "sh scripts/install-into-project.sh X --force",
+                      "sh scripts/checkpoint-commit.sh 'fix scripts/harness_hook/ thing'", "python -m py_compile scripts/harness_hook/modes.py",
+                      "echo harness-hook.py", "rm scripts/harness-hook.py.bak", "rm scripts/harness_hook_old/x.py"):
+                code, out, err = run("guard", ev("Bash", {"command": c}, **who_ev), project)
+                check("hook code: Bash passes (%s): %s" % (who, c[:50]), code == 0 and out == "" and err == "", out + err)
+            code, out, err = run("guard", ev("PowerShell", {"command": "Get-Content scripts/harness-hook.py"}, **who_ev), project)
+            check("hook code: PowerShell read passes (%s)" % who, code == 0 and out == "" and err == "", out + err)
+            for c in ("echo x >> scripts/harness-hook.py", "sed -i s/a/b/ scripts/harness_hook/modes.py", "cp x scripts/harness-hook.py", "mv scripts/harness_hook y",
+                      "git checkout -- scripts/harness_hook/modes.py", "python -c \"open('scripts/harness_hook/modes.py','w')\"", "cmd /c \"echo a > scripts\\harness-hook.py\"",
+                      "echo x > scripts/harness_hook/new.py", "tee scripts/harness_hook/x.py", "echo x > Scripts\\Harness_Hook\\Modes.py"):
+                code, out, err = run("guard", ev("Bash", {"command": c}, **who_ev), project)
+                check("hook code: Bash write blocks (%s): %s" % (who, c[:50]), code == 2 and out == "" and MSG_PROTECTED in err, out + err)
+            for c, path in (("rm scripts/harness-hook.py", "scripts/harness-hook.py"), ("rm scripts/harness_hook/modes.py", "scripts/harness_hook/modes.py"),
+                            ("git rm scripts/harness-hook.py", "scripts/harness-hook.py"), ("rm -rf scripts/harness_hook/__pycache__", "scripts/harness_hook/__pycache__")):
+                del_ask(c, path, who)
+            code, out, err = run("guard", ev("PowerShell", {"command": "Set-Content scripts/harness-hook.py a"}, **who_ev), project)
+            check("hook code: PowerShell write blocks (%s)" % who, code == 2 and out == "" and MSG_PSGUARD in err.replace("\r\n", "\n"), out + err)
+            del_ask("Remove-Item scripts\\harness_hook\\modes.py", "scripts\\harness_hook\\modes.py", who, "PowerShell")
 
         # --- the PowerShell tool: a command that names an instruction document passes only when it is a read (rule protected-powershell);
         # a plain Remove-Item / del / ri asks like rm (protected-delete-ask); a block in any statement wins over an ask. The Bash tool is untouched. ---
@@ -2017,7 +2064,7 @@ def group_handoff():
             shutil.rmtree(iproj, ignore_errors=True)
     finally:
         shutil.rmtree(hconfig, ignore_errors=True)
-        shutil.rmtree(hproj, ignore_errors=True)
+        remove_git_tree(hproj)
         remove_state_file(sid)
 
 
@@ -2116,7 +2163,7 @@ def group_messages():
                         "python -c \"open('.claude/hook-messages.md','w').write('x')\"", "echo x | tee -a .claude/hook-messages.md",
                         "mv /tmp/x .claude/hook-messages.md", "python - <<'EOF'\nopen('.claude/hook-messages.md','w')\nEOF"):
             code, _, err = run("guard", ev("Bash", {"command": command}), mproj)
-            check("messages: shell write blocked: %s" % command.splitlines()[0], code == 2 and "지시 문서는 셸이나 스크립트로" in err, err)
+            check("messages: shell write blocked: %s" % command.splitlines()[0], code == 2 and "지시 문서와 훅 코드는 셸이나 스크립트로" in err, err)
         for command in ("cat .claude/hook-messages.md", "grep -n doc-guard .claude/hook-messages.md", "git diff .claude/hook-messages.md",
                         "git add .claude/hook-messages.md", "git commit -m 'edit .claude/hook-messages.md'", "wc -l .claude/hook-messages.md"):
             code, _, err = run("guard", ev("Bash", {"command": command}), mproj)
@@ -2587,7 +2634,7 @@ def group_secrets():
         check("-C/cd: cd back out judges the first repository", code == 0 and "시크릿 가드" not in err, err)
         code, out, err = run("guard", gev("git -C ignored/missing commit -m x"), gproj)
         check("-C/cd: a missing folder passes silently", code == 0 and "시크릿 가드" not in err, err)
-        shutil.rmtree(nested, ignore_errors=True)
+        remove_git_tree(nested)
 
         # the work tree: add && commit, -a, a path, the checkpoint script
         gwrite("src/new.py", "X = '%s'\n" % FAKE["AWS access key"])
@@ -2650,7 +2697,7 @@ def group_secrets():
         finally:
             shutil.rmtree(nrepo, ignore_errors=True)
     finally:
-        shutil.rmtree(gproj, ignore_errors=True)
+        remove_git_tree(gproj)
 
     # selfcheck wiring and the settings
     real_settings_path = os.path.join(os.path.dirname(HOOK), "..", ".claude", "settings.json")
@@ -2842,8 +2889,11 @@ def kill_tree(proc):
 def run_child(name, counts_path, live):
     """Run one group in a child process; return (name, output_text, counts_or_None, problem_or_None, seconds)."""
     start = time.time()
-    proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--child-counts", counts_path, name],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--child-counts", counts_path, name],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except OSError as e:  # the child could not be started: one named failure, not a traceback
+        return name, "", None, "could not start (%s: %s)" % (type(e).__name__, e), time.time() - start
     live.append(proc)
     out, _ = proc.communicate()
     seconds = time.time() - start

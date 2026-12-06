@@ -235,7 +235,7 @@ OTHER_INTERPRETERS = {"perl", "ruby", "powershell", "pwsh", "deno", "bun", "php"
 INLINE_FLAGS = {"-c", "-e", "-command", "-encodedcommand"}
 
 
-# The harness's own tools: python scripts/<tool> with an instruction document as an argument is not an unknown script.
+# The harness's own tools: python scripts/<tool> with an instruction document or a hook code path as an argument is not an unknown script.
 HARNESS_TOOLS = ("lint-harness.py", "incidents.py", "split-doc.py", "harness-hook.py", "handoff.py", "checkpoint-commit.sh", "test-*.py")
 
 
@@ -546,7 +546,7 @@ POWERSHELL_READ_CMDS = frozenset(
     "findstr rg grep wc compare-object diff select-object where-object sort-object format-table format-list out-host out-string".split())
 
 
-# The delete cmdlets and aliases: a one-stage statement that starts with one of these and names an instruction document asks the user
+# The delete cmdlets and aliases: a one-stage statement that starts with one of these and names an instruction document or hook code asks the user
 # (rule protected-delete-ask, like rm) instead of blocking. The one list of deletes for the PowerShell tool.
 POWERSHELL_DELETE_CMDS = frozenset("remove-item ri rm del erase rd rmdir".split())
 

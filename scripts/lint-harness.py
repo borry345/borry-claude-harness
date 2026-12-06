@@ -487,7 +487,7 @@ def read_protected_docs():
         for node in tree.body:
             if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "PROTECTED_DOCS" for t in node.targets):
                 value = ast.literal_eval(node.value)
-                if (isinstance(value, dict) and set(value) == {"named", "claude_files", "claude_dirs"}
+                if (isinstance(value, dict) and set(value) == {"named", "claude_files", "claude_dirs", "hook_code"}
                         and all(isinstance(v, (tuple, list)) and all(isinstance(x, str) and x for x in v) for v in value.values())):
                     return value
                 return None
@@ -498,7 +498,7 @@ def read_protected_docs():
 
 def check_protected_rules(permissions):
     """Every entry of the hook's protected list needs an Edit(...) rule in permissions.ask, or the Edit tool changes it without asking.
-    Only Edit rules count, in the three shapes the list has (case ignored); a rule with no list entry is not judged."""
+    Only Edit rules count, in the shapes the list has (case ignored; a hook_code entry ending in / needs Edit(<entry>**), any other Edit(<entry>)); a rule with no list entry is not judged."""
     docs = read_protected_docs()
     if docs is None:
         errors.append("%s: 보호 목록 PROTECTED_DOCS를 읽을 수 없다" % DOCS_FILE)
@@ -511,7 +511,8 @@ def check_protected_rules(permissions):
             paths.add(m.group(1).strip())
     wanted = ([(name, {name, "**/" + name}) for name in docs["named"]]
               + [(".claude/" + name, {".claude/" + name}) for name in docs["claude_files"]]
-              + [(".claude/%s/**" % name, {".claude/%s/**" % name}) for name in docs["claude_dirs"]])
+              + [(".claude/%s/**" % name, {".claude/%s/**" % name}) for name in docs["claude_dirs"]]
+              + [(rule, {rule}) for rule in (name + "**" if name.endswith("/") else name for name in docs["hook_code"])])
     for doc, shapes in wanted:
         if not paths & shapes:
             errors.append("보호 목록의 %s에 맞는 편집 승인 규칙(Edit)이 .claude/settings.json의 permissions.ask에 없습니다 — 편집 도구가 승인 없이 고칠 수 있습니다." % doc)

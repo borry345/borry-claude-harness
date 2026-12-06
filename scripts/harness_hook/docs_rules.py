@@ -6,13 +6,14 @@ from .common import SHELL_TOOLS
 from .shell import CONTENT_READERS, INLINE_FLAGS, PASS_CMDS, POWERSHELL_DELETE_CMDS, POWERSHELL_READ_CMDS, SHELLS, assignments, bash_reveals, cmd_name, delete_operands, expanded, harness_tool, inline_interpreter, is_interpreter, lead, parse_bash, parse_powershell, shell_write_targets
 
 
-# The instruction documents no script or shell command may write: the one place the set is written (lowercase; matched
+# The instruction documents and the hook code (scripts/harness-hook.py, scripts/harness_hook/) no script or shell command may write: the one place the set is written (lowercase; matched
 # case-insensitively, either slash). It mirrors the Edit(...) rules in .claude/settings.json permissions.ask; scripts/lint-harness.py checks
 # that every entry has such a rule, reading this literal with ast.literal_eval (never importing it), so keep it a pure literal. Both matchers below derive from it.
 PROTECTED_DOCS = {
     "named": ("claude.md", "handoff.md", "md-allowlist.txt"),  # by file name, wherever they sit (md-allowlist.txt registers new document kinds)
     "claude_files": ("settings.json", "hook-messages.md"),  # files directly in a .claude/ folder
     "claude_dirs": ("agents", "skills"),  # everything under .claude/<dir>/
+    "hook_code": ("scripts/harness-hook.py", "scripts/harness_hook/"),  # 저장소 기준 경로; /로 끝나면 그 폴더 아래 전부
 }
 
 
@@ -20,12 +21,13 @@ def protected_alt(key):
     return "|".join(re.escape(n) for n in PROTECTED_DOCS[key])
 
 
-# For a name inside a command text (an inline interpreter script, a message...).
+# For a name inside a command text (an inline interpreter script, a message...). The hook code (its own file and folder, one pattern per entry)
+# is named by the path from the repository root, with the same look-behind as a document name.
 PROTECTED_PATTERNS = (
     r"(?<![\w.-])(?:%s)\b" % protected_alt("named"),
     r"\.claude/(?:%s)/" % protected_alt("claude_dirs"),
     r"\.claude/(?:%s)\b" % protected_alt("claude_files"),
-)
+) + tuple(r"(?<![\w.-])" + re.escape(e) + ("" if e.endswith("/") else r"\b") for e in PROTECTED_DOCS["hook_code"])
 
 
 # Documents a subagent may not read (lowercase name -> rule id in logs/guard-blocks.tsv, which is also the message name); the PM may.
@@ -144,7 +146,8 @@ def names_protected(text, tvars, cwd_temp):
 # For a word that is written to: exactly the document (CLAUDE.md.bak is not), or a path under a protected .claude/ folder.
 PROTECTED_TARGET = (r"(?:^|/)(?:%s)$" % protected_alt("named"),
                     r"(?:^|/)\.claude/(?:%s)$" % protected_alt("claude_files"),
-                    r"(?:^|/)\.claude/(?:%s)(?:/|$)" % protected_alt("claude_dirs"))
+                    r"(?:^|/)\.claude/(?:%s)(?:/|$)" % protected_alt("claude_dirs")
+                    ) + tuple(r"(?:^|/)" + re.escape(e.rstrip("/")) + ("(?:/|$)" if e.endswith("/") else "$") for e in PROTECTED_DOCS["hook_code"])
 
 
 def protected_target(text, tvars, cwd_temp):

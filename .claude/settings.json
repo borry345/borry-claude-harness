@@ -27,7 +27,9 @@
       "Edit(.claude/settings.json)",
       "Edit(.claude/hook-messages.md)",
       "Edit(.claude/agents/**)",
-      "Edit(.claude/skills/**)"
+      "Edit(.claude/skills/**)",
+      "Edit(scripts/harness-hook.py)",
+      "Edit(scripts/harness_hook/**)"
     ],
     "allow": [
       "Bash(sh scripts/checkpoint-commit.sh:*)",
