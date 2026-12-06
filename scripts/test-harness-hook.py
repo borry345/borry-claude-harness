@@ -5,12 +5,23 @@
   python scripts/test-harness-hook.py --list          print the group names with a short description, run nothing
   python scripts/test-harness-hook.py NAME [NAME...]  run only these groups (always in table order)
   python scripts/test-harness-hook.py -k TEXT         run the groups whose name contains TEXT (may be repeated)
+  python scripts/test-harness-hook.py -j N [...]      opt-in: run the selected groups in parallel, at most N child processes at a time
+                                                      (-j 0 or -j auto = min(selected groups, CPU count); -j 1 = one child at a time)
+
+Parallel mode (-j): each group runs in its own child process (this file, one group name, plus a hidden --child-counts FILE
+option). The child writes its counts to FILE as JSON only when it finishes normally; the parent never reads counts from
+the child's printed output, so a child that prints a fake "N passed, M failed" line cannot fool it. A child that crashes,
+is killed, exits with a code other than 0/1, writes no or a malformed/mismatched counts file counts as one failure and a
+message names the group. Each group's output is printed as one block under a header line, in table order (a block appears
+as soon as it and all earlier groups are done). The final line is the same as a serial run of the same selection. There is
+no per-child timeout (a hung child hangs the run); on Ctrl-C or an exception the parent kills the children still running.
 
 A full run prints "N passed, M failed" as its last line. A partial run prints a different last line instead
 ("부분 실행: N passed, M failed (묶음 NAME만, 전체 통과가 아님)") so it is never mistaken for a full pass.
 Exit code: 1 on any failed check, 0 otherwise, 2 for an unknown group name or a -k that matches nothing (nothing is run).
 """
 import argparse
+import concurrent.futures
 import json
 import os
 import re
@@ -2519,6 +2530,18 @@ GROUPS = (
 )
 
 
+def parse_jobs(text):
+    if text == "auto":
+        return 0
+    try:
+        n = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("%r is not a number or 'auto'" % text)
+    if n < 0:
+        raise argparse.ArgumentTypeError("must be 0 (auto) or greater")
+    return n
+
+
 def parse_args(argv):
     names = [g[0] for g in GROUPS]
     parser = argparse.ArgumentParser(
@@ -2526,7 +2549,11 @@ def parse_args(argv):
         epilog="groups: " + ", ".join(names))
     parser.add_argument("groups", nargs="*", metavar="GROUP", help="run only these groups (names as printed by --list)")
     parser.add_argument("-k", dest="substrings", action="append", default=[], metavar="TEXT", help="run the groups whose name contains TEXT")
+    parser.add_argument("-j", dest="jobs", type=parse_jobs, default=None, metavar="N",
+                        help="run the selected groups in parallel, at most N child processes at a time "
+                             "(0 or 'auto' = min(selected groups, CPU count); default: serial in this process)")
     parser.add_argument("--list", action="store_true", help="print the group names with a short description and run nothing")
+    parser.add_argument("--child-counts", dest="child_counts", metavar="FILE", help=argparse.SUPPRESS)  # internal: used by -j children
     args = parser.parse_args(argv)
     if args.list:
         return args, None
@@ -2536,9 +2563,88 @@ def parse_args(argv):
     for text in args.substrings:
         if not any(text in name for name in names):
             parser.error("-k %s matches no group; valid groups: %s" % (text, ", ".join(names)))
+    if args.child_counts and (args.jobs is not None or len(args.groups) != 1 or args.substrings):
+        parser.error("--child-counts is internal: exactly one group name, no -j, no -k")
     if not args.groups and not args.substrings:
         return args, list(GROUPS)
     return args, [g for g in GROUPS if g[0] in args.groups or any(t in g[0] for t in args.substrings)]
+
+
+def final_line(selected, passed, failed):
+    if len(selected) == len(GROUPS):
+        return "%d passed, %d failed" % (passed, failed)
+    return "부분 실행: %d passed, %d failed (묶음 %s만, 전체 통과가 아님)" % (passed, failed, ", ".join(g[0] for g in selected))
+
+
+def kill_tree(proc):
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+    proc.kill()
+
+
+def run_child(name, counts_path, live):
+    """Run one group in a child process; return (name, output_text, counts_or_None, problem_or_None, seconds)."""
+    start = time.time()
+    proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--child-counts", counts_path, name],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    live.append(proc)
+    out, _ = proc.communicate()
+    seconds = time.time() - start
+    text = out.decode("utf-8", errors="replace")  # the child writes utf-8 (see main), whatever the console code page is
+    counts = None
+    problem = None
+    if proc.returncode not in (0, 1):
+        problem = "exit code %s (crashed or killed)" % proc.returncode
+    else:
+        try:
+            with open(counts_path, encoding="utf-8") as f:
+                data = json.load(f)
+            if (data.get("group") != name or not isinstance(data.get("passed"), int) or not isinstance(data.get("failed"), int)
+                    or data["passed"] < 0 or data["failed"] < 0):
+                problem = "malformed counts report %r" % (data,)
+            elif (data["failed"] > 0) != (proc.returncode == 1):
+                problem = "exit code %d does not match reported failed=%d" % (proc.returncode, data["failed"])
+            else:
+                counts = (data["passed"], data["failed"])
+        except (OSError, ValueError, AttributeError) as e:
+            problem = "no valid counts report (%s: %s)" % (type(e).__name__, e)
+    return name, text, counts, problem, seconds
+
+
+def run_parallel(selected, jobs):
+    cpu = os.cpu_count() or 1
+    workers = min(len(selected), cpu) if jobs == 0 else min(jobs, len(selected))
+    tmp = tempfile.mkdtemp(prefix="hookpar-")
+    live = []
+    passed = failed = 0
+    broken = []
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
+    try:
+        futures = [pool.submit(run_child, g[0], os.path.join(tmp, "%s.json" % g[0]), live) for g in selected]
+        for fut in futures:  # table order; a block is printed as soon as it and every earlier group are done
+            name, text, counts, problem, seconds = fut.result()
+            if counts is not None:
+                passed += counts[0]
+                failed += counts[1]
+                print("=== %s: %d passed, %d failed (%.1fs) ===" % (name, counts[0], counts[1], seconds))
+            else:
+                failed += 1  # a broken child is one failure, so the final line cannot look like a clean pass
+                broken.append(name)
+                print("=== %s: NO VALID RESULT (%.1fs) ===" % (name, seconds))
+            sys.stdout.write(text if text.endswith("\n") or not text else text + "\n")
+            if problem:
+                print("ERROR: group %s: %s" % (name, problem))
+            sys.stdout.flush()
+    finally:
+        for proc in live:
+            kill_tree(proc)
+        pool.shutdown(wait=True, cancel_futures=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+    if broken:
+        print("ERROR: %d group(s) gave no valid result: %s (counted as one failure each)" % (len(broken), ", ".join(broken)))
+    return passed, failed
 
 
 def main(argv=None):
@@ -2550,13 +2656,21 @@ def main(argv=None):
         for name, description, _ in GROUPS:
             print("%-*s  %s" % (width, name, description))
         return 0
-    for _, _, group in selected:
-        group()
-    if len(selected) == len(GROUPS):
-        print("%d passed, %d failed" % (PASSED, FAILED))
+    if args.child_counts:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # the parent decodes utf-8
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+        selected[0][2]()
+        with open(args.child_counts, "w", encoding="utf-8") as f:
+            json.dump({"group": selected[0][0], "passed": PASSED, "failed": FAILED}, f)
+        return 1 if FAILED else 0
+    if args.jobs is not None:
+        passed, failed = run_parallel(selected, args.jobs)
     else:
-        print("부분 실행: %d passed, %d failed (묶음 %s만, 전체 통과가 아님)" % (PASSED, FAILED, ", ".join(g[0] for g in selected)))
-    return 1 if FAILED else 0
+        for _, _, group in selected:
+            group()
+        passed, failed = PASSED, FAILED
+    print(final_line(selected, passed, failed))
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
