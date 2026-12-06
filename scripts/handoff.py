@@ -9,9 +9,10 @@ The written cell is stamped as "YYYY-MM-DD HH:MM:SS" (local time); the base comm
 file. Notes with a date-only value ("YYYY-MM-DD") are read the same way, and so are the older notes whose second header line is the
 read-date cell (the read date is ignored; a stamp rewrites the three lines with the current names). --today (tests only) is stamped as
 given: a date-only value stays date-only, so only a missing --today stamps the current time. clear puts the body back to the blank-form
-sentence and empties the three cells.
+sentence and empties the three cells; on an old-format file it replaces the whole file with the blank form (the old content is dropped;
+CRLF when the old first line ends with CRLF), and on a missing file it refuses.
 
-Only the three header lines (and, for clear, the body) are ever rewritten: every other byte (line endings, final newline) is kept, and the
+Only the three header lines (and, for clear, the body) are ever rewritten (but for clear on an old-format file, see above): every other byte (line endings, final newline) is kept, and the
 result is verified after writing (the original is restored on a mismatch). scripts/harness_hook/modes.py (the selfcheck mode) imports parse() and commits_since()
 from this file, so the state rules live here only.
 """
@@ -27,6 +28,7 @@ WRITTEN_LABELS = ("작성 시각:", "작성 날짜:")
 READ_LABELS = ("읽은 시각:", "읽은 날짜:")  # the second line of the older three-cell notes: read, and ignored
 GIT_TIMEOUT = 3
 NONE_SENTENCE = "아직 인수인계가 없다. 쓰는 때와 양식은 `handoff-writing` 스킬에 있다."
+BLANK_FORM = "# 세션 인수인계\n\n" + "\n".join(LABELS) + "\n\n" + NONE_SENTENCE + "\n"
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?")
 SESSION_RE = re.compile(r"[0-9a-fA-F]{8}")
 COMMIT_RE = re.compile(r"[0-9a-fA-F]{7,40}")
@@ -264,8 +266,16 @@ def cmd_written(note, args):
 
 
 def cmd_clear(note, args):
-    if note.state in ("absent", "old-format"):
-        return fail("HANDOFF.md가 없거나 옛 형식입니다 — 새 양식이 아니면 비울 수 없습니다. 아무것도 쓰지 않았습니다.")
+    if note.state == "absent":
+        return fail("HANDOFF.md가 없습니다 — 비울 수 없습니다. 아무것도 쓰지 않았습니다.")
+    if note.state == "old-format":
+        form = BLANK_FORM.encode("utf-8")
+        if note.raw.split(b"\n", 1)[0].endswith(b"\r"):
+            form = form.replace(b"\n", b"\r\n")
+        if not replace_file(args.file, note.raw, form, lambda check: parse_bytes(check).state == "none"):
+            return fail("검증 실패. 원본을 복구했습니다. 아무것도 바뀌지 않았습니다.")
+        print("옛 형식이던 파일을 새 빈 양식으로 바꿨습니다(옛 내용은 지워졌습니다) — %s" % os.path.basename(args.file))
+        return 0
     if note.state == "none" and not (note.written or note.session or note.base) and not note.legacy:
         print("이미 비어 있습니다 — 아무것도 쓰지 않았습니다.")
         return 0

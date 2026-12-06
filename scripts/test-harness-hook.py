@@ -1381,7 +1381,7 @@ def group_handoff():
 
         MSG_H_UNSTAMPED = ("하네스 안내: HANDOFF.md에 본문이 있는데 작성 시각이 없습니다 — 사용자에게 알릴 일입니다. "
                            "방금 쓴 쪽지라면 python scripts/handoff.py written --session <목록 id> 를 실행합니다.")
-        MSG_H_OLD = "하네스 안내: HANDOFF.md가 옛 형식입니다(작성 시각·쓴 세션 줄이 없음). 새 양식으로 바꾸는 방법은 README의 설치 절에 있습니다."
+        MSG_H_OLD = "하네스 안내: HANDOFF.md가 옛 형식입니다(작성 시각·쓴 세션 줄이 없음). `python scripts/handoff.py clear`로 새 양식으로 바꿀 수 있습니다(옛 내용은 지워집니다)."
 
         def msg_h_long(n):
             return "하네스 안내: HANDOFF.md가 %d줄입니다(권장 24줄 안쪽). 다음 인수인계 때 통째로 고쳐 쓰고 지난 내용을 지우면 줄어듭니다." % n

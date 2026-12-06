@@ -18,6 +18,7 @@ BASE = "0123456789abcdef0123456789abcdef01234567"
 RESULTS = []
 
 NONE_SENTENCE = "아직 인수인계가 없다. 쓰는 때와 양식은 `handoff-writing` 스킬에 있다."
+BLANK_FORM = "# 세션 인수인계\n\n작성 시각:\n쓴 세션:\n기준 커밋:\n\n" + NONE_SENTENCE + "\n"
 BODY = ["- **어디까지 왔는가**: 기획 끝, 구현 ①부터 남음", "- **다음 세션의 시작점**: 구현 ① 디스패치", "- **커밋 안 된 작업**: 없음"]
 
 
@@ -369,9 +370,27 @@ def t_clear():
         old = "# 점검표\n\n- 하나\n".encode("utf-8")
         p = wr(d, old)
         rc, o, e = run(p, ["clear"])
-        check("clear refuses old-format", rc == 1 and rd(p) == old and len((o + e).strip().splitlines()) == 1, repr(o + e))
+        OLD_MSG = "옛 형식이던 파일을 새 빈 양식으로 바꿨습니다(옛 내용은 지워졌습니다) — HANDOFF.md"
+        form = BLANK_FORM.encode("utf-8")
+        for label, data, expected in (
+            ("LF", old, form),
+            ("CRLF", old.replace(b"\n", b"\r\n"), form.replace(b"\n", b"\r\n")),
+            ("empty", b"", form),
+            ("header-incomplete", "# 세션 인수인계\n\n작성 시각:\n쓴 세션:\n".encode("utf-8"), form),
+            ("header-misordered", "# 세션 인수인계\n\n작성 시각:\n기준 커밋:\n쓴 세션:\n\n본문\n".encode("utf-8"), form),
+        ):
+            p = wr(d, data)
+            rc, o, e = run(p, ["clear"])
+            check("clear overwrites old-format (%s)" % label, rc == 0 and rd(p) == expected, repr((rc, rd(p))))
+            check("clear old-format (%s): exactly the one line" % label, o.splitlines() == [OLD_MSG] and e == "", repr((o, e)))
+            note = load_module().parse(p)
+            check("clear old-format (%s): re-parses as none with empty cells" % label,
+                  note.state == "none" and not (note.written or note.session or note.base), note.state)
+        rc, o, e = run(p, ["clear"])
+        check("clear after the overwrite is the already-empty case", rc == 0 and "이미 비어 있습니다" in o, repr(o + e))
         rc, o, e = run(os.path.join(d, "nope.md"), ["clear"])
         check("clear refuses absent and creates nothing", rc == 1 and not os.path.exists(os.path.join(d, "nope.md")), repr(o + e))
+        check("clear absent: exact sentence", (o + e).splitlines() == ["HANDOFF.md가 없습니다 — 비울 수 없습니다. 아무것도 쓰지 않았습니다."], repr(o + e))
     # a verification failure restores the original
     with tempfile.TemporaryDirectory() as d:
         data = build("\r\n", written="2026-11-26", session="9f0b4edb", base=BASE)
@@ -393,6 +412,26 @@ def t_clear():
               not module.cleared_ok(note, b"x" + blank("\r\n")) and module.cleared_ok(note, blank("\r\n")))
 
 
+def t_blank_form():
+    module = load_module()
+    check("BLANK_FORM is built from the labels and the none sentence",
+          getattr(module, "BLANK_FORM", None) == "# 세션 인수인계\n\n" + "\n".join(module.LABELS) + "\n\n" + module.NONE_SENTENCE + "\n", repr(getattr(module, "BLANK_FORM", None)))
+    root = os.path.dirname(os.path.dirname(SCRIPT))
+    with open(os.path.join(root, "HANDOFF.md"), "rb") as f:
+        shipped = f.read().replace(b"\r\n", b"\n")
+    check("the harness HANDOFF.md equals the blank form built in code", shipped == getattr(module, "BLANK_FORM", "").encode("utf-8"), repr(shipped))
+    # a failed verification on an old-format file restores the original
+    with tempfile.TemporaryDirectory() as d:
+        data = "# 점검표\r\n\r\n- 하나\r\n".encode("utf-8")
+        p = wr(d, data)
+        original = module.replace_file
+        module.replace_file = lambda path, old, new, accepted: original(path, old, new, lambda check_bytes: False)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = module.main(["clear", "--file", p])
+        check("clear old-format: a failed verification restores the original", rc == 1 and rd(p) == data and "복구" in out.getvalue(), repr((rc, out.getvalue(), rd(p))))
+
+
 def main():
     os.environ["GIT_CEILING_DIRECTORIES"] = tempfile.gettempdir()
     t_states()
@@ -406,6 +445,7 @@ def main():
     t_line_count()
     t_commits()
     t_clear()
+    t_blank_form()
     print("%d passed, %d failed" % (sum(RESULTS), len(RESULTS) - sum(RESULTS)))
     return 0 if all(RESULTS) else 1
 

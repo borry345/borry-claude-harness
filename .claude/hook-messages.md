@@ -247,7 +247,7 @@ git을 쓸 수 없거나 저장소가 아님
 ## session-handoff-old-format
 > HANDOFF.md가 옛 형식일 때 (selfcheck)
 
-하네스 안내: HANDOFF.md가 옛 형식입니다(작성 시각·쓴 세션 줄이 없음). 새 양식으로 바꾸는 방법은 README의 설치 절에 있습니다.
+하네스 안내: HANDOFF.md가 옛 형식입니다(작성 시각·쓴 세션 줄이 없음). `python scripts/handoff.py clear`로 새 양식으로 바꿀 수 있습니다(옛 내용은 지워집니다).
 
 ## session-handoff-long
 > HANDOFF.md가 권장 줄 수를 넘을 때 (selfcheck). 빈칸: 파일 이름, 줄 수, 권장 줄 수
