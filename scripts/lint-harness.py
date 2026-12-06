@@ -55,7 +55,7 @@ DUPLICATE_MIN_CHARS = 60
 # Two paragraphs in different files sharing this many markers (figures, dates, run names) are
 # reported as likely saying the same thing, whatever language each is written in.
 SHARED_MARKER_MIN = 4
-SKIP_DIRS = {".git", "node_modules", ".scratch"}
+SKIP_DIRS = {".git", "node_modules", ".scratch", "OPEN_ITEMS", "logs"}
 
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 SKILL_REF = re.compile(r"`([a-z][a-z0-9-]+)` 스킬")

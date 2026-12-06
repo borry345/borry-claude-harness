@@ -236,6 +236,21 @@ def stale_ref_tests(repo):
     finally:
         shutil.rmtree(base, ignore_errors=True)
 
+    # --- placement: folders the plugin and the hooks write to (git-ignored) are not placement errors; any other stray .md is
+    def make_md(*rels):
+        def go(copy):
+            for rel in rels:
+                os.makedirs(os.path.join(copy, os.path.dirname(rel)), exist_ok=True)
+                put(copy, rel, "# x\n", mode="wb")
+        return go
+
+    found, _ = delta(make_md("OPEN_ITEMS/x.md", "OPEN_ITEMS/history/x.md"))
+    check("stale: .md files under OPEN_ITEMS/ are not a placement error", not any("허용 목록 밖" in l for s, l in found), str(found))
+    found, _ = delta(make_md("logs/x.md"))
+    check("stale: an .md file under logs/ is not a placement error", not any("허용 목록 밖" in l for s, l in found), str(found))
+    found, _ = delta(make_md("stray/x.md"))
+    check("stale: an .md file in another folder is still a placement error", any(s == "ERROR" and l.startswith("stray/x.md:") and "허용 목록 밖" in l for s, l in found), str(found))
+
     # --- what each check catches
     found, _ = delta(move("scripts/incidents.py", "scripts/incident-log.py"))
     errs = [l for s, l in found if s == "ERROR"]

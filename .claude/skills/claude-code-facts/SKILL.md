@@ -53,7 +53,7 @@ description: Claude Code 동작에 대한 실측·공식 문서 확인 기록. �
 - **도구 목록만으로는 "이 파일은 건드리지 마라"를 강제하지 못한다.** `Write`·`Edit`는 특정 파일로 제한되지 않는다. 파일 소유권은 프롬프트의 문구, team-lead의 사후 감지, PM의 `git diff --numstat`에 의존하는 소프트 제약이다.
 - **턴 종료(`Stop`) 훅은 모델을 돌려보낼 수 있다**(공식과 실측, 2026-11-25, `claude -p`와 대화형). 입력에 `last_assistant_message`, `transcript_path`, `stop_hook_active`가 온다. exit 2와 stderr, 또는 `{"decision":"block","reason"}`으로 돌려보낸다. 8번 연속으로 돌려보내면 무시된다. 사용자가 중단했거나 API 오류로 끝난 턴에는 불리지 않고, 알림으로 시작된 턴에는 불린다. 세션 기록 파일은 늦게 쓰일 수 있으므로 "이번 턴에 무엇을 했는가"를 기록 파일로 판정하지 않는다.
 - **`PreToolUse` 훅의 차단은 권한 규칙보다 먼저 평가된다**(공식과 실측, 2026-11-25). 훅이 막으면 모델은 훅의 문구를 받는다. 훅의 허용은 `deny` 규칙을 넘지 못한다.
-- **플러그인 모듈은 설정 훅 이벤트를 `classic.` 접두어로 받는다**(공식 plugins/mods/events와 실측, 2026-11-25). `classic.Stop`에서 `{ block }`을 돌려주면 모델이 돌려보내진다. 순서는 관리 훅, 모듈, 다른 설정 훅이고, 모듈이 `next` 없이 답하면 그 아래 훅은 돌지 않는다. 훅 자체의 시간 한도는 10초이고 실패와 초과는 건너뛴다. 조직이 Claude Code를 관리하는 환경에서는 사용자가 설치한 플러그인의 `classic.*` 훅이 돌지 않는다. 문서는 이 API를 초기 공개라고 적는다.
+- **플러그인 모듈은 설정 훅 이벤트를 `classic.` 접두어로 받는다**(공식 plugins/mods/events와 실측, 2026-11-25). `classic.Stop`에서 `{ block }`을 돌려주면 모델이 돌려보내진다. 순서는 관리 훅, 모듈, 다른 설정 훅이고, 모듈이 `next` 없이 답하면 그 아래 훅은 돌지 않는다. 훅 자체의 시간 한도는 10초이고 실패와 초과는 건너뛴다. 조직이 Claude Code를 관리하는 환경에서는 사용자가 설치한 플러그인의 `classic.*` 훅이 돌지 않는다.
 
 ## 권한 규칙
 
@@ -68,10 +68,10 @@ description: Claude Code 동작에 대한 실측·공식 문서 확인 기록. �
 - **셸 도구로 줄바꿈을 세면 틀린다**(Windows, Git Bash). `grep -c $'\r'`와 `tr -cd '\r' | wc -c`는 CR을 잘못 세고, `sed -i 's/\r$//'`는 조용히 실패하며, `sed -i` 자체가 파일을 LF로 바꾼다. 줄바꿈을 세야 하면 Python 바이트 모드(`open(p, "rb")`)로 센다. 줄바꿈은 `.gitattributes`가 저장소 안에서 통일하므로 평소에는 세거나 맞출 일이 없다.
 - **플러그인의 패널은 좁은 터미널에서 자리를 잡지 못한다**(2026-11-19, 2.1.325). 사용자가 요청하지 않은 패널(`$.ui.open`)은 터미널 폭이 144칸 이상일 때만 놓이고, 그렇지 않으면 `{ isPlaced: false }`가 온다. 화면이 없는 것(`$.session.surfaces()`가 빔)과 다른 상태다. 사용자가 명령으로 연 패널은 폭과 무관하게 놓인다. 근거: 커밋 a71792b.
 
-- **`ask` 규칙의 `Edit(경로)`는 `Edit`·`Write`와 하위 에이전트의 `Edit`를 승인 요청으로 넘기지만, 셸 리다이렉션은 덮지 않는다**(실측 2026-11-27, 2.1.332, `claude -p`, 시험 폴더). `echo 시험 >> CODING_GUIDE.md`는 `ask` 규칙을 그냥 지나가 파일이 바뀌었고, 같은 명령을 `deny`에 두면 `Permission to use Bash with command … has been denied.`로 막혔다. 공식도 리다이렉션 검사를 "your `Edit` allow and deny rules, protected paths, and the working directories"로 적고 `ask`를 넣지 않는다(permissions, Redirections). 그래서 셸로 지시 문서를 쓰는 길은 `guard` 훅이 막는다.
+- **`ask` 규칙의 `Edit(경로)`는 `Edit`·`Write`와 하위 에이전트의 `Edit`를 승인 요청으로 넘기지만, 셸 리다이렉션은 덮지 않는다**(실측 2026-11-27, 2.1.332, `claude -p`, 시험 폴더). 당시 지시 문서였던 파일에 `echo 시험 >>`로 쓰자 `ask` 규칙을 그냥 지나가 파일이 바뀌었고, 같은 명령을 `deny`에 두면 `Permission to use Bash with command … has been denied.`로 막혔다. 공식도 리다이렉션 검사를 "your `Edit` allow and deny rules, protected paths, and the working directories"로 적고 `ask`를 넣지 않는다(permissions, Redirections). 그래서 셸로 지시 문서를 쓰는 길은 `guard` 훅이 막는다.
 - **`ask`는 `--allowedTools`·`acceptEdits`·`bypassPermissions`보다 앞선다**(실측 같은 날). 세 가지 어느 것도 `Edit`·`Write`의 승인 요청을 없애지 못했다. 공식: "Claude Code doesn't auto-approve … Tools matched by an explicit ask rule"(permission-modes), "a matching ask rule prompts even when a more specific allow rule also matches"(permissions).
 - **화면이 없는 실행에서 `ask`는 거부로 끝난다**(실측 같은 날, `-p`). 문구: `Claude requested permissions to write to <경로>, but you haven't granted it yet.` 쓰려면 사람이 답할 수 있는 세션이어야 한다.
-- **Windows에 Git Bash가 있으면 `Bash`에 `deny` 규칙이 하나라도 있을 때 PowerShell 도구가 경고 없이 꺼진다. `CLAUDE_CODE_USE_POWERSHELL_TOOL=1`을 주면 켜진다**(공식 tools-reference, 실측 2.1.332: 하네스 설치본에서 기본으로는 없었고 이 변수를 주자 켜졌다). 하네스의 `deny`에는 `Bash(git push --force:*)`가 있다. `guard`·`tool-failure` 훅은 PowerShell 도구에도 연결돼 있다(HANDOFF.md·옛 RUN_LOG.md·INCIDENTS.md의 내용을 보는 명령만 판정한다. 파서가 셸(POSIX)용이라 `-Path` 같은 이름 붙은 인자, `Set-Content`·`Out-File` 같은 쓰기 cmdlet, `[IO.File]::`은 판정하지 못한다).
+- **Windows에 Git Bash가 있으면 `Bash`에 `deny` 규칙이 하나라도 있을 때 PowerShell 도구가 경고 없이 꺼진다. `CLAUDE_CODE_USE_POWERSHELL_TOOL=1`이나 범위를 정한 `PowerShell(...)` 규칙이 있으면 켜진다**(공식 tools-reference, 2026-12-06 확인. 실측 2.1.332: 하네스 설치본에서 기본으로는 없었고 이 변수를 주자 켜졌다). 하네스의 `deny`에는 `Bash(git push --force:*)`가 있다. **`Bash` 권한 규칙은 PowerShell 도구를 막지 않는다**(공식 tools-reference: "a `Bash` rule doesn't restrict the PowerShell tool"). PowerShell 도구가 켜지면 git 승인 규칙과 강제 푸시 거부가 그쪽에는 없다. `guard`·`tool-failure` 훅은 PowerShell 도구에도 연결돼 있다. 지시 문서나 훅 코드의 이름이 든 명령은 읽기 명령만 통과하고, 지우기 명령은 승인 창으로 간다.
 
 ## 공식 문서 인용의 검증 방법
 
