@@ -317,6 +317,8 @@ def inline_interpreter(cmd, args, seg):
         return any(re.fullmatch(r"-\w*c\w*", t) for t in ts) or bool(seg.bodies)
     if is_interpreter(cmd):
         return any(t in INLINE_FLAGS for t in ts) or "-" in ts or bool(seg.bodies)
+    if cmd == "cmd":  # cmd /c "..." and cmd /k "..." (// is the MSYS spelling; /c"..." arrives as one word with the text after the flag)
+        return any(re.fullmatch(r"/{1,2}[ck]", t) or re.match(r"/{1,2}[ck]\S*\s", t) for t in ts)
     return False
 
 
@@ -484,6 +486,31 @@ def git_write_operands(args):
     return [t for t in rest if not (t.startswith("-") and len(t) > 1)]
 
 
+def delete_operands(cmd, args):
+    """Words `rm`, `unlink` and `git rm` delete (options skipped; after `--` everything is an operand). `git rm --cached` only untracks, the
+    file stays: no operands, like `git restore --staged` above. Not seen: find -delete, shutil/os calls, cmdlets, a file deleted by a script."""
+    ts = [a[0] for a in args if not a[2]]
+    if cmd == "git":
+        i = 0
+        while i < len(ts) and ts[i].startswith("-"):
+            i += 2 if ts[i] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else 1
+        if i >= len(ts) or ts[i].lower() != "rm":
+            return []
+        ts = ts[i + 1:]
+    elif cmd not in ("rm", "unlink"):
+        return []
+    found, options = [], True
+    for t in ts:
+        if options and t == "--":
+            options = False
+        elif options and t.startswith("-") and len(t) > 1:
+            if cmd == "git" and len(t) >= 4 and "--cached".startswith(t):  # git takes any unambiguous abbreviation
+                return []
+        else:
+            found.append(t)
+    return found
+
+
 def shell_write_targets(cmd, args, seg):
     """Words this command writes to: redirect targets, tee/truncate operands, the files of sed -i / perl -i / ruby -i,
     the destination of cp/mv/install/ln (and the source of mv), dd of=, the files git checkout/restore overwrite."""
@@ -509,3 +536,139 @@ def shell_write_targets(cmd, args, seg):
     elif cmd == "git":
         targets += git_write_operands(args)
     return targets
+
+
+# ---- PowerShell reading (the PowerShell tool): statements split outside quotes, here-strings, comments and brackets; stages split at | ----
+# The commands a PowerShell stage may start with and still only read (cmdlets and their aliases, plus a few native tools). Deliberately
+# narrow; git and the harness's own tools are read as well (see ps_step_is_read in docs_rules.py). The one list of reads for the PowerShell tool.
+POWERSHELL_READ_CMDS = frozenset(
+    "get-content gc cat type select-string sls get-item gi get-childitem gci ls dir test-path get-filehash resolve-path measure-object "
+    "findstr rg grep wc compare-object diff select-object where-object sort-object format-table format-list out-host out-string".split())
+
+
+# The delete cmdlets and aliases: a one-stage statement that starts with one of these and names an instruction document asks the user
+# (rule protected-delete-ask, like rm) instead of blocking. The one list of deletes for the PowerShell tool.
+POWERSHELL_DELETE_CMDS = frozenset("remove-item ri rm del erase rd rmdir".split())
+
+
+PS_HERE_START = re.compile(r"[ \t]*\r?\n")  # what must follow @' or @" for a here-string
+
+
+class PsStatement:
+    """One PowerShell statement: text (as written, comments left out), steps (one list of (word, quoted, False) tuples per pipeline
+    stage; the Seg word shape, so harness_tool can read them), complex (a ( { or backtick outside quotes, or a $( inside a double-quoted string)."""
+    __slots__ = ("text", "steps", "complex")
+
+    def __init__(self):
+        self.text = []
+        self.steps = [[]]
+        self.complex = False
+
+
+def parse_powershell(command):
+    """Statements of a PowerShell command line. A statement ends at ; newline && || and at an & that is not the call operator, outside quotes,
+    here-strings (@'...'@ and @"..."@), comments (# to the end of the line, <# #>) and brackets. '' is a quote inside '...', a backtick
+    escapes inside "...". Not a PowerShell parser: it only has to be right about where a statement and its first word are."""
+    s, n = command, len(command)
+    out, st = [], PsStatement()
+    buf, has, quoted, depth, i = [], False, False, 0, 0
+
+    def end_word():
+        nonlocal buf, has, quoted
+        if has:
+            st.steps[-1].append(("".join(buf), quoted, False))
+        buf, has, quoted = [], False, False
+
+    def end_statement():
+        nonlocal st
+        end_word()
+        if "".join(st.text).strip() or any(st.steps):
+            out.append(st)
+        st = PsStatement()
+
+    def keep(text, word=None):  # the text of the statement; word: the unquoted content that goes into the current word
+        nonlocal has
+        st.text.append(text)
+        if word is not None:
+            buf.append(word)
+            has = True
+
+    while i < n:
+        c, two = s[i], s[i:i + 2]
+        if c == "'":
+            j = i + 1
+            while j < n and not (s[j] == "'" and s[j + 1:j + 2] != "'"):
+                j += 2 if s[j] == "'" else 1
+            keep(s[i:j + 1], s[i + 1:j].replace("''", "'"))
+            quoted = True
+            i = j + 1
+        elif c == '"':
+            j = i + 1
+            while j < n and not (s[j] == '"' and s[j + 1:j + 2] != '"'):
+                if s[j] == "$" and s[j + 1:j + 2] == "(":
+                    st.complex = True
+                j += 2 if s[j] in "`\"" else 1
+            keep(s[i:j + 1], s[i + 1:j])
+            quoted = True
+            i = j + 1
+        elif c == "@" and not has and s[i + 1:i + 2] in ("'", '"') and (here := PS_HERE_START.match(s, i + 2)):
+            q, start = s[i + 1], here.end()
+            j = s.find("\n" + q + "@", start - 1)
+            body, end = (s[start:], n) if j < 0 else (s[start:j], j + 3)
+            if q == '"' and "$(" in body:
+                st.complex = True
+            keep(s[i:end], body)
+            quoted = True
+            i = end
+        elif c == "#" and not has:
+            j = s.find("\n", i)
+            keep(" ")
+            i = n if j < 0 else j
+        elif two == "<#" and not has:
+            j = s.find("#>", i + 2)
+            keep(" ")
+            i = n if j < 0 else j + 2
+        elif c == "`":
+            st.complex = True
+            keep(s[i:i + 2], s[i + 1:i + 2])
+            i += 2
+        elif c in " \t\r":
+            end_word()
+            keep(c)
+            i += 1
+        elif c == "\n" and depth == 0:
+            keep(c)
+            end_statement()
+            i += 1
+        elif c == "\n":
+            end_word()
+            keep(c)
+            i += 1
+        elif c == ";" and depth == 0:
+            end_statement()
+            i += 1
+        elif two in ("&&", "||") and depth == 0:
+            end_statement()
+            i += 2
+        elif c == "|" and depth == 0:
+            end_word()
+            keep(c)
+            st.steps.append([])
+            i += 1
+        elif c == "&" and depth == 0 and s[i - 1:i] != ">":  # not 2>&1
+            if has or st.steps[-1]:  # a command is running in this stage: `a & b` ends the statement
+                end_statement()
+            else:  # the call operator: it stays a word, and the command word is the next one
+                keep(c)
+                st.steps[-1].append(("&", False, False))
+            i += 1
+        else:
+            if c in "({":
+                depth += 1
+                st.complex = True
+            elif c in ")}":
+                depth = max(0, depth - 1)
+            keep(c, c)
+            i += 1
+    end_statement()
+    return out

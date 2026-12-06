@@ -477,6 +477,46 @@ def read_hook_modes():
     return None
 
 
+DOCS_FILE = "scripts/harness_hook/docs_rules.py"
+
+
+def read_protected_docs():
+    """PROTECTED_DOCS of scripts/harness_hook/docs_rules.py ({kind: tuple of lowercase names}), read as a literal (parsed, never run); None when unreadable."""
+    try:
+        tree = ast.parse(read(DOCS_FILE)[1])
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "PROTECTED_DOCS" for t in node.targets):
+                value = ast.literal_eval(node.value)
+                if (isinstance(value, dict) and set(value) == {"named", "claude_files", "claude_dirs"}
+                        and all(isinstance(v, (tuple, list)) and all(isinstance(x, str) and x for x in v) for v in value.values())):
+                    return value
+                return None
+    except (OSError, SyntaxError, ValueError):
+        pass
+    return None
+
+
+def check_protected_rules(permissions):
+    """Every entry of the hook's protected list needs an Edit(...) rule in permissions.ask, or the Edit tool changes it without asking.
+    Only Edit rules count, in the three shapes the list has (case ignored); a rule with no list entry is not judged."""
+    docs = read_protected_docs()
+    if docs is None:
+        errors.append("%s: 보호 목록 PROTECTED_DOCS를 읽을 수 없다" % DOCS_FILE)
+        return
+    ask = permissions.get("ask") if isinstance(permissions, dict) else None
+    paths = set()
+    for rule in ask if isinstance(ask, list) else []:
+        m = re.fullmatch(r"edit\((.*)\)", rule.strip().lower()) if isinstance(rule, str) else None
+        if m:
+            paths.add(m.group(1).strip())
+    wanted = ([(name, {name, "**/" + name}) for name in docs["named"]]
+              + [(".claude/" + name, {".claude/" + name}) for name in docs["claude_files"]]
+              + [(".claude/%s/**" % name, {".claude/%s/**" % name}) for name in docs["claude_dirs"]])
+    for doc, shapes in wanted:
+        if not paths & shapes:
+            errors.append("보호 목록의 %s에 맞는 편집 승인 규칙(Edit)이 .claude/settings.json의 permissions.ask에 없습니다 — 편집 도구가 승인 없이 고칠 수 있습니다." % doc)
+
+
 def check_hooks():
     """Every script a settings.json hook calls must exist, and the harness hooks must be wired up."""
     try:
@@ -521,6 +561,7 @@ def check_hooks():
     for rule in AGENT_DENY_RULES:
         if not isinstance(deny, list) or rule not in deny:
             errors.append(".claude/settings.json: permissions.deny에 `%s`가 없다 — 정의가 없는 범용 에이전트가 CLAUDE.md를 받고 일할 수 있다" % rule)
+    check_protected_rules(permissions)
     # Line endings are not guarded by a hook any more: .gitattributes is the only device.
     try:
         attributes = read(".gitattributes")[1]

@@ -6,7 +6,7 @@ import re
 import sys
 import time
 from .common import BLOCK_LOG, FAILURE_LOG, GUARDED_TOOLS, MESSAGES, SHELL_TOOLS, append_row, ask_logged, block_logged, call_key, caller_of, guard_repeat, load_state, message, now, project_root, relative, repeat_message, save_state, say, state_path
-from .docs_rules import INCIDENTS_DOC, pm_only_rule, reads_old_log, reveals_closed_doc, reveals_handoff, runs_handoff_clear, runs_handoff_script, runs_incidents_write, writes_protected
+from .docs_rules import INCIDENTS_DOC, deletes_protected, pm_only_rule, powershell_verdict, reads_old_log, reveals_closed_doc, reveals_handoff, runs_handoff_clear, runs_handoff_script, runs_incidents_write, writes_protected
 from .secret_patterns import SECRET, random_lines, redact, value_hits
 from .secret_rules import commit_scan, secret_access, shown_path
 
@@ -217,12 +217,18 @@ def guard(event):
         return block_logged(event, "incidents-write", message("incidents-write"))
     if writes_protected(command):
         return block_logged(event, "protected-write", message("protected-write"))
+    ps_verdict = powershell_verdict(command) if tool == "PowerShell" else None  # the PowerShell tool only: its cmdlets are not the shell parser's commands
+    if ps_verdict and ps_verdict[0] == "block":
+        return block_logged(event, "protected-powershell", message("protected-powershell"))
     notice = None
     scanned = commit_scan(event, command) if command else None
     if scanned and scanned[0] == "block":
         return block_logged(event, "secret-commit", scanned[1], scanned[2])
     if scanned:
         notice = scanned[1]
+    deleted = (deletes_protected(command) if command else None) or (ps_verdict[1] if ps_verdict else None)
+    if deleted:  # every block above wins; both roles are asked (the PM-only asks below are for the PM alone)
+        return ask_logged(event, "protected-delete-ask", message("protected-delete-ask", notice=True, path=deleted))
     if not event.get("agent_id"):
         if runs_handoff_clear(command):
             return ask_logged(event, "handoff-clear-ask", message("handoff-clear-ask", notice=True))
@@ -284,7 +290,7 @@ def failure_command(cell):
     return cell
 
 
-ASK_RULES = ("handoff-ask", "handoff-clear-ask")  # rules of BLOCK_LOG that ask the user instead of blocking
+ASK_RULES = ("handoff-ask", "handoff-clear-ask", "protected-delete-ask")  # rules of BLOCK_LOG that ask the user instead of blocking
 
 
 def block_report(days):

@@ -28,10 +28,13 @@ untracked files; at most 2 MB, then it passes with a note). A secret rule never 
 path and the kind. There is no exception list.
 
 guard is one spawn for five checks: the secret rules above, a subagent reading INCIDENTS.md or anyone reading the old RUN_LOG.md, the PM showing the content of HANDOFF.md or running handoff.py clear (asked, not blocked: permissionDecision "ask"), an interpreter or a shell command writing an instruction
-document, and a third identical attempt after two failures (state in a per-session file in the temp dir). A Bash command is split
+document (an inline interpreter includes cmd /c and cmd /k), a shell command that deletes one (rm, unlink, git rm without --cached; asked for both roles, rule protected-delete-ask, after every block;
+folders are not judged beyond what the write matching counts: .claude/agents and .claude/skills and what is under them), and a third identical attempt after two failures (state in a per-session file in the temp dir). A Bash command is split
 into commands respecting quotes and heredocs, and each command is judged by what it does with the file (a count, a copy, a commit
 message or a grep pattern does not show it). The shell judgment does not resolve functions, case, eval or variables set by another
-command, and it cannot stop a bypass that redirects output to a file and then reads that file. A script file that is written and then run is not seen either, and the PowerShell tool is wired to guard but its command is parsed as a POSIX shell: named parameters (-Path), write cmdlets (but the secret rules know Set-Content, Add-Content, Out-File and the like) and [IO.File]:: are not seen. Every block adds a row to logs/guard-blocks.tsv (rule id, role, command head; the path and kind for the secret rules).
+command, and it cannot stop a bypass that redirects output to a file and then reads that file. A script file that is written and then run is not seen either, and the PowerShell tool is wired to guard: the rules above read its command as a POSIX shell (named parameters such as -Path and [IO.File]:: are not seen by them, but the secret rules know Set-Content, Add-Content, Out-File and the like), and one rule of its own,
+protected-powershell, reads it as PowerShell statements (split at ; newline && || outside quotes and comments): a statement that names an instruction document (a mention counts, like python -c) passes only as a read (a read cmdlet or alias, git, a harness tool: the read list is one constant in
+scripts/harness_hook/shell.py), asks as a one-stage Remove-Item/del/ri/erase (rule protected-delete-ask, like rm), and is blocked otherwise; a block in any statement wins over the ask; indirect paths (a name built at run time) are not judged. Every block adds a row to logs/guard-blocks.tsv (rule id, role, command head; the path and kind for the secret rules).
 
 Exit code 2 blocks the tool call and sends stderr to the model. Any internal error exits 0:
 a broken hook must not stop work.

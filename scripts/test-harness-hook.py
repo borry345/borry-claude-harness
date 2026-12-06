@@ -108,6 +108,7 @@ MSG_OLDLOG = "RUN_LOG.md는 2026-11-21 이전의 실행 기록이라 읽지 않�
 MSG_INCDIRECT = "INCIDENTS.md는 직접 열지 않습니다 — python scripts/incidents.py list(전문은 list --full)로 보고, add·again·close로 고칩니다"
 MSG_PMDOC = "이 문서는 PM용이라 하위 에이전트는 읽지 않습니다 — 호출한 쪽의 지시와 자기 정의 파일을 따르세요\n꼭 필요한 내용이 있으면 보고에 적어 PM에게 요청하세요"
 MSG_PROTECTED = "지시 문서는 셸이나 스크립트로 고칠 수 없습니다 — Edit·Write 도구로 고치세요(사용자 승인 창이 뜹니다)"
+MSG_PSGUARD = "PowerShell 도구에서는 지시 문서 이름이 든 명령 가운데 읽기 명령만 통과합니다 — 고칠 때는 Edit·Write 도구를 쓰세요(사용자 승인 창이 뜹니다)"
 
 FULL_PROMPT = "[구현 디스패치]\n" + "\n".join("## " + h for h in
               ["역할", "파일 소유권", "검증 재현성", "결정성", "기준선", "금지", "보고 형식", "읽기 범위"])
@@ -216,6 +217,7 @@ def stale_ref_tests(repo):
         found, code = lint(copy)
         check("stale: a copy of the harness has no error and passes", code == 0 and not [l for s, l in found if s == "ERROR"], str(found))
         check("stale: a copy of the harness has no name-moved finding", not any("에 없는 이름" in l for s, l in found), str(found))
+        check("stale: every protected document has an Edit approval rule in the harness itself", not any("편집 승인 규칙" in l for s, l in found), str(found))
     finally:
         shutil.rmtree(base, ignore_errors=True)
 
@@ -427,6 +429,61 @@ def stale_ref_tests(repo):
     check("stale: a rule ending in /** whose folder does not exist is caught", hit(found, "ERROR", ".claude/settings.json", "`.claude/agent/**`"), str(errs))
     check("stale: a rule with a missing folder and a glob, and one with a missing file, are caught",
           hit(found, "ERROR", ".claude/settings.json", "`scripts/ghost-dir/*.py`") and hit(found, "ERROR", ".claude/settings.json", "`scripts/ghost-file.py`"), str(errs))
+
+    # --- the Edit approval rules of settings.json against the hook's protected list (PROTECTED_DOCS in docs_rules.py, read as a literal) ---
+    def gap_text(doc):
+        return "보호 목록의 %s에 맞는 편집 승인 규칙(Edit)이 .claude/settings.json의 permissions.ask에 없습니다 — 편집 도구가 승인 없이 고칠 수 있습니다." % doc
+
+    def gaps(found):
+        return [l for s, l in found if s == "ERROR" and "편집 승인 규칙" in l]
+
+    def ask_rules(change):
+        def go(copy):
+            path = os.path.join(copy, ".claude", "settings.json")
+            with open(path, "rb") as f:
+                data = json.loads(f.read().decode("utf-8"))
+            data["permissions"]["ask"] = change(data["permissions"]["ask"])
+            with open(path, "wb") as f:
+                f.write(json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8"))
+        return go
+
+    def edit_docs_rules(old, new):
+        def go(copy):
+            path = os.path.join(copy, "scripts", "harness_hook", "docs_rules.py")
+            with open(path, "rb") as f:
+                text = f.read().decode("utf-8")
+            assert text.count(old) == 1
+            with open(path, "wb") as f:
+                f.write(text.replace(old, new).encode("utf-8"))
+        return go
+
+    RULE_DOCS = (("Edit(**/md-allowlist.txt)", "md-allowlist.txt"), ("Edit(CLAUDE.md)", "claude.md"), ("Edit(HANDOFF.md)", "handoff.md"),
+                 ("Edit(.claude/settings.json)", ".claude/settings.json"), ("Edit(.claude/hook-messages.md)", ".claude/hook-messages.md"),
+                 ("Edit(.claude/agents/**)", ".claude/agents/**"), ("Edit(.claude/skills/**)", ".claude/skills/**"))
+    for rule, doc in RULE_DOCS:
+        found, _ = delta(ask_rules(lambda ask, rule=rule: [r for r in ask if r != rule]))
+        check("rules: without %s the protected %s has one gap error, with the exact text" % (rule, doc), gaps(found) == [gap_text(doc)], str(gaps(found)))
+    found, _ = delta(ask_rules(lambda ask: [r for r in ask if r not in ("Edit(CLAUDE.md)", "Edit(HANDOFF.md)")]))
+    check("rules: two missing rules give two errors, in the order of the list", gaps(found) == [gap_text("claude.md"), gap_text("handoff.md")], str(gaps(found)))
+    found, _ = delta(ask_rules(lambda ask: ["Edit(**/CLAUDE.md)" if r == "Edit(CLAUDE.md)" else r for r in ask]))
+    check("rules: Edit(**/CLAUDE.md) covers claude.md", gaps(found) == [], str(gaps(found)))
+    found, _ = delta(ask_rules(lambda ask: ["edit(**/Claude.MD)" if r == "Edit(CLAUDE.md)" else "EDIT(.CLAUDE/Skills/**)" if r == "Edit(.claude/skills/**)" else r for r in ask]))
+    check("rules: the match ignores case", gaps(found) == [], str(gaps(found)))
+    found, _ = delta(ask_rules(lambda ask: ["Read(HANDOFF.md)" if r == "Edit(HANDOFF.md)" else r for r in ask]))
+    check("rules: Read(HANDOFF.md) is not an edit rule", gaps(found) == [gap_text("handoff.md")], str(gaps(found)))
+    found, _ = delta(ask_rules(lambda ask: [r for r in ask if r != "Edit(.claude/settings.json)"] + ["Edit(.claude/settings.json.bak)", "Edit(.claude/other/settings.json)"]))
+    check("rules: a rule with another path does not count for .claude/settings.json", gaps(found) == [gap_text(".claude/settings.json")], str(gaps(found)))
+    found, _ = delta(ask_rules(lambda ask: ask + ["Edit(zq-extra.md)"]))
+    check("rules: a rule with no list entry is not an error", gaps(found) == [], str(gaps(found)))
+    found, _ = delta(edit_docs_rules('"named": ("claude.md",', '"named": ("zq-doc.md", "claude.md",'))
+    check("rules: a name added to the protected list without a rule is an error naming it", gaps(found) == [gap_text("zq-doc.md")], str(gaps(found)))
+    found, _ = delta(edit_docs_rules('"claude_files": ("settings.json",', '"claude_files": ("zq-file.json", "settings.json",'))
+    check("rules: a .claude file added to the protected list without a rule is an error", gaps(found) == [gap_text(".claude/zq-file.json")], str(gaps(found)))
+    found, _ = delta(edit_docs_rules('"claude_dirs": ("agents",', '"claude_dirs": ("zq-dir", "agents",'))
+    check("rules: a .claude folder added to the protected list without a rule is an error", gaps(found) == [gap_text(".claude/zq-dir/**")], str(gaps(found)))
+    found, _ = delta(edit_docs_rules("PROTECTED_DOCS = {", 'PROTECTED_DOCS = {"zq": os.sep, '))
+    errs = [l for s, l in found if s == "ERROR" and "PROTECTED_DOCS" in l]
+    check("rules: a protected list that is not a literal is one read error, not a crash", len(errs) == 1 and errs[0].startswith("scripts/harness_hook/docs_rules.py:") and gaps(found) == [], str(found))
 
     found, _ = delta(seq(add("README.md", "`./scripts/ghost-dot.py` and ./scripts/ghost-dot2.py"), add("scripts/harness_hook/shell.py", '# "$CLAUDE_PROJECT_DIR/scripts/ghost-var.py" and ${CLAUDE_PROJECT_DIR}/.claude/ghost-brace/'),
                          add(".claude-plugin/marketplace.json", '"./plugins/ghost-plugin/"')))
@@ -943,6 +1000,198 @@ def group_guard_core():
                 code, err = verdict(c, who)
                 check("shell write passes (%s): %s" % (who, c[:45]), code == 0, err)
 
+        # --- deleting an instruction document through the shell asks the user (protected-delete-ask); `cmd /c` naming one is a protected-write block ---
+        DEL_DOCS = ("CLAUDE.md", "HANDOFF.md", ".claude/md-allowlist.txt", ".claude/hook-messages.md", ".claude/settings.json",
+                    ".claude/skills/x/SKILL.md", ".claude/agents/tester.md")
+
+        def del_reason(path):
+            return "이 호출은 지시 문서(%s)를 지웁니다. 승인 창이 없는 실행(-p)에서는 거부됩니다. 지울지는 사용자가 정합니다." % path
+
+        def del_asked(cmd, path, who="main", tool="Bash"):
+            """(is an ask with exactly the delete message for `path`, the raw output)."""
+            code, out, err = run("guard", ev(tool, {"command": cmd}, **(sub if who == "sub" else {})), project)
+            try:
+                data = json.loads(out)["hookSpecificOutput"]
+            except (ValueError, KeyError):
+                return False, out + err
+            good = (code == 0 and err == "" and out.isascii() and set(data) == {"hookEventName", "permissionDecision", "permissionDecisionReason"}
+                    and data["hookEventName"] == "PreToolUse" and data["permissionDecision"] == "ask" and data["permissionDecisionReason"] == del_reason(path))
+            return good, out + err
+
+        def del_ask(cmd, path, who="main", tool="Bash"):
+            ok, detail = del_asked(cmd, path, who, tool)
+            check("delete asks (%s, %s): %s" % (who, tool, cmd[:50].replace("\n", " ")), ok, detail)
+
+        def del_pass(cmd, who="main", tool="Bash"):
+            code, out, err = run("guard", ev(tool, {"command": cmd}, **(sub if who == "sub" else {})), project)
+            check("delete passes (%s, %s): %s" % (who, tool, cmd[:50].replace("\n", " ")), code == 0 and out == "" and err == "", out + err)
+
+        for doc in DEL_DOCS:
+            for form in ("rm %s", "rm -f %s", "rm -rf %s", "unlink %s", "git rm %s", "git rm -f %s"):
+                for who in ("main", "sub"):
+                    if who == "sub" and doc == "HANDOFF.md" and form == "unlink %s":  # unlink is not a listed non-reader: the PM-only rule (pm-doc) blocks it first
+                        code, out, err = run("guard", ev("Bash", {"command": form % doc}, **sub), project)
+                        check("unlink HANDOFF.md by a subagent stays a pm-doc block", code == 2 and out == "" and MSG_PMDOC in err.replace("\r\n", "\n"), out + err)
+                        continue
+                    del_ask(form % doc, doc, who)  # HANDOFF.md too: rm and git rm are no readers, so the PM-only rule does not see them
+        # path spellings and option forms: {path} is the operand as written
+        for c, path in (("rm ./CLAUDE.md", "./CLAUDE.md"), ("rm 'CLAUDE.md'", "CLAUDE.md"), ('rm -f "./.claude/settings.json"', "./.claude/settings.json"),
+                        ("rm .claude\\settings.json", ".claude\\settings.json"), ("rm C:\\proj\\CLAUDE.md", "C:\\proj\\CLAUDE.md"),
+                        ("rm C:/proj/.claude/hook-messages.md", "C:/proj/.claude/hook-messages.md"), ("rm /c/proj/.claude/md-allowlist.txt", "/c/proj/.claude/md-allowlist.txt"),
+                        ("rm docs/proj/CLAUDE.md", "docs/proj/CLAUDE.md"), ("rm claude.MD", "claude.MD"), ("rm .claude//settings.json", ".claude//settings.json"),
+                        ("rm .claude\\skills\\x\\SKILL.md", ".claude\\skills\\x\\SKILL.md"), ("rm -- CLAUDE.md", "CLAUDE.md"), ("rm -f -- ./CLAUDE.md", "./CLAUDE.md"),
+                        ("rm a.txt CLAUDE.md", "CLAUDE.md"), ("rm CLAUDE.md a.txt", "CLAUDE.md"), ("rm a.txt .claude/settings.json CLAUDE.md", ".claude/settings.json"),
+                        ("rm -r -f CLAUDE.md", "CLAUDE.md"), ("rm -rfv CLAUDE.md", "CLAUDE.md"), ("git -C . rm CLAUDE.md", "CLAUDE.md"), ("git rm -r -f CLAUDE.md", "CLAUDE.md"),
+                        ("git rm -- CLAUDE.md", "CLAUDE.md"), ("cd docs && rm CLAUDE.md", "CLAUDE.md"), ("ls && rm -f CLAUDE.md; echo done", "CLAUDE.md"),
+                        ("F=CLAUDE.md; rm $F", "CLAUDE.md"), ("sudo rm CLAUDE.md", "CLAUDE.md"), ("RM CLAUDE.md", "CLAUDE.md"), ("/bin/rm CLAUDE.md", "CLAUDE.md"),
+                        ("rm CLAUDE.md > .scratch/out.txt", "CLAUDE.md"), ("echo go\nrm CLAUDE.md", "CLAUDE.md")):
+            for who in ("main", "sub"):
+                del_ask(c, path, who)
+        # a folder operand: no folder code exists; `.claude/skills` asks only because the write matching already counts it (pinned once)
+        del_ask("rm -r .claude/skills", ".claude/skills")
+        # the PowerShell tool: the shell parser's rm still asks; Remove-Item and the other cmdlets are judged by the PowerShell rule (further below)
+        del_ask("rm CLAUDE.md", "CLAUDE.md", "main", "PowerShell")
+        del_ask("rm -r -f .claude\\skills", ".claude\\skills", "sub", "PowerShell")
+        del_ask("Remove-Item CLAUDE.md", "CLAUDE.md", "main", "PowerShell")
+        # passes: untracking only, near-miss names, temp and scratch copies, other folders, other commands
+        for c in ("git rm --cached CLAUDE.md", "git rm -r --cached .claude/skills", "git rm --cached -r .claude", "git rm -f --cached .claude/settings.json",
+                  "git rm --cached -- .claude/agents/tester.md", "rm CLAUDE.md.bak", "rm myCLAUDE.md", "rm .claude/skills.txt", "rm skills.txt", "rm .claude/settings.json.bak",
+                  "rm .claude/hook-messages.md.old", "rm .claude/md-allowlist.md", "rm xmd-allowlist.txt", "rm .claude/other.txt", "rm -rf .claude.bak", "rm -rf .claude/skills.old",
+                  "rm -rf .claude/cache", "rm -rf docs/claude", "rm notes.txt", "rm -rf build node_modules", "rm -f a.txt b.txt", "git rm a.txt", "git rm -r src",
+                  "unlink a.txt", "rm /tmp/probe/CLAUDE.md", "rm -rf /tmp/probe/.claude", "rm .scratch/CLAUDE.md", "rm -rf .scratch/.claude/skills",
+                  "rm C:/Users/u/AppData/Local/Temp/f/.claude/settings.json", "rm \"$TEMP/probe/HANDOFF.md\"", "P=$(mktemp -d); cd \"$P\" && rm CLAUDE.md",
+                  "T=/tmp/x; rm $T/CLAUDE.md", "cd /tmp/x && rm -rf .claude", "git commit -m \"rm CLAUDE.md\"", "echo rm CLAUDE.md", "echo \"rm -rf .claude\"",
+                  "printf 'rm CLAUDE.md'", "grep rm CLAUDE.md", "grep -n 'rm CLAUDE.md' README.md", "cat CLAUDE.md", "ls -la CLAUDE.md .claude/skills", "git status --short CLAUDE.md",
+                  "git add CLAUDE.md", "git restore --staged CLAUDE.md", "cp CLAUDE.md .scratch/CLAUDE.md.bak", "mv CLAUDE.md.bak .scratch/", "touch .scratch/CLAUDE.md",
+                  "rm -rf .", "rm -rf docs"):
+            for who in ("main", "sub"):
+                del_pass(c, who)
+        # the block wins over the ask
+        for c, who, msg in (("rm a.txt && echo x > CLAUDE.md", "main", MSG_PROTECTED), ("rm CLAUDE.md && echo x > CLAUDE.md", "sub", MSG_PROTECTED),
+                            ("rm CLAUDE.md; python -c \"open('CLAUDE.md','w')\"", "main", MSG_PROTECTED), ("rm .claude/settings.json; cp .scratch/a .claude/skills/x.md", "sub", MSG_PROTECTED),
+                            ("rm CLAUDE.md; cat RUN_LOG.md", "main", MSG_OLDLOG), ("rm CLAUDE.md; cat INCIDENTS.md", "main", MSG_INCDIRECT),
+                            ("rm CLAUDE.md; cat INCIDENTS.md", "sub", MSG_RUNLOG), ("rm .claude/settings.json; python scripts/handoff.py status", "sub", MSG_PMDOC),
+                            ("rm CLAUDE.md; python scripts/incidents.py close 3", "sub", "사고 기록은 PM만 고칩니다"),
+                            ("rm CLAUDE.md; cat .env", "main", ".env"), ("rm CLAUDE.md; cat .env", "sub", ".env"), ("rm HANDOFF.md; cat HANDOFF.md", "sub", MSG_PMDOC)):
+            code, out, err = run("guard", ev("Bash", {"command": c}, **(sub if who == "sub" else {})), project)
+            check("block wins over the delete ask (%s): %s" % (who, c[:50]), code == 2 and out == "" and msg in err.replace("\r\n", "\n"), out + err)
+        # with another ask pending, the delete question comes first and names the document
+        del_ask("rm CLAUDE.md && python scripts/handoff.py clear", "CLAUDE.md")
+        del_ask("python scripts/handoff.py clear; rm -f .claude/settings.json", ".claude/settings.json")
+        # `cmd /c` (and /k) naming an instruction document is a protected-write block, like powershell -Command; other cmd calls pass
+        for c in ('cmd /c "del CLAUDE.md"', 'cmd.exe /c "echo a > CLAUDE.md"', "cmd /c del CLAUDE.md", "cmd /k type HANDOFF.md", 'cmd /C "del .claude\\settings.json"',
+                  'cmd //c "del .claude/agents/tester.md"', 'cmd /c "del /f /q CLAUDE.md"', 'cmd /c"del CLAUDE.md"',
+                  'CMD.EXE /c "echo x>>.claude\\md-allowlist.txt"', 'cmd /c "del C:\\proj\\.claude\\hook-messages.md"', "echo go && cmd /c del CLAUDE.md"):
+            for who in ("main", "sub"):
+                code, out, err = run("guard", ev("Bash", {"command": c}, **(sub if who == "sub" else {})), project)
+                pm_only = who == "sub" and "handoff" in c.lower()
+                check("cmd /c naming a document blocks (%s): %s" % (who, c[:48]),
+                      code == 2 and out == "" and (MSG_PROTECTED in err or (pm_only and MSG_PMDOC in err.replace("\r\n", "\n"))), out + err)
+        for c in ("cmd /c dir", "cmd /c echo hi", "cmd /k dir", "cmd.exe /c \"echo a > notes.txt\"", "cmd /c \"del /q build\\*.o\"", "cmd", "cmd /?", "cmd /c",
+                  "cmd /c \"del /tmp/x/CLAUDE.md\"", "cmd /c \"del .scratch\\CLAUDE.md\"", "echo cmd /c del CLAUDE.md", "git commit -m \"cmd /c del CLAUDE.md\"",
+                  "grep -n 'cmd /c' README.md"):
+            for who in ("main", "sub"):
+                del_pass(c, who)
+        # the asks are logged like the other asks: rule id, role, tool, command head
+        logged = rows(project, "guard-blocks.tsv")
+        check("delete asks are logged with their rule id", any(r[5] == "protected-delete-ask" and r[2] == "pm" and r[4] == "Bash" and r[6] == "rm CLAUDE.md" for r in logged)
+              and any(r[5] == "protected-delete-ask" and r[2] == "sub" and r[3] == "Explore" and r[6] == "rm -r -f .claude\\skills" and r[4] == "PowerShell" for r in logged)
+              and any(r[5] == "protected-delete-ask" and r[4] == "PowerShell" and r[6] == "rm CLAUDE.md" for r in logged), str(logged[-3:]))
+        check("a passing delete command logs no row", not any(r[5] == "protected-delete-ask" and r[6] in ("git rm --cached CLAUDE.md", "rm notes.txt") for r in logged))
+
+        # --- the PowerShell tool: a command that names an instruction document passes only when it is a read (rule protected-powershell);
+        # a plain Remove-Item / del / ri asks like rm (protected-delete-ask); a block in any statement wins over an ask. The Bash tool is untouched. ---
+        def ps_run(cmd, who, tool="PowerShell"):
+            return run("guard", ev(tool, {"command": cmd}, **(sub if who == "sub" else {})), project)
+
+        def ps_block(cmd, who="main", doc=None):
+            code, out, err = ps_run(cmd, who)
+            err = err.replace("\r\n", "\n")
+            pm_first = who == "sub" and doc == "HANDOFF.md"  # a subagent's HANDOFF.md is the pm-doc rule's before this one sees it
+            check("PowerShell blocks (%s): %s" % (who, cmd[:50].replace("\n", " ")), code == 2 and out == "" and (MSG_PSGUARD in err or (pm_first and MSG_PMDOC in err)), out + err)
+
+        def ps_ask(cmd, path, who="main", doc=None):
+            if who == "sub" and doc == "HANDOFF.md":
+                code, out, err = ps_run(cmd, who)
+                check("PowerShell delete of HANDOFF.md by a subagent stays a pm-doc block: %s" % cmd[:40], code == 2 and out == "" and MSG_PMDOC in err.replace("\r\n", "\n"), out + err)
+            else:
+                del_ask(cmd, path, who, "PowerShell")
+
+        def ps_pass(cmd, who="main", doc=None):
+            if who == "sub" and doc == "HANDOFF.md":
+                return  # a subagent may not read it at all (pm-doc)
+            code, out, err = ps_run(cmd, who)
+            check("PowerShell passes (%s): %s" % (who, cmd[:50].replace("\n", " ")), code == 0 and err == "" and (out == "" or doc == "HANDOFF.md"), out + err)  # HANDOFF.md: the PM's read asks (handoff-ask)
+
+        PS_BLOCK = ("Set-Content X a", "Add-Content X a", "Out-File X", '"a" | Out-File -FilePath X', "Tee-Object X", "sc X a", "ac X a", "Clear-Content X",
+                    "New-Item X -Force", "Move-Item X y", "Move-Item y X", "Copy-Item y X", "Rename-Item X y", "[IO.File]::WriteAllText('X','a')",
+                    "$p='X'; Set-Content $p a", 'Write-Host "X"', "Get-Content a | Set-Content X", "Get-Item X | Remove-Item", "Get-Content (Remove-Item X)",
+                    "Set-Content X.bak a", "Set-Content .\\X a", "Set-Content 'X' a", 'Set-Content "X" a', "Set-Content C:\\proj\\X a", "Set-Content C:/proj/X a")
+        PS_ASK = ("Remove-Item X", "ri X", "del X", "erase X", "rm X", "rmdir X", "rd X", "REMOVE-ITEM X", "Remove-Item -Force X", "Remove-Item -Recurse -Force X",
+                  "Remove-Item 'X'", 'Remove-Item "X"', "Remove-Item -Path X", "Remove-Item .\\X")
+        PS_PASS = ("Get-Content X", "gc X | Select-String a", "Select-String a X", 'rg -n "X" .', "git diff X", "git add X", 'git commit -m "update X"',
+                   "Get-Content X | Out-String", "python scripts/lint-harness.py X", "Get-ChildItem X", "Test-Path X", "Get-Content X.bak", "GET-CONTENT X",
+                   "& Get-Content X", "cat X | Measure-Object -Line", "git status --short X", "git log -- X", "Get-Content 'X'", "Get-FileHash X",
+                   "Set-Content $env:TEMP\\X a", "Remove-Item $env:TEMP\\X", "Set-Content .scratch/X a")
+        for doc in DEL_DOCS:
+            full = doc == "CLAUDE.md"  # the other six documents get the core forms
+            for who in ("main", "sub"):
+                for f in (PS_BLOCK if full else ("Set-Content X a", "Move-Item y X", "Get-Content a | Set-Content X", "Set-Content .\\X a")):
+                    ps_block(f.replace("X", doc), who, doc)
+                for f in (PS_ASK if full else ("Remove-Item X", "del X")):
+                    ps_ask(f.replace("X", doc), (".\\" + doc) if ".\\X" in f else doc, who, doc)  # the word as written
+                for f in (PS_PASS if full else ("Get-Content X", "gc X | Select-String a", "git diff X", "git add X")):
+                    ps_pass(f.replace("X", doc), who, doc)
+        for c in ("Set-Content notes.txt a", "Remove-Item notes.txt", "Get-ChildItem", "Write-Host hi", "New-Item -ItemType Directory build", "Set-Content README.md a",
+                  "Remove-Item -Recurse -Force .claude", "Remove-Item -Recurse .claude\\skills", "Remove-Item -Recurse -Force build\\*", "Get-Content a.txt | Set-Content b.txt",
+                  "python scripts/other.py", "$x = 1; Set-Content notes.txt $x", "Set-Content myCLAUDE.md a", "Remove-Item .claude\\skills.txt"):
+            for who in ("main", "sub"):
+                ps_pass(c, who)
+        # statement and step splitting, comments and quotes (the PowerShell reading, not the POSIX one)
+        for c in ("Get-Content CLAUDE.md; Set-Content CLAUDE.md a", "Get-Content CLAUDE.md && Set-Content CLAUDE.md a", "Get-Content CLAUDE.md || Set-Content CLAUDE.md a",
+                  "Get-Content CLAUDE.md\nSet-Content CLAUDE.md a", "Get-Content CLAUDE.md & Set-Content CLAUDE.md a", "Get-Content CLAUDE.md | ForEach-Object { $_ }",
+                  "Get-Content (Join-Path . CLAUDE.md)", "Get-Content CLAUDE.md `\n| Out-File x", "$x = Get-Content CLAUDE.md", 'Get-Content "$(Remove-Item CLAUDE.md)"',
+                  "Set-Content notes.txt @'\nCLAUDE.md\n'@", "python scripts/other.py CLAUDE.md", "# note\nSet-Content CLAUDE.md a", "Get-Content CLAUDE.md # x\nSet-Content CLAUDE.md a",
+                  "Get-Content CLAUDE.md |", "Get-Content CLAUDE.md | Remove-Item", "Remove-Item CLAUDE.md | Out-Null", "Remove-Item (Join-Path . CLAUDE.md)", "Remove-Item { CLAUDE.md }",
+                  "Remove-Item CLAUDE.md; Set-Content .claude/settings.json a", "Set-Content .claude/settings.json a; Remove-Item CLAUDE.md",
+                  "Remove-Item CLAUDE.md\nAdd-Content HANDOFF.md a", "Get-Content a.txt; Remove-Item CLAUDE.md; Move-Item x CLAUDE.md", "Set-Content CLAUDE.md.bak a"):
+            ps_block(c)
+        for c in ('Select-String "a`"; Set-Content CLAUDE.md c; `"b" notes.txt', "Select-String @'\n; Set-Content CLAUDE.md c\n'@ notes.txt", "Get-ChildItem # CLAUDE.md",
+                  "<# CLAUDE.md #> Get-ChildItem", "Get-ChildItem # Set-Content CLAUDE.md a\nGet-ChildItem", "Write-Host 'a#b' ; Get-Content CLAUDE.md",
+                  "Get-ChildItem <# Set-Content CLAUDE.md a\nRemove-Item CLAUDE.md #>", "Select-String 'a;b' CLAUDE.md", "Get-Content CLAUDE.md; Get-Content a.txt | Select-String x",
+                  "Get-Content CLAUDE.md 2>&1 | Out-Host"):
+            ps_pass(c)
+        for c, path in (("Get-Content CLAUDE.md; Remove-Item CLAUDE.md", "CLAUDE.md"), ("Remove-Item CLAUDE.md; Get-ChildItem", "CLAUDE.md"),
+                        ("Remove-Item notes.txt; Remove-Item CLAUDE.md", "CLAUDE.md"), ("Remove-Item CLAUDE.md, .claude/settings.json", "CLAUDE.md"),
+                        ("Remove-Item -Force C:\\proj\\CLAUDE.md", "C:\\proj\\CLAUDE.md"), ("Remove-Item ./claude.MD", "./claude.MD"), ("Remove-Item CLAUDE.md # old", "CLAUDE.md"),
+                        ("Remove-Item CLAUDE.md\nGet-ChildItem", "CLAUDE.md"), ("Remove-Item CLAUDE.md; Set-Content notes.txt a", "CLAUDE.md")):
+            for who in ("main", "sub"):
+                ps_ask(c, path, who)
+        ps_ask("Remove-Item CLAUDE.md; python scripts/handoff.py clear", "CLAUDE.md")  # the delete question comes first, as with rm
+        # every block above the PowerShell rule wins, and the PowerShell block wins over the delete ask
+        for c, who, msg in (("Set-Content CLAUDE.md a; Get-Content RUN_LOG.md", "main", MSG_OLDLOG), ("Get-Content RUN_LOG.md; Set-Content CLAUDE.md a", "sub", MSG_OLDLOG),
+                            ("Set-Content CLAUDE.md a; Get-Content INCIDENTS.md", "main", MSG_INCDIRECT), ("Set-Content CLAUDE.md a; Get-Content .env", "main", ".env"),
+                            ("Set-Content CLAUDE.md a; Get-Content .env", "sub", ".env"), ("'x' > CLAUDE.md; Set-Content .claude/settings.json a", "main", MSG_PROTECTED),
+                            ("Set-Content CLAUDE.md a; git restore CLAUDE.md", "sub", MSG_PROTECTED), ("git checkout -- CLAUDE.md", "main", MSG_PROTECTED),
+                            ("Remove-Item CLAUDE.md; python scripts/handoff.py status", "sub", MSG_PMDOC)):
+            code, out, err = ps_run(c, who)
+            check("PowerShell: the earlier block wins (%s): %s" % (who, c[:50].replace("\n", " ")), code == 2 and out == "" and msg in err.replace("\r\n", "\n") and MSG_PSGUARD not in err.replace("\r\n", "\n"), out + err)
+        # the same text through the Bash tool judges exactly as before: none of these is seen there
+        for doc in ("CLAUDE.md", ".claude/hook-messages.md"):
+            for f in PS_BLOCK + PS_ASK:
+                if f.startswith("rm "):
+                    continue  # a real rm: the Bash tool asks (protected-delete-ask), pinned above
+                for who in ("main", "sub"):
+                    del_pass(f.replace("X", doc), who, "Bash")
+        # the rows: the new rule is a block (not an ask) in the log, with the tool and the role
+        logged = rows(project, "guard-blocks.tsv")
+        check("PowerShell blocks are logged as protected-powershell with the tool and the role",
+              any(r[5] == "protected-powershell" and r[4] == "PowerShell" and r[2] == "pm" and r[6] == "Set-Content CLAUDE.md a" for r in logged)
+              and any(r[5] == "protected-powershell" and r[4] == "PowerShell" and r[2] == "sub" and r[3] == "Explore" for r in logged), str(logged[-3:]))
+        check("a Remove-Item ask is logged as protected-delete-ask, not as a block rule", any(r[5] == "protected-delete-ask" and r[4] == "PowerShell" and r[6] == "Remove-Item CLAUDE.md" for r in logged)
+              and not any(r[5] == "protected-powershell" and r[6] == "Remove-Item CLAUDE.md" for r in logged), str(logged[-3:]))
+        check("a passing PowerShell read logs no row", not any(r[4] == "PowerShell" and r[6] in ("Get-Content CLAUDE.md", "git diff CLAUDE.md") for r in logged))
+
         # --- guard-blocks.tsv: one row per block ---
         lp = tempfile.mkdtemp(prefix="hooklog-")
         try:
@@ -1027,7 +1276,7 @@ def group_guard_core():
             code, _, err = run("guard", pev("PowerShell", {"command": "'x' > CLAUDE.md"}), pproj)
             check("PowerShell: a redirection into an instruction document is blocked", code == 2 and MSG_PROTECTED in err, err)
             code, _, err = run("guard", pev("PowerShell", {"command": "Set-Content CLAUDE.md x"}), pproj)
-            check("PowerShell: a write cmdlet is not seen (known gap)", code == 0, err)
+            check("PowerShell: a write cmdlet naming an instruction document is blocked (protected-powershell)", code == 2 and MSG_PSGUARD in err.replace("\r\n", "\n"), err)
             code, _, err = run("guard", pev("PowerShell", {"command": "Get-ChildItem"}), pproj)
             check("PowerShell: an ordinary command passes", code == 0 and err == "", err)
             check("PowerShell: a block row keeps the command", any(r[4] == "PowerShell" and r[5] == "old-log" and r[6] == "Get-Content RUN_LOG.md" for r in rows(pproj, "guard-blocks.tsv")),
@@ -1096,6 +1345,12 @@ def group_guard_core():
             check("report: approval requests get their own rule table",
                   "[승인 요청 - 규칙별]" in out and "   2  handoff-ask" in out.split("[승인 요청 - 규칙별]")[1] and "   1  handoff-clear-ask" in out.split("[승인 요청 - 규칙별]")[1], out)
             check("report: the block tables leave the approval requests out", "handoff-ask" not in out.split("[승인 요청")[0] and "   1  Bash" in out and "PowerShell" not in out.split("[승인 요청")[0], out)
+            with open(os.path.join(rp, "logs", "guard-blocks.tsv"), "w", encoding="utf-8", newline="\n") as f:
+                f.write("time\tsession\trole\tagent_type\ttool\trule\tdetail\n" + "\t".join([time_stamp(0), "s1", "sub", "Explore", "Bash", "protected-delete-ask", "rm CLAUDE.md"]) + "\n"
+                        + "\t".join([time_stamp(0), "s1", "pm", "", "Bash", "protected-write", "echo x > CLAUDE.md"]) + "\n")
+            code, out, err = report()
+            check("report: a delete question counts as an approval request, not a block", code == 0 and "차단 1건, 승인 요청 1건" in out
+                  and "   1  protected-delete-ask" in out.split("[승인 요청 - 규칙별]")[1] and "protected-delete-ask" not in out.split("[승인 요청")[0], out)
             with open(os.path.join(rp, "logs", "guard-blocks.tsv"), "w", encoding="utf-8", newline="\n") as f:
                 f.write("time\tsession\trole\tagent_type\ttool\trule\tdetail\n" + "\t".join([time_stamp(0), "s1", "pm", "", "Read", "handoff-ask", "HANDOFF.md"]) + "\n")
             code, out, err = report()

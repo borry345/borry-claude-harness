@@ -85,10 +85,20 @@ INCIDENTS.md는 직접 열지 않습니다 — python scripts/incidents.py list(
 
 이 호출은 HANDOFF.md(인수인계 쪽지)의 본문을 비웁니다. 승인 창이 없는 실행(-p)에서는 거부됩니다. 비울지는 사용자가 정합니다.
 
+## protected-delete-ask
+> 셸 명령으로 지시 문서를 지우려 할 때 (guard, 규칙 protected-delete-ask). 승인 창에 사용자에게도 보이고, 승인 창이 없는 실행(-p)에서는 거부되어 모델에게 간다. 빈칸: 경로
+
+이 호출은 지시 문서({path})를 지웁니다. 승인 창이 없는 실행(-p)에서는 거부됩니다. 지울지는 사용자가 정합니다.
+
 ## protected-write
 > 셸이나 스크립트로 지시 문서(CLAUDE.md 등, .claude/settings.json·agents·skills, .claude/hook-messages.md)를 고치려 할 때 (guard, 규칙 protected-write)
 
 지시 문서는 셸이나 스크립트로 고칠 수 없습니다 — Edit·Write 도구로 고치세요(사용자 승인 창이 뜹니다)
+
+## protected-powershell
+> PowerShell 도구의 명령에 지시 문서 이름이 있고 읽기 명령이 아닐 때 (guard, 규칙 protected-powershell)
+
+PowerShell 도구에서는 지시 문서 이름이 든 명령 가운데 읽기 명령만 통과합니다 — 고칠 때는 Edit·Write 도구를 쓰세요(사용자 승인 창이 뜹니다)
 
 ## secret-read
 > 시크릿 파일(.env, .env.*, *.pem, *.key, id_rsa 류, credentials.json, *.p12, *.pfx)의 내용을 보여 주거나 다른 곳으로 넘기는 호출 (guard, 규칙 secret-read). 예시 파일(.env.example 등)과 .pub는 해당 없음. 빈칸: 경로
